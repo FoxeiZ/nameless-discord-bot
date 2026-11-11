@@ -19,12 +19,14 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-@pytest.fixture(scope="session")
-def db_path() -> Path:
-    return Path("test_nameless.db")
+@pytest.fixture(scope="module")
+def db_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    # use isolated temp file to prevent windows sqlite file locking
+    temp_dir = tmp_path_factory.mktemp("db_test")
+    return temp_dir / "test_nameless.db"
 
 
-@pytest.fixture(scope="session", autouse=True)
+@pytest.fixture(scope="module", autouse=True)
 async def setup_db(db_path: Path) -> AsyncGenerator[None, None]:
     if db_path.exists():
         db_path.unlink()
@@ -35,7 +37,10 @@ async def setup_db(db_path: Path) -> AsyncGenerator[None, None]:
 
     await db.dispose()
     if db_path.exists():
-        db_path.unlink()
+        try:
+            db_path.unlink()
+        except OSError:
+            pass
     logger.info("Test database cleaned up")
 
 

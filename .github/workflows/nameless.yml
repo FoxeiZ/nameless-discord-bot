@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   python:
@@ -49,10 +49,10 @@ jobs:
         run: |
           uv sync --all-extras
 
-      - name: Fix the code with ruff
+      - name: Lint with ruff
         run: |
-          uv run ruff check --exit-zero .
-          uv run ruff format .
+          uv run ruff check .
+          uv run ruff format --check .
 
       - name: Type checking with Pyright
         run: |
@@ -61,12 +61,6 @@ jobs:
       - name: Run pytest
         run: |
           uv run pytest --skip-ffmpeg
-
-      - name: Push the formatted code if needed.
-        uses: stefanzweifel/git-auto-commit-action@v5
-        if: ${{ matrix.python-version == '3.13' }}
-        with:
-          commit_message: "[ci skip] Automated code format commit."
 
       - name: Minimize uv cache
         run: |

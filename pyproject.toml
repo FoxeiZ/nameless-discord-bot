@@ -74,6 +74,7 @@ indent-width = 4
 fix = true
 src = ["nameless"]
 target-version = "py312"
+extend-exclude = ["test.py", "test_a.py", "nameless_companion"]
 
 [tool.ruff.format]
 indent-style = "space"
@@ -145,4 +146,18 @@ ignore = [
     "ASYNC109", # Async function definition with a `timeout` parameter
     "RUF001",   # String contains ambiguous
     "F403",     # import "*" used; unable to detect undefined names
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+    "S101",     # use of assert
+    "S105",     # possible hardcoded password
+    "S106",     # possible hardcoded password
+    "PLR2004",  # magic value comparison
+    "PLR0917",  # too many positional arguments
+    "ARG001",   # unused fixture arguments
+    "ARG002",   # unused method argument
+    "SLF001",   # private member access in tests
+    "ASYNC240", # blocking path operations in async tests
+    "E501",     # line length in tests
 ]

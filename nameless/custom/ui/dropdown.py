@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+import contextlib
 import os
 from collections.abc import Callable
 from typing import Self, override
@@ -5,7 +8,7 @@ from typing import Self, override
 import discord
 from discord import ui
 
-__all__ = ["NamelessDropdown"]
+__all__ = ["NamelessDropdown", "NamelessDropdownView"]
 
 
 _DropdownCallback = Callable[[discord.Interaction], str | None]
@@ -58,12 +61,15 @@ class NamelessDropdown(ui.Select[ui.View]):
         return self
 
     @override
-    async def callback(self, interaction: discord.Interaction):
+    async def callback(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer()
         for callback in self._callback:
             error = callback(interaction)
             if error:
-                await interaction.response.send_message(error, ephemeral=True)
+                if interaction.response.is_done():
+                    await interaction.followup.send(error, ephemeral=True)
+                else:
+                    await interaction.response.send_message(error, ephemeral=True)
                 return
 
         if self.view is not None:
@@ -86,3 +92,47 @@ class NamelessDropdown(ui.Select[ui.View]):
             default=default,
         )
         return self
+
+
+class NamelessDropdownView(discord.ui.View):
+    """nameless* custom dropdown container view with author check and timeout handling."""
+
+    def __init__(
+        self,
+        dropdown: NamelessDropdown | None = None,
+        timeout: int = 60,
+        author_id: int | None = None,
+    ) -> None:
+        super().__init__(timeout=timeout)
+        self.author_id: int | None = author_id
+        self._message: discord.Message | None = None
+        if dropdown is not None:
+            self.add_item(dropdown)
+
+    @property
+    def message(self) -> discord.Message | None:
+        return self._message
+
+    @message.setter
+    def message(self, value: discord.Message) -> None:
+        self._message = value
+
+    @override
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if self.author_id is not None and interaction.user.id != self.author_id:
+            msg = "You cannot interact with this menu."
+            if interaction.response.is_done():
+                await interaction.followup.send(msg, ephemeral=True)
+            else:
+                await interaction.response.send_message(msg, ephemeral=True)
+            return False
+        return True
+
+    @override
+    async def on_timeout(self) -> None:
+        for item in self.children:
+            if isinstance(item, (discord.ui.Button, discord.ui.Select)):
+                item.disabled = True
+        if self._message is not None:
+            with contextlib.suppress(discord.HTTPException):
+                await self._message.edit(view=self)

@@ -84,7 +84,7 @@ def test_lavalink_node_identifier_generation() -> None:
         host="127.0.0.1",
         port=2333,
         password="pass",
-        identifier="primary-node",  # noqa: S106
+        identifier="primary-node",
     )
     assert custom_node.identifier == "primary-node"
 
