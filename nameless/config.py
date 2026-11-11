@@ -24,7 +24,6 @@ __all__ = [
     "NamelessDevConfig",
     "NamelessGeneralConfig",
     "NamelessHoneypotConfig",
-    "NamelessMaimaiConfig",
     "NamelessMetadata",
     "NamelessMusicConfig",
     "NamelessMusicDownloaderConfig",
@@ -228,10 +227,6 @@ class NamelessHoneypotConfig(NamelessCogConfig):
     """Honeypot moderation cog configuration."""
 
 
-class NamelessMaimaiConfig(NamelessCogConfig):
-    """Maimai profile scraper cog configuration."""
-
-
 class NamelessGeneralConfig(NamelessCogConfig):
     """General utility commands configuration."""
 
@@ -262,7 +257,6 @@ class NamelessConfig(NamelessBaseModel):
     music: NamelessMusicConfig = Field(default_factory=NamelessMusicConfig)
     crossover: NamelessCrossoverConfig = Field(default_factory=NamelessCrossoverConfig)
     honeypot: NamelessHoneypotConfig = Field(default_factory=NamelessHoneypotConfig)
-    maimai: NamelessMaimaiConfig = Field(default_factory=NamelessMaimaiConfig)
     general: NamelessGeneralConfig = Field(default_factory=NamelessGeneralConfig)
     owner: NamelessOwnerConfig = Field(default_factory=NamelessOwnerConfig)
     test: NamelessTestConfig = Field(default_factory=NamelessTestConfig)

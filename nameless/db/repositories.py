@@ -152,16 +152,6 @@ class UserRepository(BaseRepository[User]):
     def __init__(self, session: AsyncSession) -> None:
         super().__init__(session, User)
 
-    async def has_maimai_linked(self, user_id: int) -> bool:
-        user = await self.get_by_id(user_id)
-        return user is not None and user.MaimaiFriendCode != 0
-
-    async def get_by_friend_code(self, friend_code: int) -> User | None:
-        stmt = select(User).where(User.MaimaiFriendCode == friend_code)
-        stmt = select(User).where(User.MaimaiFriendCode == friend_code)
-        result = await self.session.execute(stmt)
-        return result.scalars().first()
-
 
 class CrossChatRoomRepository(BaseRepository[CrossChatRoom]):
     def __init__(self, session: AsyncSession) -> None:

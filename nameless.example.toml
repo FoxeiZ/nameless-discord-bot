@@ -140,11 +140,6 @@ enabled = true
 [honeypot]
 enabled = true
 
-# Maimai profile lookup settings
-# :enabled | bool: Whether maimai profile commands are enabled
-[maimai]
-enabled = true
-
 # General utility commands settings
 # :enabled | bool: Whether general utility commands are enabled
 [general]
