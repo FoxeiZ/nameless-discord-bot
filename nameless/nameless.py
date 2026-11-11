@@ -1,15 +1,18 @@
+from __future__ import annotations
+
 import importlib
 import logging
 import os
 import pkgutil
 from datetime import UTC, datetime
-from typing import override
+from typing import Any, override
 
 import discord
-from discord import ActivityType, Permissions
+from discord import ActivityType, Permissions, app_commands
 from discord.ext import commands
 
 import nameless.command
+from nameless.command.music.exceptions import MusicError
 from nameless.config import NamelessConfig, load_config, nameless_config
 from nameless.custom.cache import nameless_cache
 from nameless.db import db
@@ -44,8 +47,10 @@ class Nameless(commands.Bot):
 
     @override
     async def setup_hook(self) -> None:
-        await db.init()
-        nameless_cache.populate_from_persistence()
+        db_url: str | None = self.config.database.url
+        await db.init(database_url=db_url)
+        await nameless_cache.async_populate_from_persistence()
+        self.tree.on_error = self.on_app_command_error
         await self._register_commands()
 
         logging.info("Syncing commands.")
@@ -77,14 +82,107 @@ class Nameless(commands.Bot):
         self.config.nameless.start_time = self.start_time
         nameless_config.nameless.start_time = self.start_time
 
-    # @override
-    # async def on_command_error(self, context: commands.Context[Self], exception: commands.errors.CommandError):
-    #     if isinstance(exception, MusicError):
-    #         return
-    #     logging.error("Something went wrong.", exc_info=exception)
-    #     await context.send(
-    #         "Something went wrong during command execution, " + "please notify us on GitHub issue if needed."
-    #     )
+    @override
+    async def on_command_error(
+        self,
+        context: commands.Context[Any],
+        exception: commands.CommandError,
+    ) -> None:
+        """Global error handler for prefix and hybrid commands."""
+        # prevent double handling if command has a local error handler
+        if hasattr(context.command, "on_error"):
+            return
+
+        # prevent double handling if cog has a cog_command_error listener
+        if context.cog and context.cog.has_error_handler():
+            return
+
+        # unwrap CommandInvokeError
+        original_error: Exception = getattr(exception, "original", exception)
+
+        # delegate or suppress music errors handled at the player level
+        if isinstance(original_error, MusicError) or isinstance(exception, MusicError):
+            return
+
+        if isinstance(exception, commands.CommandNotFound):
+            logging.debug("Command not found: %s", context.message.content)
+            return
+
+        if isinstance(exception, commands.NotOwner):
+            logging.warning("User %s attempted to use owner command: %s", context.author, context.command)
+            await context.send("You do not have permission to use this command.")
+            return
+
+        if isinstance(exception, commands.MissingPermissions):
+            missing_perms = ", ".join(exception.missing_permissions)
+            logging.warning("User %s missing permissions (%s) for %s", context.author, missing_perms, context.command)
+            await context.send(f"You are missing permissions to execute this command: {missing_perms}")
+            return
+
+        if isinstance(exception, commands.BotMissingPermissions):
+            missing_perms = ", ".join(exception.missing_permissions)
+            logging.warning("Bot missing permissions (%s) for %s", missing_perms, context.command)
+            await context.send(f"I am missing permissions to execute this command: {missing_perms}")
+            return
+
+        if isinstance(exception, commands.UserInputError):
+            logging.debug("User input error in %s: %s", context.command, exception)
+            await context.send(f"Invalid command usage: {exception}")
+            return
+
+        logging.error("Unhandled error in command %s: %s", context.command, exception, exc_info=exception)
+        embed = discord.Embed(
+            title="Command Error",
+            description="Something went wrong during command execution. Please report this issue if it persists.",
+            color=discord.Color.red(),
+        )
+        try:
+            await context.send(embed=embed)
+        except Exception:
+            logging.exception("Failed to send command error notification to channel")
+
+    async def on_app_command_error(
+        self,
+        interaction: discord.Interaction,
+        error: app_commands.AppCommandError,
+    ) -> None:
+        """Global error handler for application (slash) commands."""
+        original_error: Exception = getattr(error, "original", error)
+
+        if isinstance(original_error, MusicError) or isinstance(error, MusicError):
+            return
+
+        if isinstance(error, app_commands.CommandNotFound):
+            logging.debug("Application command not found for interaction %s", interaction.id)
+            return
+
+        if isinstance(error, app_commands.CheckFailure):
+            logging.warning("Check failed for application command used by %s: %s", interaction.user, error)
+            message = "You do not have permission to run this application command."
+        else:
+            logging.error(
+                "Unhandled error in application command for user %s: %s",
+                interaction.user,
+                error,
+                exc_info=error,
+            )
+            message = (
+                "Something went wrong during application command execution. Please report this issue if it persists."
+            )
+
+        embed = discord.Embed(
+            title="Application Command Error",
+            description=message,
+            color=discord.Color.red(),
+        )
+
+        try:
+            if interaction.response.is_done():
+                await interaction.followup.send(embed=embed, ephemeral=True)
+            else:
+                await interaction.response.send_message(embed=embed, ephemeral=True)
+        except Exception:
+            logging.exception("Failed to send application command error response for interaction %s", interaction.id)
 
     def start_bot(self, *, is_debug: bool = False) -> None:
         """Start the bot."""
@@ -104,7 +202,7 @@ class Nameless(commands.Bot):
             logging.exception("Error while disposing database engine")
 
         try:
-            nameless_cache.yank_to_persistence()
+            await nameless_cache.async_yank_to_persistence()
         except Exception:
             logging.exception("Error while saving cache to persistence")
 
