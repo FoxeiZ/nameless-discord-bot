@@ -9,10 +9,25 @@ __all__ = ["ChannelChatBuffer"]
 
 
 class ChannelChatBuffer:
-    def __init__(self, max_length: int = 25, prefixes: Iterable[str] | None = None) -> None:
+    def __init__(
+        self,
+        max_messages: int = 50,
+        prefixes: Iterable[str] | None = None,
+        *,
+        max_length: int | None = None,
+    ) -> None:
+        limit = max_length if max_length is not None else max_messages
         self._buffers: dict[int, deque[CachedMessage]] = {}
-        self._max_length = max_length
+        self._max_length = max(1, limit)
         self._prefixes = set(prefixes) if prefixes is not None else set()
+
+    @property
+    def max_length(self) -> int:
+        return self._max_length
+
+    @property
+    def max_messages(self) -> int:
+        return self._max_length
 
     def is_command_message(self, content: str) -> bool:
         trimmed = content.strip()

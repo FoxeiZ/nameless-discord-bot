@@ -1,14 +1,10 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
 
 from openai import AsyncOpenAI
 
-from nameless.config import nameless_config
-
-if TYPE_CHECKING:
-    from nameless.config import NamelessChatbotConfig
+from nameless.config import NamelessChatbotConfig
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +13,7 @@ __all__ = ["ChatbotService"]
 
 class ChatbotService:
     def __init__(self, config: NamelessChatbotConfig | None = None) -> None:
-        cfg = config if config is not None else nameless_config.chatbot
+        cfg = config if config is not None else NamelessChatbotConfig()
 
         self._client = AsyncOpenAI(
             base_url=cfg.base_url,
@@ -26,6 +22,13 @@ class ChatbotService:
         self._model = cfg.model
         self._temperature = cfg.temperature
         self._system_prompt = cfg.system_prompt
+
+    @property
+    def client(self) -> AsyncOpenAI:
+        return self._client
+
+    async def close(self) -> None:
+        await self._client.close()
 
     async def generate_response(self, chat_history: str, bot_name: str) -> str | None:
         if not chat_history.strip():

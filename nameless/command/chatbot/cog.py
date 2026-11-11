@@ -4,7 +4,7 @@ import asyncio
 import logging
 import random
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 import discord
 from discord import app_commands
@@ -13,7 +13,7 @@ from discord.ext import commands
 from nameless.command.chatbot.buffer import ChannelChatBuffer
 from nameless.command.chatbot.models import GuildChatbotState
 from nameless.command.chatbot.service import ChatbotService
-from nameless.config import NamelessConfig, nameless_config
+from nameless.config import NamelessConfig
 from nameless.db import db
 from nameless.db.repositories import ChatbotSettingsRepository, GuildRepository
 
@@ -48,14 +48,19 @@ class ChatbotCog(commands.Cog):
     def __init__(self, bot: Nameless) -> None:
         self.bot: Nameless = bot
         cfg = getattr(bot, "config", None)
-        self.config: NamelessConfig = cfg if isinstance(cfg, NamelessConfig) else nameless_config
+        self.config: NamelessConfig = cfg if isinstance(cfg, NamelessConfig) else NamelessConfig()
         self.buffer = ChannelChatBuffer(
-            max_length=self.config.chatbot.history_limit,
+            max_messages=self.config.chatbot.history_limit,
             prefixes=self.config.command.prefixes,
         )
         self.service = ChatbotService(config=self.config.chatbot)
         self._guild_cache: dict[int, GuildChatbotState] = {}
         self._last_unsolicited_reply: dict[int, float] = {}
+
+    @override
+    async def cog_unload(self) -> None:
+        if hasattr(self, "service") and hasattr(self.service, "client"):
+            await self.service.client.close()
 
     async def _is_admin_or_owner(self, interaction: discord.Interaction) -> bool:
         if await self.bot.is_owner(interaction.user):
