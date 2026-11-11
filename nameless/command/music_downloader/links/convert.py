@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from nameless.command.music_downloader.links.models import LinkMetadata
     from nameless.command.music_downloader.ytdlp.client import YtDlpClient
     from nameless.command.music_downloader.ytdlp.models import YtDlpTrack
+    from nameless.config import NamelessMusicDownloaderConfig
 
 __all__ = ["ConversionResult", "RankedCandidate", "convert"]
 
@@ -47,10 +48,12 @@ async def convert(
     threshold: float | None = None,
     candidate_limit: int | None = None,
     pick_margin: float | None = None,
+    config: NamelessMusicDownloaderConfig | None = None,
 ) -> ConversionResult:
     """Convert third-party streaming metadata into a ranked YouTube target track."""
 
-    cfg = nameless_config.music_downloader
+    cfg = config if config is not None else nameless_config.music_downloader
+
     min_threshold = threshold if threshold is not None else cfg.link_match_threshold
     limit = candidate_limit if candidate_limit is not None else cfg.link_candidate_limit
     margin = pick_margin if pick_margin is not None else cfg.link_pick_margin

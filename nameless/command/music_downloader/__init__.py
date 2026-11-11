@@ -34,10 +34,10 @@ from nameless.command.music_downloader.links import convert, get_resolver
 from nameless.command.music_downloader.models import TrackMetadata
 from nameless.command.music_downloader.tagger import embed_metadata
 from nameless.command.music_downloader.ytdlp.client import YtDlpClient
-from nameless.config import nameless_config
+from nameless.config import NamelessConfig, nameless_config
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncGenerator
 
     from nameless.command.music_downloader.links.models import LinkMetadata
     from nameless.command.music_downloader.ytdlp.models import YtDlpTrack
@@ -334,7 +334,7 @@ class DownloadEmbedController:
         *,
         auto_flush: bool = False,
         interval: float = 2.0,
-    ) -> AsyncIterator[Status]:
+    ) -> AsyncGenerator[Status, None]:
         task: asyncio.Task[None] | None = None
         if auto_flush:
             task = asyncio.create_task(self._auto_flush(interval))
@@ -388,7 +388,10 @@ class MusicDownloaderCommand(commands.Cog):
         self._download_root = Path("Downloads")
         self._session: aiohttp.ClientSession | None = None
 
-        tg_config = nameless_config.telegram
+        cfg = getattr(bot, "config", None)
+        self.config: NamelessConfig = cfg if isinstance(cfg, NamelessConfig) else nameless_config
+
+        tg_config = self.config.telegram
         self._tg_client = None
         if tg_config and tg_config.enabled and tg_config.api_id and tg_config.api_hash and tg_config.bot_token:
             self._tg_client = Client(
@@ -448,7 +451,7 @@ class MusicDownloaderCommand(commands.Cog):
             # Check for third-party link conversion
             resolver = get_resolver(query)
             if resolver is not None:
-                if not nameless_config.music_downloader.link_conversion:
+                if not self.config.music_downloader.link_conversion:
                     raise UnsupportedUrlError("Link conversion is currently disabled.")
 
                 service_name = getattr(resolver, "source", None) or "streaming"
@@ -461,18 +464,18 @@ class MusicDownloaderCommand(commands.Cog):
                 if resolved is None or not resolved.tracks:
                     raise LinkConversionError(f"Failed to extract metadata from link: {query}")
 
-                ytdlp_client = YtDlpClient(nameless_config.music_downloader)
+                ytdlp_client = YtDlpClient(self.config.music_downloader)
 
                 if resolved.is_collection:
                     collection_name = resolved.collection_title or "Collection"
-                    max_items = nameless_config.music_downloader.max_playlist_items
+                    max_items = self.config.music_downloader.max_playlist_items
                     items_to_convert = resolved.tracks[:max_items]
                     tracks_meta: list[TrackMetadata] = []
 
                     for idx, meta in enumerate(items_to_convert, start=1):
                         await controller.update_title(f"Converting collection ({idx}/{len(items_to_convert)})...")
                         try:
-                            conv = await convert(meta, ytdlp_client)
+                            conv = await convert(meta, ytdlp_client, config=self.config.music_downloader)
                             target_track = conv.track or (conv.candidates[0].track if conv.candidates else None)
                             if target_track is not None:
                                 tracks_meta.append(self._link_to_track_metadata(target_track, meta))
@@ -632,7 +635,7 @@ class MusicDownloaderCommand(commands.Cog):
                     async def _prog(pct: float) -> None:
                         progress(int(pct), 100)
 
-                    ytdlp_client = YtDlpClient(nameless_config.music_downloader)
+                    ytdlp_client = YtDlpClient(self.config.music_downloader)
                     downloaded_path = await ytdlp_client.download(url, output_dir, progress_cb=_prog)
                     await asyncio.to_thread(embed_metadata, str(downloaded_path), track)
                     success = True
@@ -772,6 +775,7 @@ class MusicDownloaderCommand(commands.Cog):
                 controller,
                 upload_to,
                 tracks=selected_tracks,
+                chat_id=self.config.telegram.chat_id,
             )
             await controller.update_title("Completed")
 

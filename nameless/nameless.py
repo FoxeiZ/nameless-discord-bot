@@ -138,33 +138,52 @@ class Nameless(commands.Bot):
 
     async def _register_commands(self) -> None:
         """Register all available commands."""
-        logging.info("Registering commands.")
+        logging.info("Registering commands...")
+
+        loaded: list[str] = []
+        skipped: list[str] = []
+        failed: list[str] = []
 
         # gate jishaku behind dev mode
         if self.config.dev.enabled:
             try:
                 await self.load_extension("jishaku")
                 logging.info("Loaded extension: jishaku (dev mode)")
+                loaded.append("jishaku")
             except Exception:
                 logging.exception("Failed to load jishaku in dev mode")
+                failed.append("jishaku")
         else:
             logging.info("Skipped extension: jishaku (dev mode disabled)")
-
-        ignore_list = self.config.command.ignores
-        logging.info("Loaded ignore list: %s", ignore_list)
+            skipped.append("jishaku")
 
         command_package = nameless.command
         for _, module_name, _ in pkgutil.iter_modules(command_package.__path__, command_package.__name__ + "."):
             name = module_name.split(".")[-1]
-            if name.startswith("_") or name in ignore_list:
+            if name.startswith("_"):
+                continue
+
+            if not self.config.is_cog_enabled(name):
+                logging.info("Skipped extension: %s (disabled in config)", module_name)
+                skipped.append(module_name)
                 continue
 
             try:
                 module = importlib.import_module(module_name)
                 if hasattr(module, "setup") and callable(module.setup):
                     await self.load_extension(module_name)
-                    logging.info(f"Loaded extension: {module_name}")
+                    logging.info("Loaded extension: %s", module_name)
+                    loaded.append(module_name)
                 else:
-                    logging.debug(f"Skipped {module_name}: no setup function found")
-            except Exception as ex:
-                logging.error(f"Failed to load extension {module_name}", exc_info=ex)
+                    logging.debug("Skipped %s: no setup function found", module_name)
+                    skipped.append(module_name)
+            except Exception:
+                logging.exception("Failed to load extension %s", module_name)
+                failed.append(module_name)
+
+        logging.info(
+            "Command registration complete: %d loaded, %d skipped, %d failed",
+            len(loaded),
+            len(skipped),
+            len(failed),
+        )

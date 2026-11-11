@@ -13,7 +13,7 @@ import pomice
 from discord import app_commands
 from discord.ext import commands
 
-from nameless.config import LavalinkNode, nameless_config
+from nameless.config import LavalinkNode
 from nameless.custom.ui import NamelessPaginatedView
 
 from .cache import TrackCache
@@ -26,8 +26,8 @@ from .exceptions import (
     NoTracksFoundError,
     TrackNotSeekableError,
 )
-from .player import CustomPlayer, lavalink
 from .player_manager import PlayerManager
+from .service import LavalinkService
 from .ui.embeds import (
     create_added_embed,
     create_eq_preview_embed,
@@ -47,6 +47,8 @@ from .ui.vote_skip import VoteSkipView
 if TYPE_CHECKING:
     from nameless.nameless import Nameless
 
+    from .player import CustomPlayer
+
 
 __all__ = ["MusicCommands"]
 
@@ -64,6 +66,7 @@ class MusicCommands(commands.GroupCog, name="music"):
         "_lavalink_nodes",
         "bot",
         "cache",
+        "lavalink_service",
         "node_pool",
         "player_manager",
         "track_selector",
@@ -71,19 +74,21 @@ class MusicCommands(commands.GroupCog, name="music"):
 
     if TYPE_CHECKING:
         bot: Nameless
+        lavalink_service: LavalinkService | None
         node_pool: pomice.NodePool
         _connect_task: asyncio.Task[None] | None
         _lavalink_nodes: list[LavalinkNode]
 
-    def __init__(self, bot: Nameless):
+    def __init__(self, bot: Nameless, lavalink_service: LavalinkService | None = None):
         self.bot = bot
+        self.lavalink_service = lavalink_service
 
         self.player_manager = PlayerManager(bot)
         self.track_selector = TrackSelector()
         self.cache = TrackCache()
 
         self.node_pool = pomice.NodePool()
-        self._lavalink_nodes = nameless_config.lavalinks
+        self._lavalink_nodes = list(bot.config.lavalinks)
         self._connect_task = self.bot.loop.create_task(self.connect_nodes())
 
     async def connect_nodes(self, max_retries: int = 5, retry_delay: int = 5) -> None:
@@ -853,45 +858,39 @@ class MusicCommands(commands.GroupCog, name="music"):
             await self.node_pool.disconnect()
 
 
-async def setup(bot: Nameless):
-    lavalink_host_settings = nameless_config.lavalink_host_settings
+async def setup(bot: Nameless) -> None:
+    lavalink_host_settings = bot.config.lavalink_host_settings
     autostart_lavalink = lavalink_host_settings.auto_start
-    autoupdate_lavalink = lavalink_host_settings.auto_update
 
-    lavalinks = nameless_config.lavalinks
+    lavalinks = list(bot.config.lavalinks)
     if autostart_lavalink:
         default_node = LavalinkNode(
             host="localhost",
             port=18233,
-            password="youshallnotpass",  # noqa  default password
+            password="youshallnotpass",  # noqa: S106  default password
             identifier="default-node",
         )
-        lavalinks.append(default_node)
+        if not any(n.identifier == default_node.identifier for n in lavalinks):
+            lavalinks.append(default_node)
 
+    service: LavalinkService | None = None
     if autostart_lavalink:
-        try:
-            await lavalink.main(bot.loop, autoupdate_lavalink)
-        except ImportError:
-            logging.warning("Could not import lavalink module. Lavalink auto-start disabled.")
-        except Exception as e:
-            logging.error("Failed to start lavalink: %s", e)
+        service = LavalinkService(bot, lavalink_host_settings)
+        service.start_background()
     elif not lavalinks:
         logging.warning("No lavalink nodes configured and auto-start is disabled. Music commands will not work.")
 
-    await bot.add_cog(MusicCommands(bot))
+    await bot.add_cog(MusicCommands(bot, lavalink_service=service))
     logging.info("Enhanced music commands loaded successfully!")
 
 
-async def teardown(bot: Nameless):
+async def teardown(bot: Nameless) -> None:
     # unloaded the cog first to trigger the cog_unload and
     # disconnect from lavalink nodes before we lose access to the node pool
+    cog = bot.get_cog("music")
     await bot.remove_cog("music")
     logging.info("Music commands unloaded!")
 
-    # lavalink should be unloaded last for cleaner shutdown and to ensure we can disconnect properly
-    if nameless_config.lavalink_host_settings.auto_start:
-        try:
-            logging.info("Stopping Lavalink node...")
-            await lavalink.stop()
-        except Exception as e:
-            logging.error("Error stopping lavalink: %s", e, exc_info=True)
+    # stop background lavalink server if managed by the service
+    if isinstance(cog, MusicCommands) and cog.lavalink_service is not None:
+        await cog.lavalink_service.stop()

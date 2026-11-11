@@ -1,7 +1,10 @@
+from __future__ import annotations
+
 import asyncio
 import logging
 import random
 import time
+from typing import TYPE_CHECKING
 
 import discord
 from discord import app_commands
@@ -10,9 +13,12 @@ from discord.ext import commands
 from nameless.command.chatbot.buffer import ChannelChatBuffer
 from nameless.command.chatbot.models import GuildChatbotState
 from nameless.command.chatbot.service import ChatbotService
-from nameless.config import nameless_config
+from nameless.config import NamelessConfig, nameless_config
 from nameless.db import db
 from nameless.db.repositories import ChatbotSettingsRepository, GuildRepository
+
+if TYPE_CHECKING:
+    from nameless.nameless import Nameless
 
 logger = logging.getLogger(__name__)
 
@@ -39,10 +45,15 @@ class ChatbotCog(commands.Cog):
         parent=chatbot_group,
     )
 
-    def __init__(self, bot: commands.Bot) -> None:
-        self.bot = bot
-        self.buffer = ChannelChatBuffer(max_length=nameless_config.chatbot.history_limit)
-        self.service = ChatbotService()
+    def __init__(self, bot: Nameless) -> None:
+        self.bot: Nameless = bot
+        cfg = getattr(bot, "config", None)
+        self.config: NamelessConfig = cfg if isinstance(cfg, NamelessConfig) else nameless_config
+        self.buffer = ChannelChatBuffer(
+            max_length=self.config.chatbot.history_limit,
+            prefixes=self.config.command.prefixes,
+        )
+        self.service = ChatbotService(config=self.config.chatbot)
         self._guild_cache: dict[int, GuildChatbotState] = {}
         self._last_unsolicited_reply: dict[int, float] = {}
 
@@ -65,7 +76,7 @@ class ChatbotCog(commands.Cog):
             chatbot_repo = ChatbotSettingsRepository(session)
             settings = await chatbot_repo.get_by_guild_id(guild_id)
             if settings is None:
-                default_names = list(nameless_config.chatbot.default_trigger_names)
+                default_names = list(self.config.chatbot.default_trigger_names)
                 state = GuildChatbotState(
                     guild_id=guild_id,
                     channel_id=0,
@@ -77,7 +88,7 @@ class ChatbotCog(commands.Cog):
                 state = GuildChatbotState(
                     guild_id=guild_id,
                     channel_id=settings.ChannelId,
-                    trigger_names=names or list(nameless_config.chatbot.default_trigger_names),
+                    trigger_names=names or list(self.config.chatbot.default_trigger_names),
                     is_enabled=settings.IsEnabled and settings.ChannelId > 0,
                 )
 
@@ -225,11 +236,11 @@ class ChatbotCog(commands.Cog):
         # 4. ambient chime in
         now = time.monotonic()
         last_spoke = self._last_unsolicited_reply.get(message.channel.id, 0.0)
-        cooldown = nameless_config.chatbot.cooldown_seconds
+        cooldown = self.config.chatbot.cooldown_seconds
         if now - last_spoke < cooldown:
             return False
 
-        return random.random() < nameless_config.chatbot.chime_in_chance  # noqa: S311
+        return random.random() < self.config.chatbot.chime_in_chance  # noqa: S311
 
     async def _send_chunked_reply(self, message: discord.Message, reply_text: str, is_direct: bool) -> None:
         chunks: list[str] = []

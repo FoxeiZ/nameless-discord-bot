@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 import discord
 from discord.ext import commands
 
-from nameless.config import nameless_config
 from nameless.custom.cache import nameless_cache
 from nameless.custom.types import NamelessTextable
 from nameless.db import db
@@ -141,7 +140,7 @@ class CrossOverCommand(commands.Cog):
             return
 
         cache_key = self._create_guild_channel_cache_key(message.guild, message.channel)
-        prefix_list: set[str] = nameless_config.command.prefixes
+        prefix_list: set[str] = set(self.bot.config.command.prefixes) if hasattr(self.bot, "config") else {"nl."}
 
         # We ignore:
         # - Message from nameless* itself.

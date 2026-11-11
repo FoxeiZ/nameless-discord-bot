@@ -1,17 +1,18 @@
 from collections import deque
+from collections.abc import Iterable
 
 import discord
 
 from nameless.command.chatbot.models import CachedMessage
-from nameless.config import nameless_config
 
 __all__ = ["ChannelChatBuffer"]
 
 
 class ChannelChatBuffer:
-    def __init__(self, max_length: int = 25) -> None:
+    def __init__(self, max_length: int = 25, prefixes: Iterable[str] | None = None) -> None:
         self._buffers: dict[int, deque[CachedMessage]] = {}
         self._max_length = max_length
+        self._prefixes = set(prefixes) if prefixes is not None else set()
 
     def is_command_message(self, content: str) -> bool:
         trimmed = content.strip()
@@ -19,7 +20,7 @@ class ChannelChatBuffer:
             return False
 
         # check known bot prefixes
-        for prefix in nameless_config.command.prefixes:
+        for prefix in self._prefixes:
             if trimmed.startswith(prefix):
                 return True
 

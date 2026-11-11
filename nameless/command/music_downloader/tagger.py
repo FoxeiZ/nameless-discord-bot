@@ -9,7 +9,7 @@ import httpx
 from mutagen.flac import FLAC, Picture
 
 # known issue: https://github.com/quodlibet/mutagen/issues/647
-from mutagen.id3 import ID3, TXXX, USLT  # pyright: ignore[reportPrivateImportUsage]
+from mutagen.id3 import ID3, TXXX, USLT
 from mutagen.id3._frames import APIC
 from mutagen.mp3 import EasyMP3
 from mutagen.mp4 import MP4, MP4Cover
