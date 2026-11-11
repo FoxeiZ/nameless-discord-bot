@@ -13,6 +13,9 @@ class Guild(BaseModel, table=True):
     PlayerSettings: Optional["PlayerSettings"] = Relationship(
         back_populates="Guild", sa_relationship_kwargs={"uselist": False}
     )
+    ChatbotSettings: Optional["ChatbotSettings"] = Relationship(
+        back_populates="Guild", sa_relationship_kwargs={"uselist": False}
+    )
 
 
 class User(BaseModel, table=True):
@@ -52,3 +55,12 @@ class PlayerSettings(BaseUUIDModel, table=True):
     GuildId: int = Field(foreign_key="guild.Id", unique=True)
 
     Guild: Optional["Guild"] = Relationship(back_populates="PlayerSettings")
+
+
+class ChatbotSettings(BaseUUIDModel, table=True):
+    GuildId: int = Field(foreign_key="guild.Id", unique=True, index=True)
+    ChannelId: int = Field(default=0, nullable=False)
+    TriggerNames: str = Field(default="nameless", nullable=False)
+    IsEnabled: bool = Field(default=True, nullable=False)
+
+    Guild: Optional["Guild"] = Relationship(back_populates="ChatbotSettings")

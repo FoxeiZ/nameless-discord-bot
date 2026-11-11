@@ -1,6 +1,7 @@
 # pyright: reportUnknownVariableType=false
 
 import logging
+import os
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -103,6 +104,24 @@ class NamelessMusicDownloaderConfig:
 
 
 @dataclass(eq=False, repr=False, slots=True)
+class NamelessChatbotConfig:
+    enabled: bool = False
+    base_url: str = "https://logfare.ai/v1"
+    api_key: str = ""
+    model: str = "economy/deepseek-v4.1-flash"
+    temperature: float = 0.7
+    system_prompt: str = ""
+    chime_in_chance: float = 0.05
+    cooldown_seconds: int = 45
+    history_limit: int = 25
+    default_trigger_names: list[str] = field(default_factory=lambda: ["nameless"])
+
+    def __post_init__(self) -> None:
+        if not self.api_key or self.api_key.startswith("${"):
+            self.api_key = os.getenv("CHATBOT_API_KEY") or os.getenv("OPENAI_API_KEY") or ""
+
+
+@dataclass(eq=False, repr=False, slots=True)
 class NamelessConfig:
     nameless: NamelessMetadata
     command: NamelessCommands
@@ -114,6 +133,7 @@ class NamelessConfig:
     webradio: NamelessWebRadio = field(default_factory=NamelessWebRadio)
     telegram: NamelessTelegramConfig = field(default_factory=NamelessTelegramConfig)
     music_downloader: NamelessMusicDownloaderConfig = field(default_factory=NamelessMusicDownloaderConfig)
+    chatbot: NamelessChatbotConfig = field(default_factory=NamelessChatbotConfig)
 
     def __post_init__(self):
         for key_name, value_type in self.__annotations__.items():

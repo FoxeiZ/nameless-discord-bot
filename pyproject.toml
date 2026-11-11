@@ -9,6 +9,7 @@ dependencies = [
     "cachetools>=5.4.0",
     "discord-py>=2.6.4",
     "httpx[http2]>=0.28.1",
+    "openai>=1.50.0",
     "python-dotenv>=1.2.1",
     "sqlmodel>=0.0.31",
 ]

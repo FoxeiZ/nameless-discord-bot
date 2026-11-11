@@ -10,6 +10,7 @@ from sqlmodel import col, func, select
 from .crud import create, delete, get_by_pk, update
 from .models import (
     BaseModel,
+    ChatbotSettings,
     CrossChatConnection,
     CrossChatMessage,
     CrossChatRoom,
@@ -28,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "BaseRepository",
+    "ChatbotSettingsRepository",
     "CrossChatConnectionRepository",
     "CrossChatMessageRepository",
     "CrossChatRoomRepository",
@@ -250,3 +252,46 @@ class CrossChatMessageRepository(BaseRepository[CrossChatMessage]):
         stmt = select(CrossChatMessage).where(CrossChatMessage.ConnectionId == connection_id)
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
+
+
+class ChatbotSettingsRepository(BaseRepository[ChatbotSettings]):
+    def __init__(self, session: AsyncSession) -> None:
+        super().__init__(session, ChatbotSettings)
+
+    async def get_by_guild_id(self, guild_id: int) -> ChatbotSettings | None:
+        stmt = select(ChatbotSettings).where(ChatbotSettings.GuildId == guild_id)
+        result = await self.session.execute(stmt)
+        return result.scalars().first()
+
+    async def get_or_create_settings(self, guild_id: int) -> ChatbotSettings:
+        settings = await self.get_by_guild_id(guild_id)
+        if settings is None:
+            settings = ChatbotSettings(GuildId=guild_id)
+            await self.create(settings)
+        return settings
+
+    async def set_channel(self, guild_id: int, channel_id: int) -> ChatbotSettings:
+        settings = await self.get_or_create_settings(guild_id)
+        settings.ChannelId = channel_id
+        settings.IsEnabled = True
+        self.session.add(settings)
+        await self.session.commit()
+        await self.session.refresh(settings)
+        return settings
+
+    async def disable_channel(self, guild_id: int) -> ChatbotSettings:
+        settings = await self.get_or_create_settings(guild_id)
+        settings.ChannelId = 0
+        settings.IsEnabled = False
+        self.session.add(settings)
+        await self.session.commit()
+        await self.session.refresh(settings)
+        return settings
+
+    async def set_trigger_names(self, guild_id: int, trigger_names: list[str]) -> ChatbotSettings:
+        settings = await self.get_or_create_settings(guild_id)
+        settings.TriggerNames = ",".join(trigger_names)
+        self.session.add(settings)
+        await self.session.commit()
+        await self.session.refresh(settings)
+        return settings
