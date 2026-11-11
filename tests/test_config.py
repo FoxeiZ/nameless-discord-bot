@@ -1,6 +1,19 @@
 from __future__ import annotations
 
-from nameless.config import NamelessMusicDownloaderConfig, nameless_config
+import os
+from pathlib import Path
+
+from nameless.config import (
+    LavalinkNode,
+    NamelessChatbotConfig,
+    NamelessCommands,
+    NamelessConfig,
+    NamelessDatabaseConfig,
+    NamelessMusicDownloaderConfig,
+    interpolate_env_vars,
+    load_config,
+    nameless_config,
+)
 
 
 def test_music_downloader_config_defaults() -> None:
@@ -34,3 +47,75 @@ def test_music_downloader_config_accepts_partial_override() -> None:
     assert config.audio_format == "flac"
     assert config.link_match_threshold == 0.9
     assert config.max_playlist_items == 100
+
+
+def test_env_var_interpolation() -> None:
+    os.environ["TEST_CONFIG_ENV_KEY"] = "interpolated_value"
+    try:
+        assert interpolate_env_vars("prefix_${TEST_CONFIG_ENV_KEY}_suffix") == "prefix_interpolated_value_suffix"
+        assert interpolate_env_vars("${NONEXISTENT_VAR:-default_val}") == "default_val"
+        assert interpolate_env_vars("${NONEXISTENT_VAR}") == ""
+    finally:
+        os.environ.pop("TEST_CONFIG_ENV_KEY", None)
+
+
+def test_database_config_defaults_and_override() -> None:
+    default_db = NamelessDatabaseConfig()
+    assert default_db.url == "sqlite+aiosqlite:///nameless.db"
+    assert default_db.echo is False
+
+    custom_db = NamelessDatabaseConfig(url="postgresql+asyncpg://user:pass@localhost/db", echo=True)
+    assert custom_db.url == "postgresql+asyncpg://user:pass@localhost/db"
+    assert custom_db.echo is True
+
+
+def test_commands_prefixes_set_coercion() -> None:
+    commands = NamelessCommands(prefixes=["!", "n."])  # type: ignore[reportArgumentType]
+    assert isinstance(commands.prefixes, set)
+    assert "!" in commands.prefixes
+    assert "n." in commands.prefixes
+
+
+def test_lavalink_node_identifier_generation() -> None:
+    node = LavalinkNode(host="127.0.0.1", port=2333, password="youshallnotpass")  # noqa: S106
+    assert node.identifier == "127.0.0.1:2333"
+
+    custom_node = LavalinkNode(
+        host="127.0.0.1",
+        port=2333,
+        password="pass",
+        identifier="primary-node",  # noqa: S106
+    )
+    assert custom_node.identifier == "primary-node"
+
+
+def test_chatbot_config_api_key_env_fallback() -> None:
+    os.environ["CHATBOT_API_KEY"] = "test-chatbot-key"
+    try:
+        cfg = NamelessChatbotConfig()
+        assert cfg.api_key == "test-chatbot-key"
+    finally:
+        os.environ.pop("CHATBOT_API_KEY", None)
+
+
+def test_is_cog_enabled_checks_ignores_and_toggles() -> None:
+    cfg = NamelessConfig()
+    assert cfg.is_cog_enabled("music") is True
+
+    cfg.command.ignores = ["music"]
+    assert cfg.is_cog_enabled("music") is False
+    assert cfg.is_cog_enabled("nameless.command.music") is False
+
+    cfg.command.ignores = []
+    cfg.music.enabled = False
+    assert cfg.is_cog_enabled("music") is False
+    assert cfg.is_cog_enabled("general") is True
+
+
+def test_load_config_from_example(tmp_path: Path) -> None:
+    example_path = Path(__file__).resolve().parent.parent / "nameless.example.toml"
+    loaded = load_config(example_path)
+
+    assert loaded.nameless.version == "2026.06.13"
+    assert loaded.database.url.startswith("sqlite+aiosqlite:///")
+    assert loaded.dev.enabled is True

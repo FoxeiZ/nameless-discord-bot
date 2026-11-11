@@ -23,6 +23,13 @@ enabled = true
 debug = false
 server_sync_ids = [1201192781176131716, 348476624662036481, 1441095610760691795]
 
+# Database settings
+# :url | str: SQLAlchemy / SQLModel connection URL (supports env interpolation)
+# :echo | bool: Whether to echo SQL statements
+[database]
+url = "${DATABASE_URL:-sqlite+aiosqlite:///nameless.db}"
+echo = false
+
 # WebRadio settings
 # :enabled | bool: Whether the WebRadio feature is enabled
 # :dummy_guild_id | int | None: The guild ID to use for the dummy guild
@@ -61,6 +68,11 @@ api_id = 0
 api_hash = ""
 bot_token = ""
 chat_id = ""
+
+# Music playback settings
+# :enabled | bool: Whether music playback commands and player are enabled
+[music]
+enabled = true
 
 # Music downloader settings
 # :enabled | bool: whether the download command is registered
@@ -118,3 +130,32 @@ Style & tone:
 - If you are evaluating ambient chatter and you have nothing natural or funny to add, respond ONLY with: [SILENT].
 """
 
+# Cross-guild chat relay settings
+# :enabled | bool: Whether cross-guild chat relay is enabled
+[crossover]
+enabled = true
+
+# Honeypot channel moderation settings
+# :enabled | bool: Whether the honeypot moderation system is enabled
+[honeypot]
+enabled = true
+
+# Maimai profile lookup settings
+# :enabled | bool: Whether maimai profile commands are enabled
+[maimai]
+enabled = true
+
+# General utility commands settings
+# :enabled | bool: Whether general utility commands are enabled
+[general]
+enabled = true
+
+# Owner commands settings
+# :enabled | bool: Whether owner commands are enabled
+[owner]
+enabled = true
+
+# Test commands settings
+# :enabled | bool: Whether test commands are enabled
+[test]
+enabled = true

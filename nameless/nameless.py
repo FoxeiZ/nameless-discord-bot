@@ -10,7 +10,7 @@ from discord import ActivityType, Permissions
 from discord.ext import commands
 
 import nameless.command
-from nameless.config import nameless_config
+from nameless.config import NamelessConfig, load_config, nameless_config
 from nameless.custom.cache import nameless_cache
 from nameless.db import db
 
@@ -20,21 +20,26 @@ __all__ = ["Nameless"]
 class Nameless(commands.Bot):
     """Customized Discord instance, or so called, nameless* bot."""
 
-    def __init__(self, *args: object, **kwargs: object):
+    def __init__(self, *args: object, config: NamelessConfig | None = None, **kwargs: object):
+        self.config: NamelessConfig = config or load_config()
+        self.is_shutting_down: bool = False
+        self.start_time: datetime | None = None
+
         _intents: discord.Intents = discord.Intents.default()
         _intents.message_content = True
         _intents.members = True
 
-        _prefixes: set[str] = nameless_config.command.prefixes
+        _prefixes: set[str] = set(self.config.command.prefixes)
         _prefixes.add("nl.")
 
         super().__init__(
             _prefixes,
             *args,
             intents=_intents,
-            description=nameless_config.nameless.description,
+            description=self.config.nameless.description,
             **kwargs,
         )
+        self.config.runtime.is_shutting_down = False
         nameless_config.runtime.is_shutting_down = False
         self._file_watcher = None
 
@@ -67,7 +72,9 @@ class Nameless(commands.Bot):
         logging.info("Logged in as %s (ID: %s)", str(self.user), self.user.id)
 
         logging.info("nameless* is now operational!")
-        nameless_config.nameless.start_time = datetime.now(UTC)
+        self.start_time = datetime.now(UTC)
+        self.config.nameless.start_time = self.start_time
+        nameless_config.nameless.start_time = self.start_time
 
     # @override
     # async def on_command_error(self, context: commands.Context[Self], exception: commands.errors.CommandError):
@@ -87,6 +94,8 @@ class Nameless(commands.Bot):
     @override
     async def close(self):
         logging.warning("Shutting down...")
+        self.is_shutting_down = True
+        self.config.runtime.is_shutting_down = True
         nameless_config.runtime.is_shutting_down = True
 
         if self._file_watcher:
