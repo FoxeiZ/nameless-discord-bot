@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
 from discord.ext import commands
 
 __all__ = [
@@ -46,3 +51,7 @@ class LinkConversionError(DownloadCommandError):
 
 class NoConfidentMatchError(LinkConversionError):
     default_message = "No confident match was found for that link."
+
+    def __init__(self, message: str | None = None, *, candidates: Sequence[object] | None = None) -> None:
+        super().__init__(message or self.default_message)
+        self.candidates: Sequence[object] = candidates or []
