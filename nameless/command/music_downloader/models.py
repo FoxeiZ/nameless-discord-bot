@@ -15,6 +15,7 @@ class TrackMetadata(TypedDict):
     album_artist: str
     cover_url: str
     isrc: str
+    genre: NotRequired[str]
     duration_ms: int
     release_date: NotRequired[str]
     track_number: NotRequired[int]

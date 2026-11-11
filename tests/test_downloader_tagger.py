@@ -105,6 +105,7 @@ def test_tagging_formats(requires_ffmpeg: bool):
         "artists": "Song Artist",
         "album": "Song Album",
         "album_artist": "Album Artist",
+        "genre": "Test Genre",
         "cover_url": "http://example.com/cover.jpg",
         "duration_ms": 180000,
         "track_number": 3,
@@ -151,6 +152,7 @@ def test_tagging_formats(requires_ffmpeg: bool):
         assert audio_flac["artist"] == ["Song Artist"]
         assert audio_flac["album"] == ["Song Album"]
         assert audio_flac["albumartist"] == ["Album Artist"]
+        assert audio_flac["genre"] == ["Test Genre"]
         assert audio_flac["tracknumber"] == ["3"]
         assert audio_flac["tracktotal"] == ["10"]
         assert audio_flac["discnumber"] == ["1"]
@@ -194,6 +196,7 @@ def test_tagging_formats(requires_ffmpeg: bool):
         assert audio_mp4["\xa9ART"] == ["Song Artist"]
         assert audio_mp4["\xa9alb"] == ["Song Album"]
         assert audio_mp4["aART"] == ["Album Artist"]
+        assert audio_mp4["\xa9gen"] == ["Test Genre"]
         assert audio_mp4["\xa9day"] == ["2023-01-01"]
         assert audio_mp4["cprt"] == ["Copyright 2023"]
         assert audio_mp4["trkn"] == [(3, 10)]
@@ -233,6 +236,7 @@ def test_tagging_formats(requires_ffmpeg: bool):
         assert audio_mp3["TPE1"].text == ["Song Artist"]
         assert audio_mp3["TALB"].text == ["Song Album"]
         assert audio_mp3["TPE2"].text == ["Album Artist"]
+        assert audio_mp3["TCON"].text == ["Test Genre"]
         assert audio_mp3["TRCK"].text == ["3/10"]
         assert audio_mp3["TPOS"].text == ["1/1"]
         assert str(audio_mp3["TDRC"].text[0]) == "2023-01-01"
@@ -282,6 +286,7 @@ def test_tagging_formats(requires_ffmpeg: bool):
         assert audio_opus["artist"] == ["Song Artist"]
         assert audio_opus["album"] == ["Song Album"]
         assert audio_opus["albumartist"] == ["Album Artist"]
+        assert audio_opus["genre"] == ["Test Genre"]
         assert audio_opus["tracknumber"] == ["3"]
         assert audio_opus["tracktotal"] == ["10"]
         assert audio_opus["discnumber"] == ["1"]

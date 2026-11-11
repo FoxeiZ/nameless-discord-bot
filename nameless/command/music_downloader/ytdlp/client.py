@@ -13,7 +13,7 @@ from yt_dlp.utils import DownloadError
 
 from nameless.command.music_downloader.exceptions import DownloadCommandError, NoTracksFoundError, TrackUnavailableError
 from nameless.command.music_downloader.ytdlp.errors import translate_download_error
-from nameless.command.music_downloader.ytdlp.options import build_download_options, build_extract_options
+from nameless.command.music_downloader.ytdlp.options import FlatMode, build_download_options, build_extract_options
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -71,7 +71,7 @@ class YtDlpClient:
         self,
         url: str,
         *,
-        flat: bool,
+        flat: FlatMode,
         noplaylist: bool,
         playlist_limit: int | None = None,
     ) -> dict[str, Any]:

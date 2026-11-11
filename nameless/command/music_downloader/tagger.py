@@ -30,6 +30,7 @@ def tag_flac(file_path: str, metadata: TrackMetadata, cover_bytes: bytes | None 
     audio["artist"] = metadata.get("artists", "")
     audio["album"] = metadata.get("album", "")
     audio["albumartist"] = metadata.get("album_artist", "")
+    audio["genre"] = metadata.get("genre", "")
     audio["tracknumber"] = str(metadata.get("track_number") or "")
     if metadata.get("total_tracks"):
         audio["tracktotal"] = str(metadata.get("total_tracks"))
@@ -67,6 +68,7 @@ def tag_mp4(file_path: str, metadata: TrackMetadata, cover_bytes: bytes | None =
     audio["\xa9ART"] = metadata.get("artists", "")
     audio["\xa9alb"] = metadata.get("album", "")
     audio["aART"] = metadata.get("album_artist", "")
+    audio["\xa9gen"] = metadata.get("genre", "")
     audio["\xa9day"] = metadata.get("release_date", "")
     audio["cprt"] = metadata.get("copyright", "")
 
@@ -107,6 +109,7 @@ def tag_mp3(file_path: str, metadata: TrackMetadata, cover_bytes: bytes | None =
     audio["artist"] = metadata.get("artists", "")
     audio["album"] = metadata.get("album", "")
     audio["albumartist"] = metadata.get("album_artist", "")
+    audio["genre"] = metadata.get("genre", "")
 
     track_num = str(metadata.get("track_number") or "")
     if metadata.get("total_tracks"):
@@ -154,6 +157,7 @@ def tag_opus(file_path: str, metadata: TrackMetadata, cover_bytes: bytes | None 
     audio["artist"] = metadata.get("artists", "")
     audio["album"] = metadata.get("album", "")
     audio["albumartist"] = metadata.get("album_artist", "")
+    audio["genre"] = metadata.get("genre", "")
     audio["tracknumber"] = str(metadata.get("track_number") or "")
     if metadata.get("total_tracks"):
         audio["tracktotal"] = str(metadata.get("total_tracks"))

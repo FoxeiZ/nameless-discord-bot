@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -11,6 +11,8 @@ if TYPE_CHECKING:
     from nameless.config import NamelessMusicDownloaderConfig
 
 __all__ = ["AUDIO_FORMATS", "JS_RUNTIMES", "build_download_options", "build_extract_options"]
+
+FlatMode = bool | Literal["in_playlist"]
 
 AUDIO_FORMATS: Final[frozenset[str]] = frozenset({"opus", "m4a", "mp3", "flac"})
 JS_RUNTIMES: Final[frozenset[str]] = frozenset({"deno", "node", "bun"})
@@ -105,7 +107,7 @@ def build_download_options(
 def build_extract_options(
     config: NamelessMusicDownloaderConfig,
     *,
-    flat: bool,
+    flat: FlatMode,
     noplaylist: bool,
     logger: Logger,
     playlist_limit: int | None = None,
