@@ -77,7 +77,7 @@ def test_commands_prefixes_set_coercion() -> None:
 
 
 def test_lavalink_node_identifier_generation() -> None:
-    node = LavalinkNode(host="127.0.0.1", port=2333, password="youshallnotpass")  # noqa: S106
+    node = LavalinkNode(host="127.0.0.1", port=2333, password="youshallnotpass")
     assert node.identifier == "127.0.0.1:2333"
 
     custom_node = LavalinkNode(

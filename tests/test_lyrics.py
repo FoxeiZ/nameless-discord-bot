@@ -1,4 +1,3 @@
-# ruff: noqa: E501
 from __future__ import annotations
 
 import json
@@ -210,7 +209,9 @@ def test_real_lyrics_api(run_lyrics_api: Any) -> None:
         print(f"Shazam real API call failed: {e}")
 
     try:
-        spotify_prov = SpotifyLyrics("Blinding Lights", "The Weeknd", spotify_id="0VjIjW4GlUZAMYd2vXMi3b", session=session)
+        spotify_prov = SpotifyLyrics(
+            "Blinding Lights", "The Weeknd", spotify_id="0VjIjW4GlUZAMYd2vXMi3b", session=session
+        )
         lyrics_spoti = spotify_prov.get_synced() or spotify_prov.get_unsynced()
         if lyrics_spoti:
             success_providers.append("Spotify")

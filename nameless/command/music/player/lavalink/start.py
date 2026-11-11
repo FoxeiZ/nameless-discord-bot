@@ -53,7 +53,8 @@ async def _monitor_lavalink_output(stream: asyncio.StreamReader) -> None:
             elif "status code for oauth2 token fetch" in decoded:
                 logging.error("Lavalink YouTube OAuth2: %s", decoded)
                 logging.error(
-                    "Lavalink will not restart until this is resolved. Please check your network connection and ensure your credentials are correct.",
+                    "Lavalink will not restart until this is resolved. "
+                    "Please check your network connection and ensure your credentials are correct.",
                 )
                 stop_event.set()
         except Exception as e:

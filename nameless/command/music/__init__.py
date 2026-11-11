@@ -231,7 +231,7 @@ class MusicCommands(commands.GroupCog, name="music"):
         else:
             vc_members = filter(lambda m: not m.bot, after.channel.members)
             if not any(m.id != self.bot.user.id for m in vc_members):
-                # TODO: add a config option for auto-pause instead of hardcoding it here
+                # note: add a config option for auto-pause instead of hardcoding it here
                 await player.set_pause(True)
                 embed = create_info_embed(
                     "Auto-Paused",

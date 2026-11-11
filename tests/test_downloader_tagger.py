@@ -62,7 +62,7 @@ def test_container_conversion_codec_selection():
         patch(
             "nameless.command.music_downloader.downloader.downloader.get_lyrics",
             return_value="[00:00.00] Mocked Lyrics",
-        ) as mock_get_lyrics,
+        ),
     ):
         downloader.download_track(track_meta, "test", "dummy_dir")
 
@@ -87,7 +87,7 @@ def test_container_conversion_codec_selection():
         patch(
             "nameless.command.music_downloader.downloader.downloader.get_lyrics",
             return_value="[00:00.00] Mocked Lyrics",
-        ) as mock_get_lyrics,
+        ),
     ):
         downloader.download_track(track_meta, "test", "dummy_dir")
 

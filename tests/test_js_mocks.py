@@ -73,7 +73,9 @@ def test_service_health_check() -> None:
     mock_client.get.return_value = mock_response
     mock_client.__enter__.return_value = mock_client
 
-    with patch("nameless.command.music_downloader.downloader.utils.health_check.httpx.Client", return_value=mock_client):
+    with patch(
+        "nameless.command.music_downloader.downloader.utils.health_check.httpx.Client", return_value=mock_client
+    ):
         res = check_service_health(manifest_healthy)  # type: ignore
         assert res is True
         mock_client.get.assert_called_once_with(
@@ -102,7 +104,10 @@ def test_service_health_check() -> None:
     mock_unhealthy_client.get.return_value = mock_unhealthy_response
     mock_unhealthy_client.__enter__.return_value = mock_unhealthy_client
 
-    with patch("nameless.command.music_downloader.downloader.utils.health_check.httpx.Client", return_value=mock_unhealthy_client):
+    with patch(
+        "nameless.command.music_downloader.downloader.utils.health_check.httpx.Client",
+        return_value=mock_unhealthy_client,
+    ):
         res_unhealthy = check_service_health(manifest_healthy)  # type: ignore
         assert res_unhealthy is False
 
@@ -114,7 +119,10 @@ def test_service_health_check() -> None:
     mock_exception_client.get.side_effect = Exception("connection error")
     mock_exception_client.__enter__.return_value = mock_exception_client
 
-    with patch("nameless.command.music_downloader.downloader.utils.health_check.httpx.Client", return_value=mock_exception_client):
+    with patch(
+        "nameless.command.music_downloader.downloader.utils.health_check.httpx.Client",
+        return_value=mock_exception_client,
+    ):
         res_exception = check_service_health(manifest_healthy)  # type: ignore
         assert res_exception is False
 
@@ -138,7 +146,10 @@ def test_service_health_check() -> None:
         ],
         "settings": [],
     }
-    with patch("nameless.command.music_downloader.downloader.utils.health_check.httpx.Client", return_value=mock_exception_client):
+    with patch(
+        "nameless.command.music_downloader.downloader.utils.health_check.httpx.Client",
+        return_value=mock_exception_client,
+    ):
         res_optional = check_service_health(manifest_optional)  # type: ignore
         assert res_optional is True
 

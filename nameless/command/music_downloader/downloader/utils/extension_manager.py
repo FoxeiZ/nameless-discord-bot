@@ -40,7 +40,9 @@ def check_and_update_extension(extension_name: str) -> Path:
 
     try:
         with httpx.Client(http2=True) as client:
-            r = client.get(REGISTRY_URL, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}, timeout=15)
+            r = client.get(
+                REGISTRY_URL, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}, timeout=15
+            )
             r.raise_for_status()
             registry_data = r.json()
     except Exception as e:

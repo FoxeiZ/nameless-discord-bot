@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+import contextlib
 import logging
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -12,6 +12,7 @@ from sqlmodel import select
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
+    from pathlib import Path
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,10 +38,8 @@ async def setup_db(db_path: Path) -> AsyncGenerator[None, None]:
 
     await db.dispose()
     if db_path.exists():
-        try:
+        with contextlib.suppress(OSError):
             db_path.unlink()
-        except OSError:
-            pass
     logger.info("Test database cleaned up")
 
 
