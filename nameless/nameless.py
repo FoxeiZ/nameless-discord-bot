@@ -13,7 +13,7 @@ from discord.ext import commands
 
 import nameless.command
 from nameless.command.music.exceptions import MusicError
-from nameless.config import NamelessConfig, load_config, nameless_config
+from nameless.config import NamelessConfig, nameless_config
 from nameless.custom.cache import nameless_cache
 from nameless.db import db
 
@@ -24,7 +24,7 @@ class Nameless(commands.Bot):
     """Customized Discord instance, or so called, nameless* bot."""
 
     def __init__(self, *args: object, config: NamelessConfig | None = None, **kwargs: object) -> None:
-        self.config: NamelessConfig = config or load_config()
+        self.config: NamelessConfig = config or nameless_config
         self.is_shutting_down: bool = False
         self.start_time: datetime | None = None
 
@@ -42,8 +42,6 @@ class Nameless(commands.Bot):
             description=self.config.nameless.description,
             **kwargs,
         )
-        self.config.runtime.is_shutting_down = False
-        nameless_config.runtime.is_shutting_down = False
 
     @override
     async def setup_hook(self) -> None:
@@ -79,8 +77,6 @@ class Nameless(commands.Bot):
 
         logging.info("nameless* is now operational!")
         self.start_time = datetime.now(UTC)
-        self.config.nameless.start_time = self.start_time
-        nameless_config.nameless.start_time = self.start_time
 
     @override
     async def on_command_error(
@@ -193,8 +189,6 @@ class Nameless(commands.Bot):
     async def close(self) -> None:
         logging.warning("Shutting down...")
         self.is_shutting_down = True
-        self.config.runtime.is_shutting_down = True
-        nameless_config.runtime.is_shutting_down = True
 
         try:
             await db.dispose()

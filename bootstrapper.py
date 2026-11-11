@@ -8,13 +8,12 @@ load_dotenv()
 import logging
 
 import discord
-from nameless.config import load_config
+from nameless.config import nameless_config
 
 from nameless import Nameless
 
-config = load_config()
-
-discord.utils.setup_logging(level=logging.DEBUG if config.dev.debug else logging.INFO)
+# the module level instance is the single source of truth, so construct it exactly once
+discord.utils.setup_logging(level=logging.DEBUG if nameless_config.dev.debug else logging.INFO)
 logging.getLogger().name = "nameless"
 
-Nameless(config=config).start_bot(is_debug=config.dev.debug)
+Nameless(config=nameless_config).start_bot(is_debug=nameless_config.dev.debug)

@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from nameless.command.owner import OwnerCommand
-from nameless.config import NamelessConfig, NamelessDevConfig
+from nameless.config import NamelessConfig, NamelessDevConfig, nameless_config
 
 from nameless import Nameless
 
@@ -20,6 +20,20 @@ def test_nameless_initialization_defaults() -> None:
     assert bot.start_time is None
     assert bot.config.dev.enabled is True
     assert bot.config.dev.debug is True
+
+
+def test_default_config_is_the_single_module_level_instance() -> None:
+    # a second instance here is the bug this guards against: two objects diverge silently
+    bot = Nameless()
+
+    assert bot.config is nameless_config
+
+
+def test_nameless_does_not_reload_configuration() -> None:
+    with patch("nameless.config.load_config", side_effect=AssertionError("load_config must not run twice")):
+        bot = Nameless()
+
+    assert bot.config is nameless_config
 
 
 @pytest.mark.asyncio

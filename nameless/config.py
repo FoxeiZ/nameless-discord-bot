@@ -4,7 +4,6 @@ import logging
 import os
 import re
 import tomllib
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Self
 
@@ -28,7 +27,6 @@ __all__ = [
     "NamelessMusicConfig",
     "NamelessMusicDownloaderConfig",
     "NamelessOwnerConfig",
-    "NamelessRuntime",
     "NamelessTelegramConfig",
     "NamelessTestConfig",
     "NamelessWebRadio",
@@ -86,13 +84,6 @@ class NamelessMetadata(NamelessBaseModel):
     version: str = "1.0.0"
     description: str = ""
     support_server: str = ""
-    start_time: datetime = Field(default_factory=lambda: datetime.now(UTC))
-
-
-class NamelessRuntime(NamelessBaseModel):
-    """Runtime flags preserved for backwards compatibility."""
-
-    is_shutting_down: bool = False
 
 
 class NamelessCommands(NamelessBaseModel):
@@ -246,7 +237,6 @@ class NamelessConfig(NamelessBaseModel):
     command: NamelessCommands = Field(default_factory=NamelessCommands)
     dev: NamelessDevConfig = Field(default_factory=NamelessDevConfig)
     database: NamelessDatabaseConfig = Field(default_factory=NamelessDatabaseConfig)
-    runtime: NamelessRuntime = Field(default_factory=NamelessRuntime)
     blacklist: NamelessBlacklist = Field(default_factory=NamelessBlacklist)
     lavalinks: list[LavalinkNode] = Field(default_factory=list)
     lavalink_host_settings: LavalinkHostSettings = Field(default_factory=LavalinkHostSettings)
