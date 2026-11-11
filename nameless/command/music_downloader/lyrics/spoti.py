@@ -20,15 +20,30 @@ class SpotifyLyrics(LyricsBase):
     name = "spotify"
 
     def get_data(self) -> None:
-        resp = self.session.get(f"https://spotify-lyrics-api-yeah.vercel.app/api/lyrics?url={self.spotify_id}")
+        if not self.spotify_id:
+            self.cache = None
+            return
+
+        url = (
+            self.spotify_id
+            if self.spotify_id.startswith("http")
+            else f"https://open.spotify.com/track/{self.spotify_id}"
+        )
+        resp = self.session.get(f"https://spotify-lyrics-api-yeah.vercel.app/api/lyrics?url={url}")
         if resp.status_code in (200, 404):
             self.cache = resp.json()
         else:
-            self.logger.error(f"Failed to fetch lyrics from Spotify API: {resp.status_code} {resp.text}")
+            self.logger.error("failed to fetch lyrics from Spotify API: %s %s", resp.status_code, resp.text)
             self.cache = None
         super().post_init()
 
+    def get_synced(self) -> str | None:
+        return None
+
     def get_unsynced(self) -> str | None:
+        if not self.spotify_id:
+            return None
+
         if not self.cache:
             self.get_data()
 

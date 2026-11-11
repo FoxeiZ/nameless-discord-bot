@@ -50,7 +50,7 @@ class InnerTubeBase:
 
 class LyricsBase:
     if TYPE_CHECKING:
-        spotify_id: str
+        spotify_id: str | None
         title: str
         artist: str
 
@@ -62,18 +62,18 @@ class LyricsBase:
 
     def __init__(
         self,
-        spotify_id: str,
         title: str,
         artist: str,
+        spotify_id: str | None = None,
         session: httpx.Client | None = None,
     ):
-        self.spotify_id = spotify_id
         self.title = title
         self.artist = artist
+        self.spotify_id = spotify_id
         self.logger = logging.getLogger(f"lyrics:{self.name}")
         self.session = session or httpx.Client(http2=True)
         self.session.headers.update(self.HEADERS)
-        self._cache: Any | None
+        self._cache: Any | None = None
         self.post_init()
 
     @property

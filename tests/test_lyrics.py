@@ -10,6 +10,7 @@ from nameless.command.music_downloader.lyrics import get_lyrics
 from nameless.command.music_downloader.lyrics.lrclib import LrcLibLyrics
 from nameless.command.music_downloader.lyrics.musixmatch import MusixMatchLyrics
 from nameless.command.music_downloader.lyrics.shazam import ShazamLyrics
+from nameless.command.music_downloader.lyrics.spoti import SpotifyLyrics
 
 
 def test_lrclib_lyrics():
@@ -140,6 +141,26 @@ def test_shazam_lyrics():
     assert lyrics.get_unsynced() == "Shazam Unsynced Lyrics\nLine 2"
 
 
+def test_spotify_lyrics_with_id():
+    session_mock = MagicMock()
+    response_mock = MagicMock()
+    response_mock.status_code = 200
+    response_mock.json.return_value = {"lyrics": "Spotify Lyrics\nLine 2"}
+    session_mock.get.return_value = response_mock
+
+    lyrics = SpotifyLyrics("Title", "Artist", spotify_id="12345", session=session_mock)
+    assert lyrics.get_synced() is None
+    assert lyrics.get_unsynced() == "Spotify Lyrics\nLine 2"
+
+
+def test_spotify_lyrics_without_id():
+    session_mock = MagicMock()
+    lyrics = SpotifyLyrics("Title", "Artist", session=session_mock)
+    assert lyrics.get_synced() is None
+    assert lyrics.get_unsynced() is None
+    assert not session_mock.get.called
+
+
 def test_get_lyrics_fallback():
     mock_shazam = MagicMock()
     mock_shazam_inst = mock_shazam.return_value
@@ -187,6 +208,14 @@ def test_real_lyrics_api(run_lyrics_api: Any) -> None:
             success_providers.append("Shazam")
     except Exception as e:
         print(f"Shazam real API call failed: {e}")
+
+    try:
+        spotify_prov = SpotifyLyrics("Blinding Lights", "The Weeknd", spotify_id="0VjIjW4GlUZAMYd2vXMi3b", session=session)
+        lyrics_spoti = spotify_prov.get_synced() or spotify_prov.get_unsynced()
+        if lyrics_spoti:
+            success_providers.append("Spotify")
+    except Exception as e:
+        print(f"Spotify real API call failed: {e}")
 
     assert len(success_providers) > 0, "No lyrics providers returned results."
     print(f"Successfully fetched lyrics from: {', '.join(success_providers)}")

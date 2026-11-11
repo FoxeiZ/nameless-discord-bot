@@ -383,7 +383,10 @@ class MusicDownloader:
 
         if fetch_lyrics:
             if "lyrics" not in track_meta:
-                lyrics = get_lyrics(track_meta["title"], track_meta["artists"])
+                spotify_id = track_meta.get("spotify_id") or (
+                    track_meta.get("id") if track_meta.get("service") in ("spoti", "spotify") else None
+                )
+                lyrics = get_lyrics(track_meta["title"], track_meta["artists"], spotify_id=spotify_id)
                 if lyrics:
                     track_meta["lyrics"] = lyrics
                     track_meta["lyrics_lrc"] = lyrics

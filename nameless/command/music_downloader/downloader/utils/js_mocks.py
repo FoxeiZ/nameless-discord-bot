@@ -205,7 +205,7 @@ class FileMock:
 
 
 class GoBackendMock:
-    def __init__(self, lyrics_getter: Callable[[str, str, str], str | None] | None = None):
+    def __init__(self, lyrics_getter: Callable[..., str | None] | None = None):
         self.lyrics_getter = lyrics_getter
 
     def sanitize_filename(self, filename: str) -> str:
@@ -288,7 +288,10 @@ class GoBackendMock:
             duration_ms,
         )
         if self.lyrics_getter:
-            lyrics = self.lyrics_getter(spotify_id, title, artist)
+            try:
+                lyrics = self.lyrics_getter(title, artist, spotify_id=spotify_id)
+            except TypeError:
+                lyrics = self.lyrics_getter(title, artist)
             if lyrics:
                 return json.dumps({"error": None, "lyrics": lyrics})
         return json.dumps({"error": "not implemented", "lyrics": ""})
@@ -672,7 +675,7 @@ def register_mocks_in_context(
     ctx: JsContext,
     data_dir: Path,
     manifest: ProviderManifest,
-    lyrics_getter: Callable[[str, str, str], str | None] | None = None,
+    lyrics_getter: Callable[..., str | None] | None = None,
 ) -> None:
     url_mock = UrlMock()
     http_mock = HttpMock()
