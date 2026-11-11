@@ -18,6 +18,7 @@ from pyrogram import Client
 from nameless.command.music.ui.track_selector import TrackSelector
 from nameless.command.music_downloader.downloader.downloader import MusicDownloader
 from nameless.command.music_downloader.enums import StatusState
+from nameless.command.music_downloader.exceptions import DownloadCommandError
 from nameless.command.music_downloader.helpers import (
     cleanup_download_files,
     package_downloaded_files,
@@ -368,10 +369,6 @@ class DownloadTrackOption:
             author=metadata["artists"],
             length=metadata["duration_ms"] or None,
         )
-
-
-class DownloadCommandError(commands.CommandError):
-    pass
 
 
 class MusicDownloaderCommand(commands.Cog):
