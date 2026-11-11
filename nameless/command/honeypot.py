@@ -7,10 +7,8 @@ from typing import TYPE_CHECKING, override
 import discord
 from discord.ext import commands
 
-from nameless.custom.cache import nameless_cache
 from nameless.db import db
 from nameless.db.repositories import GuildRepository
-from nameless.utils import create_cache_key
 
 if TYPE_CHECKING:
     from nameless import Nameless
@@ -31,10 +29,6 @@ class HoneypotCommand(commands.Cog):
             guild_repo = GuildRepository(session)
             guilds = await guild_repo.get_guilds_with_honeypot()
             self._active_honeypots = {g.Id: g.HoneypotChannelId for g in guilds if g.HoneypotChannelId > 0}
-
-    def _create_honeypot_cache_key(self, this_guild: discord.Guild) -> str:
-        """Create honeypot cache key."""
-        return create_cache_key("honeypot", str(this_guild.id))
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message) -> None:
@@ -89,7 +83,6 @@ class HoneypotCommand(commands.Cog):
             )
 
         self._active_honeypots[ctx.guild.id] = created_channel.id
-        nameless_cache.set_key(self._create_honeypot_cache_key(ctx.guild))
 
         await ctx.send(
             f"Created spam-bait channel {created_channel.mention}. "
@@ -137,7 +130,6 @@ class HoneypotCommand(commands.Cog):
             )
 
         self._active_honeypots.pop(ctx.guild.id, None)
-        nameless_cache.invalidate_key(self._create_honeypot_cache_key(ctx.guild))
 
         if channel_name:
             await ctx.send(f"Deleted spam-bait channel `#{channel_name}`.")

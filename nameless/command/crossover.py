@@ -22,12 +22,13 @@ from nameless.utils import create_cache_key
 if TYPE_CHECKING:
     from nameless import Nameless
 
+logger = logging.getLogger(__name__)
 
 __all__ = ["CrossOverCommand"]
 
 
 class CrossOverCommand(commands.Cog):
-    def __init__(self, bot: Nameless):
+    def __init__(self, bot: Nameless) -> None:
         self.bot: Nameless = bot
 
     def _create_guild_channel_cache_key(self, this_guild: discord.Guild, this_channel: NamelessTextable) -> str:
@@ -72,37 +73,32 @@ class CrossOverCommand(commands.Cog):
             connections = await conn_repo.get_by_source(this_guild.id, this_channel.id)
 
             msg_repo = CrossChatMessageRepository(session)
-            connection_messages: dict[str, list[CrossChatMessage]] = {}
+            connection_messages: dict[str, CrossChatMessage] = {}
             for conn in connections:
-                messages = await msg_repo.get_by_connection(conn.UUID)
-
-                filtered_messages = [msg for msg in messages if msg.OriginMessageId == this_message.id]
-                connection_messages[conn.UUID] = filtered_messages
+                msg = await msg_repo.get_by_origin_message(conn.UUID, this_message.id)
+                if msg is not None:
+                    connection_messages[conn.UUID] = msg
 
         result_list: list[tuple[CrossChatConnection, discord.Message]] = []
 
         for conn in connections:
             guild = self.bot.get_guild(conn.TargetGuildId)
-
             if guild is None:
                 continue
 
             channel = guild.get_channel(conn.TargetChannelId)
-
-            if channel is None:
+            if channel is None or not isinstance(channel, NamelessTextable):
                 continue
 
-            if not isinstance(channel, NamelessTextable):
+            chat_msg = connection_messages.get(conn.UUID)
+            if chat_msg is None:
                 continue
 
-            messages = connection_messages.get(conn.UUID, [])
-            if not messages:
+            try:
+                the_true_message = await channel.fetch_message(chat_msg.ClonedMessageId)
+                result_list.append((conn, the_true_message))
+            except (discord.NotFound, discord.Forbidden):
                 continue
-
-            the_true_id: int = messages[0].ClonedMessageId
-            the_true_message = await channel.fetch_message(the_true_id)
-
-            result_list.append((conn, the_true_message))
 
         return result_list
 
@@ -131,10 +127,15 @@ class CrossOverCommand(commands.Cog):
         return conn1 is not None and conn2 is not None
 
     @commands.Cog.listener()
-    async def on_message(self, message: discord.Message):
-        assert message.guild is not None
-        assert message.channel is not None
-        assert self.bot.user is not None
+    async def on_message(self, message: discord.Message) -> None:
+        if message.guild is None:
+            return
+
+        if self.bot.user is not None and message.author.id == self.bot.user.id:
+            return
+
+        if message.author.bot or message.webhook_id is not None:
+            return
 
         if not isinstance(message.channel, NamelessTextable):
             return
@@ -142,21 +143,15 @@ class CrossOverCommand(commands.Cog):
         cache_key = self._create_guild_channel_cache_key(message.guild, message.channel)
         prefix_list: set[str] = set(self.bot.config.command.prefixes) if hasattr(self.bot, "config") else {"nl."}
 
-        # We ignore:
-        # - Message from nameless* itself.
-        # - Message without a content.
-        # - Actual commands.
-        # - (Guild, Channel) not in cache.
+        # ignore empty or command messages or non-cached channels
         if (
-            message.author.id == self.bot.user.id
-            or len(message.content) == 0
+            len(message.content) == 0
             or any(message.content.startswith(prefix) for prefix in prefix_list)
             or not nameless_cache.get_key(cache_key)
         ):
             return
 
         for conn, channel in await self._get_subscribed_channels(message.guild, message.channel):
-            # Fail-safe
             nameless_cache.set_key(cache_key)
 
             embed = discord.Embed(description=message.content, color=discord.Colour.orange())
@@ -170,57 +165,71 @@ class CrossOverCommand(commands.Cog):
                 icon_url=guild_icon,
             )
 
-            sent_message = await channel.send(
-                embed=embed,
-                stickers=message.stickers,
-                files=[await x.to_file() for x in message.attachments],
-            )
-
-            async with db.get_session_context() as session:
-                msg_repo = CrossChatMessageRepository(session)
-                chat_message = CrossChatMessage(
-                    ConnectionId=conn.UUID,
-                    OriginMessageId=message.id,
-                    ClonedMessageId=sent_message.id,
+            try:
+                sent_message = await channel.send(
+                    embed=embed,
+                    stickers=message.stickers,
+                    files=[await x.to_file() for x in message.attachments],
                 )
-                await msg_repo.create(chat_message)
+
+                async with db.get_session_context() as session:
+                    msg_repo = CrossChatMessageRepository(session)
+                    chat_message = CrossChatMessage(
+                        ConnectionId=conn.UUID,
+                        OriginMessageId=message.id,
+                        ClonedMessageId=sent_message.id,
+                    )
+                    await msg_repo.create(chat_message)
+            except discord.HTTPException:
+                logger.warning(
+                    "Failed to relay message to channel %s in guild %s",
+                    channel.id,
+                    conn.TargetGuildId,
+                )
 
     @commands.Cog.listener()
-    async def on_message_edit(self, _: discord.Message, message: discord.Message):
-        assert message.guild is not None
-        assert message.channel is not None
-        assert self.bot.user is not None
+    async def on_message_edit(self, _: discord.Message, message: discord.Message) -> None:
+        if message.guild is None:
+            return
 
-        if message.author.id == self.bot.user.id:
+        if self.bot.user is not None and message.author.id == self.bot.user.id:
+            return
+
+        if message.author.bot or message.webhook_id is not None:
             return
 
         if not isinstance(message.channel, NamelessTextable):
             return
 
         for _conn, the_message in await self._get_subscribed_messages(message.guild, message.channel, message):
+            if not the_message.embeds:
+                continue
             the_embed = the_message.embeds[0]
             the_embed.description = message.content
 
-            await the_message.edit(embed=the_embed)
+            with contextlib.suppress(discord.HTTPException):
+                await the_message.edit(embed=the_embed)
 
     @commands.Cog.listener()
-    async def on_message_delete(self, message: discord.Message):
-        assert message.guild is not None
-        assert message.channel is not None
-        assert self.bot.user is not None
+    async def on_message_delete(self, message: discord.Message) -> None:
+        if message.guild is None:
+            return
 
-        if message.author.id == self.bot.user.id:
+        if self.bot.user is not None and message.author.id == self.bot.user.id:
+            return
+
+        if message.author.bot or message.webhook_id is not None:
             return
 
         if not isinstance(message.channel, NamelessTextable):
             return
 
         for _conn, the_message in await self._get_subscribed_messages(message.guild, message.channel, message):
-            with contextlib.suppress(discord.NotFound):
+            with contextlib.suppress(discord.HTTPException):
                 await the_message.delete()
 
     @commands.Cog.listener()
-    async def on_bulk_message_delete(self, messages: list[discord.Message]):
+    async def on_bulk_message_delete(self, messages: list[discord.Message]) -> None:
         for message in messages:
             await self.on_message_delete(message)
 
@@ -399,21 +408,29 @@ class CrossOverCommand(commands.Cog):
             await guild_repo.get_or_create(this_guild.id)
             await guild_repo.get_or_create(that_guild.id)
 
-            # Delete all connections with this room code
+            # delete only connections scoped to this channel and room
             conn_repo = CrossChatConnectionRepository(session)
-            await conn_repo.delete_by_room(room_code)
+            await conn_repo.delete_by_channel_and_room(this_guild.id, this_channel.id, room_code)
 
         await ctx.send("Disconnection success!")
 
         assert isinstance(this_channel.name, str)
 
-        await that_channel.send(f"Disconnected from `#{this_channel.name}` at `{this_guild.name}`!")
+        with contextlib.suppress(discord.HTTPException):
+            await that_channel.send(f"Disconnected from `#{this_channel.name}` at `{this_guild.name}`!")
 
         this_cache_key = self._create_guild_channel_cache_key(this_guild, this_channel)
         that_cache_key = self._create_guild_channel_cache_key(that_guild, that_channel)
 
-        nameless_cache.invalidate_key(this_cache_key)
-        nameless_cache.invalidate_key(that_cache_key)
+        async with db.get_session_context() as session:
+            conn_repo = CrossChatConnectionRepository(session)
+            remaining_this = await conn_repo.get_by_source(this_guild.id, this_channel.id)
+            if not remaining_this:
+                nameless_cache.invalidate_key(this_cache_key)
+
+            remaining_that = await conn_repo.get_by_source(that_guild.id, that_channel.id)
+            if not remaining_that:
+                nameless_cache.invalidate_key(that_cache_key)
 
     @crossover.command()
     @commands.guild_only()
@@ -458,11 +475,11 @@ class CrossOverCommand(commands.Cog):
         )
 
 
-async def setup(bot: Nameless):
+async def setup(bot: Nameless) -> None:
     await bot.add_cog(CrossOverCommand(bot))
-    logging.info("%s added!", __name__)
+    logger.info("CrossOverCommand cog added")
 
 
-async def teardown(bot: Nameless):
+async def teardown(bot: Nameless) -> None:
     await bot.remove_cog(CrossOverCommand.__cog_name__)
-    logging.warning("%s removed!", __name__)
+    logger.info("CrossOverCommand cog removed")

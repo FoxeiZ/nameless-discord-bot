@@ -32,11 +32,11 @@ class CrossChatRoom(BaseUUIDModel, table=True):
 
 
 class CrossChatConnection(BaseUUIDModel, table=True):
-    SourceGuildId: int | None = Field(default=None, foreign_key="guild.Id")
-    SourceChannelId: int
+    SourceGuildId: int | None = Field(default=None, foreign_key="guild.Id", index=True)
+    SourceChannelId: int = Field(index=True)
     TargetGuildId: int
     TargetChannelId: int
-    RoomId: str = Field(foreign_key="crosschatroom.UUID")
+    RoomId: str = Field(foreign_key="crosschatroom.UUID", index=True)
 
     Guild: Optional["Guild"] = Relationship(back_populates="ConnectedChats")
     Room: CrossChatRoom = Relationship(back_populates="CrossChatConnection")
@@ -44,9 +44,9 @@ class CrossChatConnection(BaseUUIDModel, table=True):
 
 
 class CrossChatMessage(BaseUUIDModel, table=True):
-    ConnectionId: str | None = Field(default=None, foreign_key="crosschatconnection.UUID")
-    OriginMessageId: int
-    ClonedMessageId: int
+    ConnectionId: str | None = Field(default=None, foreign_key="crosschatconnection.UUID", index=True)
+    OriginMessageId: int = Field(index=True)
+    ClonedMessageId: int = Field(index=True)
 
     Connection: CrossChatConnection | None = Relationship(back_populates="Messages")
 

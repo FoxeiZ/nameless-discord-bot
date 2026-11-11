@@ -6,11 +6,13 @@ import discord
 import pytest
 from nameless.command.chatbot.cog import ChatbotCog
 from nameless.command.chatbot.models import GuildChatbotState
+from nameless.config import NamelessConfig
 
 
 @pytest.mark.asyncio
 async def test_chatbot_cog_ignores_bots():
     bot = MagicMock()
+    bot.config = NamelessConfig()
     cog = ChatbotCog(bot)
 
     message = MagicMock(spec=discord.Message)
@@ -25,6 +27,7 @@ async def test_chatbot_cog_ignores_bots():
 @pytest.mark.asyncio
 async def test_chatbot_cog_ignores_wrong_channel():
     bot = MagicMock()
+    bot.config = NamelessConfig()
     cog = ChatbotCog(bot)
 
     message = MagicMock(spec=discord.Message)
@@ -45,6 +48,7 @@ async def test_chatbot_cog_ignores_wrong_channel():
 @pytest.mark.asyncio
 async def test_chatbot_cog_direct_mention_responds():
     bot = MagicMock()
+    bot.config = NamelessConfig()
     bot_user = MagicMock(spec=discord.ClientUser)
     bot_user.id = 1000
     bot_user.display_name = "Nameless"

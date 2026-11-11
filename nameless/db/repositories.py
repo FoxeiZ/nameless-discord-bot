@@ -225,6 +225,25 @@ class CrossChatConnectionRepository(BaseRepository[CrossChatConnection]):
             await self.session.commit()
         return count
 
+    async def delete_by_channel_and_room(
+        self, guild_id: int, channel_id: int, room_id: str, *, commit: bool = True
+    ) -> int:
+        stmt = select(CrossChatConnection).where(
+            CrossChatConnection.RoomId == room_id,
+            ((CrossChatConnection.SourceGuildId == guild_id) & (CrossChatConnection.SourceChannelId == channel_id))
+            | ((CrossChatConnection.TargetGuildId == guild_id) & (CrossChatConnection.TargetChannelId == channel_id)),
+        )
+        result = await self.session.execute(stmt)
+        connections = list(result.scalars().all())
+        count = 0
+        for conn in connections:
+            deleted = await self.delete(conn.Id, commit=False)
+            if deleted:
+                count += 1
+        if commit:
+            await self.session.commit()
+        return count
+
 
 class CrossChatMessageRepository(BaseRepository[CrossChatMessage]):
     def __init__(self, session: AsyncSession) -> None:

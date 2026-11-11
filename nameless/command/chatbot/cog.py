@@ -13,11 +13,11 @@ from discord.ext import commands
 from nameless.command.chatbot.buffer import ChannelChatBuffer
 from nameless.command.chatbot.models import GuildChatbotState
 from nameless.command.chatbot.service import ChatbotService
-from nameless.config import NamelessConfig
 from nameless.db import db
 from nameless.db.repositories import ChatbotSettingsRepository, GuildRepository
 
 if TYPE_CHECKING:
+    from nameless.config import NamelessConfig
     from nameless.nameless import Nameless
 
 logger = logging.getLogger(__name__)
@@ -47,13 +47,13 @@ class ChatbotCog(commands.Cog):
 
     def __init__(self, bot: Nameless) -> None:
         self.bot: Nameless = bot
-        cfg = getattr(bot, "config", None)
-        self.config: NamelessConfig = cfg if isinstance(cfg, NamelessConfig) else NamelessConfig()
+        self.config: NamelessConfig = bot.config
+        chatbot_cfg = bot.config.chatbot
         self.buffer = ChannelChatBuffer(
-            max_messages=self.config.chatbot.history_limit,
-            prefixes=self.config.command.prefixes,
+            max_messages=chatbot_cfg.history_limit,
+            prefixes=bot.config.command.prefixes,
         )
-        self.service = ChatbotService(config=self.config.chatbot)
+        self.service = ChatbotService(config=chatbot_cfg)
         self._guild_cache: dict[int, GuildChatbotState] = {}
         self._last_unsolicited_reply: dict[int, float] = {}
 
