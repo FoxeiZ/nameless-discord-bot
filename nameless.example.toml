@@ -61,3 +61,38 @@ api_id = 0
 api_hash = ""
 bot_token = ""
 chat_id = ""
+
+# Music downloader settings
+# :enabled | bool: whether the download command is registered
+# :download_root | str: base directory, a per-user folder is created inside it
+# :audio_format | str: opus | m4a | mp3 | flac
+# :max_playlist_items | int: hard cap for playlist and album expansion
+# :js_runtime | str: empty to autodetect, or one of node, deno, bun
+# :cookies_file | str: optional Netscape cookies file for age or region locked content
+# :proxy | str: optional proxy URL
+# :socket_timeout | int: network timeout in seconds
+# :concurrent_fragments | int: fragment download concurrency
+# :enrich_metadata | bool: third party metadata lookup (musixmatch, itunes)
+# :enrich_timeout | int: total seconds allowed for metadata enrichment
+# :write_lrc_sidecar | bool: also keep a .lrc file next to the audio
+# :link_conversion | bool: allow Spotify, Deezer, Tidal and Apple Music links
+# :link_match_threshold | float: minimum score to accept a converted track
+# :link_candidate_limit | int: how many search results to rank when converting
+# :link_pick_margin | float: top candidate must beat the runner-up by this to auto-select
+[music_downloader]
+enabled = true
+download_root = "Downloads"
+audio_format = "opus"
+max_playlist_items = 100
+js_runtime = ""
+cookies_file = ""
+proxy = ""
+socket_timeout = 20
+concurrent_fragments = 4
+enrich_metadata = false
+enrich_timeout = 5
+write_lrc_sidecar = false
+link_conversion = true
+link_match_threshold = 0.75
+link_candidate_limit = 5
+link_pick_margin = 0.10

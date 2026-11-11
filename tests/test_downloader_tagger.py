@@ -15,7 +15,7 @@ from mutagen.mp3 import MP3
 from mutagen.mp4 import MP4
 from mutagen.oggopus import OggOpus
 from nameless.command.music_downloader.downloader.downloader import MusicDownloader
-from nameless.command.music_downloader.downloader.tagger import (
+from nameless.command.music_downloader.tagger import (
     tag_flac,
     tag_mp3,
     tag_mp4,
@@ -23,7 +23,7 @@ from nameless.command.music_downloader.downloader.tagger import (
 )
 
 if TYPE_CHECKING:
-    from nameless.command.music_downloader import TrackMetadata
+    from nameless.command.music_downloader.models import TrackMetadata
 
 
 def test_container_conversion_codec_selection():
@@ -477,8 +477,8 @@ async def test_upload_via_external_provider_metadata_matching():
     from unittest.mock import AsyncMock
 
     from anyio import Path as AsyncPath
-    from nameless.command.music_downloader import TrackMetadata
     from nameless.command.music_downloader.helpers import upload_via_external_provider
+    from nameless.command.music_downloader.models import TrackMetadata
 
     mock_session = MagicMock()
     mock_tg_client = MagicMock()

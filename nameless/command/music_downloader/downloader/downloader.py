@@ -6,9 +6,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast, overload
 
 from nameless.command.music_downloader.downloader.providers import PROVIDER_CLASSES
-from nameless.command.music_downloader.downloader.tagger import embed_metadata
 from nameless.command.music_downloader.downloader.utils.health_check import check_service_health
 from nameless.command.music_downloader.lyrics import get_lyrics
+from nameless.command.music_downloader.tagger import embed_metadata
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

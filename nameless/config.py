@@ -83,6 +83,26 @@ class NamelessTelegramConfig:
 
 
 @dataclass(eq=False, repr=False, slots=True)
+class NamelessMusicDownloaderConfig:
+    enabled: bool = True
+    download_root: str = "Downloads"
+    audio_format: str = "opus"
+    max_playlist_items: int = 100
+    js_runtime: str = ""
+    cookies_file: str = ""
+    proxy: str = ""
+    socket_timeout: int = 20
+    concurrent_fragments: int = 4
+    enrich_metadata: bool = False
+    enrich_timeout: int = 5
+    write_lrc_sidecar: bool = False
+    link_conversion: bool = True
+    link_match_threshold: float = 0.75
+    link_candidate_limit: int = 5
+    link_pick_margin: float = 0.10
+
+
+@dataclass(eq=False, repr=False, slots=True)
 class NamelessConfig:
     nameless: NamelessMetadata
     command: NamelessCommands
@@ -93,6 +113,7 @@ class NamelessConfig:
     lavalink_host_settings: LavalinkHostSettings = field(default_factory=LavalinkHostSettings)
     webradio: NamelessWebRadio = field(default_factory=NamelessWebRadio)
     telegram: NamelessTelegramConfig = field(default_factory=NamelessTelegramConfig)
+    music_downloader: NamelessMusicDownloaderConfig = field(default_factory=NamelessMusicDownloaderConfig)
 
     def __post_init__(self):
         for key_name, value_type in self.__annotations__.items():

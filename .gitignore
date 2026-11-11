@@ -17,3 +17,4 @@ nameless.cache
 
 .cache/
 .pytest_cache/
+.docs/

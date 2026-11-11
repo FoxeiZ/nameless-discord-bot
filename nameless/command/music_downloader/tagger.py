@@ -16,7 +16,7 @@ from mutagen.mp4 import MP4, MP4Cover
 from mutagen.oggopus import OggOpus
 
 if TYPE_CHECKING:
-    from .downloader import TrackMetadata
+    from nameless.command.music_downloader.models import TrackMetadata
 
 
 logger = logging.getLogger("Tagger")

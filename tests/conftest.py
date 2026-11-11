@@ -29,6 +29,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=False,
         help="only run real lyrics API tests",
     )
+    parser.addoption(
+        "--run-ytdlp",
+        action="store_true",
+        default=False,
+        help="run real yt-dlp download tests",
+    )
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
@@ -56,3 +62,9 @@ def run_lyrics_api(request: pytest.FixtureRequest) -> None:
     if not (request.config.getoption("--run-lyrics-api") or request.config.getoption("--only-run-lyrics-api")):
         pytest.skip("skipping real lyrics API tests (use --run-lyrics-api or --only-run-lyrics-api to run)")
         # pytest.param
+
+
+@pytest.fixture
+def run_ytdlp(request: pytest.FixtureRequest) -> None:
+    if not request.config.getoption("--run-ytdlp"):
+        pytest.skip("skipping real yt-dlp tests (use --run-ytdlp to run)")

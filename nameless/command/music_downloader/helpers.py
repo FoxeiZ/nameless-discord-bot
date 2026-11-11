@@ -20,9 +20,9 @@ if TYPE_CHECKING:
     from discord.ext import commands
     from pyrogram import Client
 
+    from nameless.command.music_downloader import DownloadEmbedController
+    from nameless.command.music_downloader.models import TrackMetadata
     from nameless.nameless import Nameless
-
-    from . import DownloadEmbedController, TrackMetadata
 
 logger = logging.getLogger("MusicDownloaderHelpers")
 
