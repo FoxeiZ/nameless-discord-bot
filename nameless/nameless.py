@@ -20,7 +20,7 @@ __all__ = ["Nameless"]
 class Nameless(commands.Bot):
     """Customized Discord instance, or so called, nameless* bot."""
 
-    def __init__(self, *args: object, config: NamelessConfig | None = None, **kwargs: object):
+    def __init__(self, *args: object, config: NamelessConfig | None = None, **kwargs: object) -> None:
         self.config: NamelessConfig = config or load_config()
         self.is_shutting_down: bool = False
         self.start_time: datetime | None = None
@@ -41,30 +41,31 @@ class Nameless(commands.Bot):
         )
         self.config.runtime.is_shutting_down = False
         nameless_config.runtime.is_shutting_down = False
-        self._file_watcher = None
 
     @override
-    async def setup_hook(self):
+    async def setup_hook(self) -> None:
         await db.init()
         nameless_cache.populate_from_persistence()
         await self._register_commands()
-        # await self._setup_file_watcher()
 
         logging.info("Syncing commands.")
-        if nameless_config.dev.enabled and nameless_config.dev.server_sync_ids:
-            for guild_id in nameless_config.dev.server_sync_ids:
-                guild = discord.Object(id=guild_id)
-                self.tree.copy_global_to(guild=guild)
-                await self.tree.sync(guild=guild)
-                logging.info(f"Synced commands to guild ID: {guild_id}")
+        if self.config.dev.enabled:
+            if self.config.dev.server_sync_ids:
+                for guild_id in self.config.dev.server_sync_ids:
+                    guild = discord.Object(id=guild_id)
+                    self.tree.copy_global_to(guild=guild)
+                    await self.tree.sync(guild=guild)
+                    logging.info(f"Synced commands to guild ID: {guild_id}")
+            else:
+                await self.tree.sync()
+                logging.info("Synced commands globally in development mode.")
         else:
-            await self.tree.sync()
-            logging.info("Synced commands globally.")
-            logging.warning("Application Commands should be available in one hour.")
+            logging.info("Skipping automatic global command tree sync on startup in production mode.")
+            logging.info("Use the owner sync command to sync application commands.")
 
         logging.warning("Text-based Commands should be available now.")
 
-    async def on_ready(self):
+    async def on_ready(self) -> None:
         logging.info("Setting presence.")
         await self._change_presence()
 
@@ -80,30 +81,33 @@ class Nameless(commands.Bot):
     # async def on_command_error(self, context: commands.Context[Self], exception: commands.errors.CommandError):
     #     if isinstance(exception, MusicError):
     #         return
-
     #     logging.error("Something went wrong.", exc_info=exception)
     #     await context.send(
     #         "Something went wrong during command execution, " + "please notify us on GitHub issue if needed."
     #     )
 
-    def start_bot(self, *, is_debug: bool = False):
+    def start_bot(self, *, is_debug: bool = False) -> None:
         """Start the bot."""
         logging.info(f"This bot will now start in {'debug' if is_debug else 'production'} mode.")
         self.run(os.getenv("TOKEN", ""), log_handler=None)
 
     @override
-    async def close(self):
+    async def close(self) -> None:
         logging.warning("Shutting down...")
         self.is_shutting_down = True
         self.config.runtime.is_shutting_down = True
         nameless_config.runtime.is_shutting_down = True
 
-        if self._file_watcher:
-            self._file_watcher.stop()
-            self._file_watcher.join()
+        try:
+            await db.dispose()
+        except Exception:
+            logging.exception("Error while disposing database engine")
 
-        await db.dispose()
-        nameless_cache.yank_to_persistence()
+        try:
+            nameless_cache.yank_to_persistence()
+        except Exception:
+            logging.exception("Error while saving cache to persistence")
+
         await super().close()
 
     @staticmethod
@@ -125,84 +129,29 @@ class Nameless(commands.Bot):
 
         return perms
 
-    async def _change_presence(self):
+    async def _change_presence(self) -> None:
         """Set up nameless status."""
         await self.change_presence(
             status=discord.Status.do_not_disturb,
             activity=discord.Activity(type=ActivityType.watching, name="you"),
         )
 
-    async def _setup_file_watcher(self):
-        if not nameless_config.dev.enabled:
-            return
-
-        # try:
-        #     import asyncio
-        #     from pathlib import Path
-
-        #     from watchdog.events import FileSystemEventHandler
-        #     from watchdog.observers import Observer
-
-        #     @final
-        #     class ExtensionReloadHandler(FileSystemEventHandler):
-        #         def __init__(self, bot: Nameless, command_path: Path):
-        #             self.bot = bot
-        #             self.command_path = command_path
-
-        #         @override
-        #         def on_modified(self, event):
-        #             if event.is_directory:
-        #                 return
-
-        #             file_path = Path(cast("str", event.src_path))
-        #             if file_path.suffix != ".py":
-        #                 return
-
-        #             # Check if the modified file is in the command package
-        #             try:
-        #                 relative_path = file_path.relative_to(self.command_path)
-        #                 module_parts = list(relative_path.parts[:-1]) + [relative_path.stem]
-        #                 module_name = f"nameless.command.{'.'.join(module_parts)}"
-
-        #                 # Check if this extension is loaded
-        #                 if module_name in self.bot.extensions:
-        #                     asyncio.create_task(self._reload_extension(module_name))
-
-        #             except ValueError:
-        #                 # File is not in command package
-        #                 pass
-
-        #         async def _reload_extension(self, extension_name: str):
-        #             try:
-        #                 await self.bot.reload_extension(extension_name)
-        #                 logging.info(f"Auto-reloaded extension: {extension_name}")
-        #             except Exception as ex:
-        #                 logging.error(f"Failed to auto-reload extension {extension_name}", exc_info=ex)
-
-        #     self._file_watcher = Observer()
-        #     command_dir = Path(nameless.command.__path__[0])
-        #     event_handler = ExtensionReloadHandler(self, command_dir)
-
-        #     # Watch the command directory
-        #     self._file_watcher.schedule(event_handler, str(command_dir), recursive=True)
-        #     self._file_watcher.start()
-
-        #     logging.info("File watcher started for auto-reloading extensions")
-
-        # except ImportError:
-        #     logging.warning("watchdog not installed, auto-reload disabled")
-        # except Exception as ex:
-        #     logging.error("Failed to setup file watcher", exc_info=ex)
-
-    async def _register_commands(self):
+    async def _register_commands(self) -> None:
         """Register all available commands."""
         logging.info("Registering commands.")
 
-        # Add jishaku by default.
-        await self.load_extension("jishaku")
+        # gate jishaku behind dev mode
+        if self.config.dev.enabled:
+            try:
+                await self.load_extension("jishaku")
+                logging.info("Loaded extension: jishaku (dev mode)")
+            except Exception:
+                logging.exception("Failed to load jishaku in dev mode")
+        else:
+            logging.info("Skipped extension: jishaku (dev mode disabled)")
 
-        ignore_list = nameless_config.command.ignores
-        logging.info(f"Loaded ignore list: {ignore_list}")
+        ignore_list = self.config.command.ignores
+        logging.info("Loaded ignore list: %s", ignore_list)
 
         command_package = nameless.command
         for _, module_name, _ in pkgutil.iter_modules(command_package.__path__, command_package.__name__ + "."):

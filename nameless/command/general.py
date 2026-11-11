@@ -8,8 +8,6 @@ from typing import TYPE_CHECKING, cast
 import discord
 from discord.ext import commands
 
-from nameless.config import nameless_config
-
 if TYPE_CHECKING:
     from nameless import Nameless
 
@@ -18,7 +16,7 @@ __all__ = ["GeneralCommand"]
 
 class GeneralCommand(commands.Cog):
     def __init__(self, bot: Nameless) -> None:
-        pass
+        self.bot: Nameless = bot
 
     @commands.hybrid_command()
     async def user(self, ctx: commands.Context[Nameless], member: discord.Member | None):
@@ -125,13 +123,14 @@ class GeneralCommand(commands.Cog):
         servers_count = len(ctx.bot.guilds)
         total_members_count = sum(len(guild.members) for guild in ctx.bot.guilds)
 
-        uptime = int(nameless_config.nameless.start_time.timestamp())
+        start_time = ctx.bot.start_time or datetime.now()
+        uptime = int(start_time.timestamp())
         bot_inv = discord.utils.oauth_url(
             ctx.bot.user.id,
             permissions=ctx.bot.get_needed_permissions(),
             scopes=["bot", "applications.commands"],
         )
-        support_guild: str = nameless_config.nameless.support_server
+        support_guild: str = ctx.bot.config.nameless.support_server
 
         embed: discord.Embed = (
             discord.Embed(
@@ -152,7 +151,7 @@ class GeneralCommand(commands.Cog):
                 value=f"<t:{uptime}:F> (<t:{uptime}:R>)",
                 inline=False,
             )
-            .add_field(name="ℹ️ Version", value=nameless_config.nameless.version)
+            .add_field(name="ℹ️ Version", value=ctx.bot.config.nameless.version)
             .add_field(
                 name="💻 Runtime",
                 value=(f"**discord.py {discord.__version__}** " + f"on **Python {python_version()}**"),
