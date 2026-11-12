@@ -36,7 +36,7 @@ class MusixMatchLyrics(LyricsBase):
                 self.__class__.token = data["message"]["body"]["user_token"]
                 return self.token
         except Exception as e:
-            print(f"Error fetching MusixMatch token: {e}")
+            self.logger.error(f"Error fetching MusixMatch token: {e}")
         return None
 
     def find_lyrics(
