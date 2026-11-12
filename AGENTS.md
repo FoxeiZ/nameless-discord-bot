@@ -63,8 +63,45 @@
 ## 7. Architecture & References
 
 * **Entrypoint:** `bootstrapper.py` -> loads environment and `nameless.toml` -> starts `Nameless` bot instance.
-* **Configuration:** `nameless/config.py` defines the Pydantic models and `load_config()`. Note the known dual-instantiation defect: `config.py` builds a module-level `nameless_config` while `bootstrapper.py` builds a second instance, so `bot.config` and `nameless_config` are different objects. Treat `bot.config` as authoritative inside the bot; do not add new reads of the module-level singleton.
-* **Database:** `nameless/db/` using async SQLModel (`db.get_session_context()`, `crud`, `repositories`). Models live in `nameless/db/models.py`.
+* **Configuration:** `nameless/config.py` defines the Pydantic models and builds the single module-level `nameless_config` instance. `bootstrapper.py` imports that instance rather than calling `load_config()` again, so `bot.config is nameless_config` holds and is asserted by a regression test in `tests/test_lifecycle.py`. `load_config()` must run exactly once; do not add a second call site.
+* **Database:** `nameless/db/` using async SQLModel (`db.get_session_context()`, `crud`, `repositories`). Models live in `nameless/db/models.py`. `db` and `nameless_cache` remain module-level singletons by design; `bot.db_engine` and `bot.cache` do not exist.
 * **Cache:** `nameless.custom.cache.nameless_cache` for file-backed key caching. Note persistence is flushed only on clean shutdown.
 * **Command Layout:** Most cogs are single modules (`nameless/command/<name>.py`); `chatbot/`, `music/`, `music_downloader/` are packages. There is no `crossover/` package.
 * **Subsystem Instructions:** There is currently no `.github/instructions/` directory. Do not reference or depend on it until it exists.
+
+## 8. Documentation Workflow (`.docs`)
+
+`.docs/` is a **separate Git repository**, listed in the parent `.gitignore`. It never enters application history, so add, commit, and diff docs with `git -C .docs ...`, never with a parent-repo `git add`.
+
+* **One folder per workstream.** Never scatter planning files into `.docs/` root. The root holds only `README.md` (the index).
+* **Folder shape is fixed:** `<workstream>/plan.md`, `<workstream>/investigations/`, `<workstream>/corrections/`. A workstream's status lives in its `plan.md` and nowhere else.
+* **Current workstreams:** `architecture-rework/`, `music-downloader-migration/`, `codebase/`.
+* **Add a workstream** by creating the folder with all three entries and listing it in `.docs/README.md`. Create `investigations/` and `corrections/` even if empty, so the shape is predictable.
+* **Update the index whenever you add a folder or move a file.** A doc that is not in `.docs/README.md` will not be found.
+* **Rename or move with `git -C .docs mv`,** never a plain filesystem move, or history is lost.
+* **Investigations are append-only.** A finding once written is not edited. New findings get a new file; corrections get an entry under `corrections/`.
+* **Every commit message says what changed and why,** especially when a status flips. See `.docs/README.md`.
+
+### Traceback procedure (when something went wrong)
+
+When a claim turns out false, a fix regresses, or a plan drifts from the code, do all of the following in order:
+
+1. **Establish the timeline before changing anything.** Use file timestamps and `git -C .docs log`, and check whether the error exists in `HEAD`, in the working tree, or only in a summary artifact.
+2. **Classify the error.** Distinguish *drifted* (was true, a later summary or rename made it false) from *fabricated* (never true). For "removed versus never existed", use `git log -- <path>` and `git log -S <symbol> -- <path>`. State which applies.
+3. **Record the evidence, not the conclusion.** Paste the command and its verbatim output, including exit codes. A path claim needs `Test-Path` output; a symbol claim needs the `grep` result.
+4. **Write `corrections/<YYYY-MM-DD>-<slug>.md`** in the owning workstream, covering: symptom, how it was traced, root cause, corrective action taken, and what remains open.
+5. **Fix the status row in `plan.md`** in the same commit as the correction entry, so the plan and its postmortem never disagree.
+6. **Add a prevention step** to the correction entry if the failure could recur. If it is general, promote it into section 6 of this file.
+7. **Commit with a message naming the affected IDs** (for example `docs(plan): correct COG-04 status after false completion claim`).
+
+Never resolve a contradiction by quietly editing one side. If the code and the plan disagree, report it and record which one changed.
+
+### Session notes and the agent brain are not evidence
+
+`checkpoint_NN_*.md` and `compaction_notes.md` in the agent brain (`...\brain\<conversation-id>\`) are **per-conversation resume state**, not project documentation. Keep them there; do not copy them into `.docs/`.
+
+* They are rewritten every milestone, so they cannot serve as shared history.
+* They are the exact artifact class that produced the confirmed drift in `architecture-rework/corrections/2026-11-12-false-completion-claims.md`: `compaction_notes.md` was correct, the plan written from it was not.
+* **They are never a citation.** A checkpoint may assert that a subsystem is complete; only a command in the current session may prove it.
+* Anything durable from a checkpoint — a verified finding, a decision with rationale, a correction — is promoted into the owning workstream folder with a real commit. The checkpoint itself stays ephemeral.
+
