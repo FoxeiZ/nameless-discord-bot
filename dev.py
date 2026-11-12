@@ -26,20 +26,42 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 WATCH_DIR = PROJECT_ROOT / "nameless"
 ENTRYPOINT = PROJECT_ROOT / "bootstrapper.py"
 
+# config is read once at import, so a restart is what makes an edit take effect.
+# these are watched at the project root rather than as individual files, because
+# editors commonly save by writing a temporary file and renaming it, which breaks
+# a watch bound to the original file's identity.
+CONFIG_FILES = frozenset({"nameless.toml", "nameless.example.toml"})
+
 # editors write several events per save; collapse a burst into one restart
 DEBOUNCE_SECONDS = 1.0
 # grace period before a restarted bot is allowed to bind the same session
 RESTART_DELAY_SECONDS = 1.5
 
 IGNORED_PARTS = {"__pycache__", ".git", ".venv", "venv"}
-IGNORED_SUFFIXES = (".pyc", ".pyo", ".swp", ".tmp")
 
 
 def should_restart(path: Path) -> bool:
-    """Whether a changed path is source we want to reload."""
-    if any(part in IGNORED_PARTS for part in path.parts):
+    """Whether a changed path is something a restart would pick up.
+
+    Accepts absolute or relative paths: watchdog reports absolute ones, but
+    resolving here keeps the decision identical when the path is relative.
+    """
+    try:
+        relative = path.resolve().relative_to(PROJECT_ROOT)
+    except ValueError:
         return False
-    return not path.name.endswith(IGNORED_SUFFIXES)
+
+    if len(relative.parts) == 1 and relative.name in CONFIG_FILES:
+        return True
+
+    if not relative.parts or relative.parts[0] != WATCH_DIR.name:
+        return False
+
+    if any(part in IGNORED_PARTS for part in relative.parts):
+        return False
+    # only Python source under the package is loadable; databases, logs and stray
+    # data files there must not restart the bot
+    return relative.suffix == ".py"
 
 
 class SourceChangeHandler(FileSystemEventHandler):
@@ -86,10 +108,13 @@ def terminate(child: subprocess.Popen[bytes]) -> None:
 def main() -> int:
     handler = SourceChangeHandler()
     observer = Observer()
+    # source tree recursively, plus the project root for the two config files;
+    # the root is not recursive so Downloads/, .venv/ and logs stay out of scope
     observer.schedule(handler, str(WATCH_DIR), recursive=True)
+    observer.schedule(handler, str(PROJECT_ROOT), recursive=False)
     observer.start()
 
-    print(f"[dev] supervising {WATCH_DIR.name}/", flush=True)
+    print(f"[dev] supervising {WATCH_DIR.name}/ and {', '.join(sorted(CONFIG_FILES))}", flush=True)
     child = spawn()
 
     try:

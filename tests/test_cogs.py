@@ -14,12 +14,11 @@ from nameless.config import (
     NamelessChatbotConfig,
     NamelessCommands,
     NamelessConfig,
-    NamelessCrossoverConfig,
     NamelessDevConfig,
-    NamelessHoneypotConfig,
     NamelessMusicConfig,
     NamelessMusicDownloaderConfig,
     NamelessTelegramConfig,
+    NamelessToggleConfig,
 )
 from nameless.nameless import Nameless
 
@@ -64,8 +63,8 @@ async def test_register_commands_loads_jishaku_in_dev_mode() -> None:
         dev=NamelessDevConfig(enabled=True),
         music=NamelessMusicConfig(enabled=False),
         music_downloader=NamelessMusicDownloaderConfig(enabled=False),
-        crossover=NamelessCrossoverConfig(enabled=False),
-        honeypot=NamelessHoneypotConfig(enabled=False),
+        crossover=NamelessToggleConfig(enabled=False),
+        honeypot=NamelessToggleConfig(enabled=False),
     )
     bot = _create_mock_bot(cfg)
 

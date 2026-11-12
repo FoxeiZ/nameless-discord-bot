@@ -18,17 +18,13 @@ __all__ = [
     "NamelessCogConfig",
     "NamelessCommands",
     "NamelessConfig",
-    "NamelessCrossoverConfig",
     "NamelessDatabaseConfig",
     "NamelessDevConfig",
-    "NamelessGeneralConfig",
-    "NamelessHoneypotConfig",
     "NamelessMetadata",
     "NamelessMusicConfig",
     "NamelessMusicDownloaderConfig",
-    "NamelessOwnerConfig",
     "NamelessTelegramConfig",
-    "NamelessTestConfig",
+    "NamelessToggleConfig",
     "NamelessWebRadio",
     "interpolate_env_vars",
     "load_config",
@@ -144,6 +140,16 @@ class NamelessCogConfig(NamelessBaseModel):
     enabled: bool = True
 
 
+class NamelessToggleConfig(NamelessCogConfig):
+    """A cog whose only setting is whether it is enabled.
+
+    Used by sections that carry no fields of their own, so adding such a cog does
+    not require a near-identical four-line class. A section that grows a real
+    setting gets its own NamelessCogConfig subclass and this type is replaced for
+    that one field.
+    """
+
+
 class NamelessWebRadio(NamelessBaseModel):
     """WebRadio streaming configuration."""
 
@@ -213,26 +219,6 @@ class NamelessMusicConfig(NamelessCogConfig):
     auto_disconnect_timeout: int = 300
 
 
-class NamelessCrossoverConfig(NamelessCogConfig):
-    """Cross-guild chat relay cog configuration."""
-
-
-class NamelessHoneypotConfig(NamelessCogConfig):
-    """Honeypot moderation cog configuration."""
-
-
-class NamelessGeneralConfig(NamelessCogConfig):
-    """General utility commands configuration."""
-
-
-class NamelessOwnerConfig(NamelessCogConfig):
-    """Owner administrative commands configuration."""
-
-
-class NamelessTestConfig(NamelessCogConfig):
-    """Test commands configuration."""
-
-
 class NamelessConfig(NamelessBaseModel):
     """Root configuration tree for the nameless discord bot."""
 
@@ -248,11 +234,11 @@ class NamelessConfig(NamelessBaseModel):
     music_downloader: NamelessMusicDownloaderConfig = Field(default_factory=NamelessMusicDownloaderConfig)
     chatbot: NamelessChatbotConfig = Field(default_factory=NamelessChatbotConfig)
     music: NamelessMusicConfig = Field(default_factory=NamelessMusicConfig)
-    crossover: NamelessCrossoverConfig = Field(default_factory=NamelessCrossoverConfig)
-    honeypot: NamelessHoneypotConfig = Field(default_factory=NamelessHoneypotConfig)
-    general: NamelessGeneralConfig = Field(default_factory=NamelessGeneralConfig)
-    owner: NamelessOwnerConfig = Field(default_factory=NamelessOwnerConfig)
-    test: NamelessTestConfig = Field(default_factory=NamelessTestConfig)
+    crossover: NamelessToggleConfig = Field(default_factory=NamelessToggleConfig)
+    honeypot: NamelessToggleConfig = Field(default_factory=NamelessToggleConfig)
+    general: NamelessToggleConfig = Field(default_factory=NamelessToggleConfig)
+    owner: NamelessToggleConfig = Field(default_factory=NamelessToggleConfig)
+    test: NamelessToggleConfig = Field(default_factory=NamelessToggleConfig)
 
     def is_cog_enabled(self, cog_name: str) -> bool:
         """Whether the cog is enabled, judged by its own config section.
