@@ -64,7 +64,7 @@
 
 * **Entrypoint:** `bootstrapper.py` -> loads environment and `nameless.toml` -> starts `Nameless` bot instance.
 * **Configuration:** `nameless/config.py` defines the Pydantic models and builds the single module-level `nameless_config` instance. `bootstrapper.py` imports that instance rather than calling `load_config()` again, so `bot.config is nameless_config` holds and is asserted by a regression test in `tests/test_lifecycle.py`. `load_config()` must run exactly once; do not add a second call site.
-* **Database:** `nameless/db/` using async SQLModel (`db.get_session_context()`, `crud`, `repositories`). Models live in `nameless/db/models.py`. `db` and `nameless_cache` remain module-level singletons by design; `bot.db_engine` and `bot.cache` do not exist.
+* **Database:** `nameless/db/` using async SQLModel. Access through the module-level `db` singleton (`db.get_session_context()`), with `crud` and `repositories` for queries. Models live in `nameless/db/models.py`. `db` and `nameless_cache` are module-level singletons by design, and tests substitute them by calling `db.init(url)` against a temporary file. Cogs receive `bot: Nameless` for configuration only; there is no per-instance engine or cache attribute.
 * **Cache:** `nameless.custom.cache.nameless_cache` for file-backed key caching. Note persistence is flushed only on clean shutdown.
 * **Command Layout:** Most cogs are single modules (`nameless/command/<name>.py`); `chatbot/`, `music/`, `music_downloader/` are packages. There is no `crossover/` package.
 * **Subsystem Instructions:** There is currently no `.github/instructions/` directory. Do not reference or depend on it until it exists.
@@ -98,10 +98,10 @@ Never resolve a contradiction by quietly editing one side. If the code and the p
 
 ### Session notes and the agent brain are not evidence
 
-`checkpoint_NN_*.md` and `compaction_notes.md` in the agent brain (`...\brain\<conversation-id>\`) are **per-conversation resume state**, not project documentation. Keep them there; do not copy them into `.docs/`.
+`checkpoint_NN_*.md` and `compaction_notes.md` are **per-conversation resume state**, not project documentation. Keep them there; do not copy them into `.docs/`.
 
 * They are rewritten every milestone, so they cannot serve as shared history.
-* They are the exact artifact class that produced the confirmed drift in `architecture-rework/corrections/2026-11-12-false-completion-claims.md`: `compaction_notes.md` was correct, the plan written from it was not.
+* They are the exact artifact class that produced the confirmed drift. `compaction_notes.md` was correct, the plan written from it was not.
 * **They are never a citation.** A checkpoint may assert that a subsystem is complete; only a command in the current session may prove it.
 * Anything durable from a checkpoint — a verified finding, a decision with rationale, a correction — is promoted into the owning workstream folder with a real commit. The checkpoint itself stays ephemeral.
 
