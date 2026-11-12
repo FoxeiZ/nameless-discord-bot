@@ -5,7 +5,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from nameless.command.music_downloader import MusicDownloaderCommand
-from nameless.command.music_downloader.downloader.downloader import MusicDownloader
 from nameless.command.music_downloader.exceptions import NoConfidentMatchError, UnsupportedUrlError
 from nameless.command.music_downloader.links.convert import ConversionResult, RankedCandidate
 from nameless.command.music_downloader.links.models import LinkMetadata, ResolvedLink
@@ -50,7 +49,6 @@ async def test_resolve_metadata_converts_single_spotify_track(
     cog: MusicDownloaderCommand,
     mock_controller: AsyncMock,
 ) -> None:
-    downloader = MagicMock(spec=MusicDownloader)
     url = "https://open.spotify.com/track/0VjIjW4GlUZAMYd2vXMi3b"
 
     meta = LinkMetadata(
@@ -75,7 +73,7 @@ async def test_resolve_metadata_converts_single_spotify_track(
         new=AsyncMock(return_value=resolved),
     )
     with spotify_patch, patch("nameless.command.music_downloader.convert", new=AsyncMock(return_value=conv_result)):
-        name, tracks, info = await cog._resolve_metadata(downloader, url, mock_controller)
+        name, tracks, info = await cog._resolve_metadata(mock_controller, url)
 
     assert name == "Blinding Lights"
     assert len(tracks) == 1
@@ -91,7 +89,6 @@ async def test_resolve_metadata_expands_album_collection(
     cog: MusicDownloaderCommand,
     mock_controller: AsyncMock,
 ) -> None:
-    downloader = MagicMock(spec=MusicDownloader)
     url = "https://open.spotify.com/album/4yP0hdKOJeuuuWPvtNwAr9"
 
     meta1 = LinkMetadata(title="Track 1", artists=["Artist A"], source="spotify")
@@ -114,7 +111,7 @@ async def test_resolve_metadata_expands_album_collection(
         new=AsyncMock(side_effect=mock_convert_impl),
     )
     with spotify_patch, convert_patch:
-        name, tracks, info = await cog._resolve_metadata(downloader, url, mock_controller)
+        name, tracks, info = await cog._resolve_metadata(mock_controller, url)
 
     assert name == "My Album"
     assert len(tracks) == 2
@@ -128,7 +125,6 @@ async def test_resolve_metadata_requires_choice_returns_playlist_options(
     cog: MusicDownloaderCommand,
     mock_controller: AsyncMock,
 ) -> None:
-    downloader = MagicMock(spec=MusicDownloader)
     url = "https://deezer.com/track/12345"
 
     meta = LinkMetadata(title="Song", artists=["Artist"], source="deezer")
@@ -151,7 +147,7 @@ async def test_resolve_metadata_requires_choice_returns_playlist_options(
         new=AsyncMock(return_value=resolved),
     )
     with deezer_patch, patch("nameless.command.music_downloader.convert", new=AsyncMock(return_value=conv_result)):
-        name, tracks, info = await cog._resolve_metadata(downloader, url, mock_controller)
+        name, tracks, info = await cog._resolve_metadata(mock_controller, url)
 
     assert "Match options" in name
     assert len(tracks) == 2
@@ -163,11 +159,10 @@ async def test_resolve_metadata_fails_when_link_conversion_disabled(
     cog: MusicDownloaderCommand,
     mock_controller: AsyncMock,
 ) -> None:
-    downloader = MagicMock(spec=MusicDownloader)
     url = "https://open.spotify.com/track/123"
 
     with patch.object(nameless_config.music_downloader, "link_conversion", False), pytest.raises(UnsupportedUrlError):
-        await cog._resolve_metadata(downloader, url, mock_controller)
+        await cog._resolve_metadata(mock_controller, url)
 
 
 @pytest.mark.asyncio

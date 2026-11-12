@@ -84,6 +84,8 @@ enabled = true
 # :proxy | str: optional proxy URL
 # :socket_timeout | int: network timeout in seconds
 # :concurrent_fragments | int: fragment download concurrency
+# :max_duration_seconds | int: reject tracks longer than this (0 disables the check)
+# :max_file_size_mb | int: reject downloads larger than this (0 disables the check)
 # :enrich_metadata | bool: third party metadata lookup (musixmatch, itunes)
 # :enrich_timeout | int: total seconds allowed for metadata enrichment
 # :write_lrc_sidecar | bool: also keep a .lrc file next to the audio
@@ -101,6 +103,8 @@ cookies_file = ""
 proxy = ""
 socket_timeout = 20
 concurrent_fragments = 4
+max_duration_seconds = 3600
+max_file_size_mb = 500
 enrich_metadata = false
 enrich_timeout = 5
 write_lrc_sidecar = false

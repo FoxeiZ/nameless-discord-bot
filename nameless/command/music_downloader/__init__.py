@@ -16,7 +16,6 @@ from discord.ext import commands
 from pyrogram import Client
 
 from nameless.command.music.ui.track_selector import TrackSelector
-from nameless.command.music_downloader.downloader.downloader import MusicDownloader
 from nameless.command.music_downloader.enums import StatusState
 from nameless.command.music_downloader.exceptions import (
     DownloadCommandError,
@@ -31,15 +30,22 @@ from nameless.command.music_downloader.helpers import (
     upload_via_external_provider,
 )
 from nameless.command.music_downloader.links import convert, get_resolver
-from nameless.command.music_downloader.models import TrackMetadata
+from nameless.command.music_downloader.lyrics import get_lyrics
 from nameless.command.music_downloader.tagger import embed_metadata
 from nameless.command.music_downloader.ytdlp.client import YtDlpClient
+from nameless.command.music_downloader.ytdlp.resolve import (
+    search_tracks,
+    validate_duration,
+    validate_file_size,
+)
+from nameless.command.music_downloader.ytdlp.search import resolve as resolve_url
 from nameless.config import NamelessConfig, nameless_config
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
     from nameless.command.music_downloader.links.models import LinkMetadata
+    from nameless.command.music_downloader.models import TrackMetadata
     from nameless.command.music_downloader.ytdlp.models import YtDlpTrack
     from nameless.nameless import Nameless
 
@@ -443,12 +449,11 @@ class MusicDownloaderCommand(commands.Cog):
 
     async def _resolve_metadata(
         self,
-        downloader: MusicDownloader,
-        query: str,
         controller: DownloadEmbedController,
+        query: str,
     ) -> tuple[str, list[TrackMetadata], dict[str, str]]:
         try:
-            # Check for third-party link conversion
+            # third-party link conversion (spotify, deezer, tidal, apple music)
             resolver = get_resolver(query)
             if resolver is not None:
                 if not self.config.music_downloader.link_conversion:
@@ -507,32 +512,42 @@ class MusicDownloaderCommand(commands.Cog):
                         status.fetching_metadata_state = StatusState.COMPLETED
                     return collection_name, tracks_meta, info
 
-                assert conv.track is not None
+                if conv.track is None:
+                    raise NoConfidentMatchError(f"No confident match found for '{meta.title}'.")
+
                 track = self._link_to_track_metadata(conv.track, meta)
                 async with controller.status_context() as status:
                     status.total_tracks = 1
                     status.fetching_metadata_state = StatusState.COMPLETED
                 return track["title"], [track], {"type": "track", "service": "ytdlp"}
 
-            # Existing provider / text query resolution fallback
+            # direct URL or text query, resolved entirely through yt-dlp
             async with controller.status_context(auto_flush=True, interval=2.0) as status:
                 status.fetching_metadata_state = StatusState.STARTED
-                if query.startswith(("http://", "https://")) or "spotify:" in query or "tidal:" in query:
-                    res = await asyncio.to_thread(downloader.resolve_url, query)
-                    if not res:
-                        raise UnsupportedUrlError("unsupported URL")
-                    collection_name = res["name"]
-                    tracks_data = res["tracks"]
-                    info = {"type": res["type"], "service": res["service"]}
-                else:
-                    tracks_data = await asyncio.to_thread(downloader.search_tracks, query)
-                    collection_name = f"Search: {query}"
-                    info = {"type": "playlist", "service": "spoti"}
 
-                tracks = [TrackMetadata(**td) for td in tracks_data]
+                ytdlp_client = YtDlpClient(self.config.music_downloader)
+                is_url = query.startswith(("http://", "https://"))
+
+                if is_url:
+                    collection = await resolve_url(
+                        ytdlp_client,
+                        query,
+                        max_items=max(1, self.config.music_downloader.max_playlist_items),
+                    )
+                    tracks = [candidate.to_track_metadata() for candidate in collection.tracks]
+                    collection_name = collection.title
+                    info = {
+                        "type": "playlist" if collection.is_playlist else "track",
+                        "service": "ytdlp",
+                    }
+                else:
+                    tracks = await search_tracks(ytdlp_client, query, self.config.music_downloader)
+                    collection_name = f"Search: {query}"
+                    info = {"type": "playlist", "service": "ytdlp"}
 
                 status.total_tracks = len(tracks)
                 status.fetching_metadata_state = StatusState.COMPLETED
+
             return collection_name, tracks, info
         except (NoConfidentMatchError, LinkConversionError, UnsupportedUrlError):
             raise
@@ -543,9 +558,7 @@ class MusicDownloaderCommand(commands.Cog):
 
     async def _resolve_tracks(
         self,
-        downloader: MusicDownloader,
         tracks: list[TrackMetadata],
-        query: str,
         controller: DownloadEmbedController,
     ) -> list[TrackMetadata]:
         async with controller.status_context() as status:
@@ -568,14 +581,12 @@ class MusicDownloaderCommand(commands.Cog):
 
     async def _run_download(
         self,
-        downloader: MusicDownloader,
         selected_tracks: list[TrackMetadata],
         collection_name: str,
         info: dict[str, str],
         is_album: bool,
         is_playlist: bool,
         controller: DownloadEmbedController,
-        downloader_provider: str = "auto",
         fetch_lyrics: bool = True,
     ) -> list[TrackMetadata]:
         await controller.update_title("Downloading tracks...")
@@ -584,25 +595,12 @@ class MusicDownloaderCommand(commands.Cog):
             status.download_progress = 0.0
             status.total_tracks = len(selected_tracks)
 
-        loop = asyncio.get_running_loop()
         failed_tracks: list[TrackMetadata] = []
         downloaded = 0
         failed = 0
 
-        if downloader_provider == "auto":
-            services_cascade = []
-            candidates = downloader._get_candidates()
-            for name in candidates:
-                try:
-                    downloader.get_provider(name, ignore_health=False)
-                    services_cascade.append(name)
-                except Exception as e:
-                    self.logger.debug("Provider %s is not healthy: %s", name, e)
-                    continue
-            if not services_cascade:
-                raise DownloadCommandError("No healthy download providers are currently available.")
-        else:
-            services_cascade = [downloader_provider]
+        ytdlp_client = YtDlpClient(self.config.music_downloader)
+        output_dir = self._get_output_dir(controller.ctx)
 
         for track in selected_tracks:
             async with controller.status_context() as status:
@@ -612,69 +610,33 @@ class MusicDownloaderCommand(commands.Cog):
                 status.download_progress = 0.0
                 status.current_track_title = track["title"]
                 status.current_track_artists = track["artists"]
-                status.current_service = ""
+                status.current_service = "ytdlp"
 
-            def progress(current: int, total_bytes: int) -> None:
-                pct = (current / total_bytes) * 100 if total_bytes > 0 else 0.0
-                asyncio.run_coroutine_threadsafe(controller.set_download_progress(pct), loop)
+            try:
+                validate_duration(track, self.config.music_downloader.max_duration_seconds)
 
-            output_dir = self._get_output_dir(controller.ctx)
+                url = track.get("external_links", {}).get("webpage") or track.get("id") or ""
+                if not url.startswith("http"):
+                    url = f"https://www.youtube.com/watch?v={url}"
 
-            success = False
-            last_error = None
-            if track.get("service") == "ytdlp" or downloader_provider == "ytdlp":
-                try:
-                    self.logger.info("Downloading track '%s' via yt-dlp", track["title"])
-                    async with controller.status_context() as status:
-                        status.current_service = "ytdlp"
+                async def _on_progress(percent: float) -> None:
+                    await controller.set_download_progress(percent)
 
-                    url = track.get("external_links", {}).get("webpage") or track.get("id") or ""
-                    if not url.startswith("http"):
-                        url = f"https://www.youtube.com/watch?v={url}"
+                self.logger.info("Downloading track '%s' via yt-dlp", track["title"])
+                downloaded_path = await ytdlp_client.download(url, output_dir, on_progress=_on_progress)
 
-                    async def _prog(pct: float) -> None:
-                        progress(int(pct), 100)
+                await validate_file_size(downloaded_path, self.config.music_downloader.max_file_size_mb)
 
-                    ytdlp_client = YtDlpClient(self.config.music_downloader)
-                    downloaded_path = await ytdlp_client.download(url, output_dir, progress_cb=_prog)
-                    await asyncio.to_thread(embed_metadata, str(downloaded_path), track)
-                    success = True
-                    await controller.set_download_progress(100.0, force=True)
-                except Exception as e:
-                    last_error = e
-                    self.logger.warning("yt-dlp download failed for track '%s': %s", track["title"], e)
-            else:
-                for service in services_cascade:
-                    try:
-                        self.logger.info("Attempting download of track '%s' on service: %s", track["title"], service)
-                        async with controller.status_context() as status:
-                            status.current_service = service
+                if fetch_lyrics:
+                    await self._attach_lyrics(track)
 
-                        await asyncio.to_thread(
-                            downloader.download_track,
-                            track_meta=track,
-                            target_service=service,
-                            output_dir=str(output_dir),
-                            quality="LOSSLESS",
-                            progress_cb=progress,
-                            fetch_lyrics=fetch_lyrics,
-                            ignore_health=(downloader_provider != "auto"),
-                        )
-                        success = True
-                        await controller.set_download_progress(100.0, force=True)
-                        break
-                    except Exception as e:
-                        last_error = e
-                        self.logger.warning("Download failed for track '%s' on %s: %s", track["title"], service, e)
-
-            if success:
+                await asyncio.to_thread(embed_metadata, str(downloaded_path), track)
                 downloaded += 1
-            else:
-                self.logger.error(
-                    "Download failed for track '%s' on all attempted services. Last error: %s",
-                    track["title"],
-                    last_error,
-                )
+                await controller.set_download_progress(100.0, force=True)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self.logger.warning("yt-dlp download failed for track '%s': %s", track["title"], exc)
                 failed_tracks.append(track)
                 failed += 1
 
@@ -686,12 +648,34 @@ class MusicDownloaderCommand(commands.Cog):
 
         return failed_tracks
 
+    async def _attach_lyrics(self, track: TrackMetadata) -> None:
+        """Fetch lyrics for a track, never failing the download when they are unavailable."""
+        if track.get("lyrics"):
+            return
+
+        try:
+            spotify_id = track.get("spotify_id") or (
+                track.get("id") if track.get("service") in ("spoti", "spotify") else None
+            )
+            lyrics = await asyncio.to_thread(
+                get_lyrics,
+                track["title"],
+                track["artists"],
+                spotify_id=spotify_id,
+            )
+        except Exception as exc:
+            self.logger.debug("Lyrics lookup failed for '%s': %s", track["title"], exc)
+            return
+
+        if lyrics:
+            track["lyrics"] = lyrics
+            track["lyrics_lrc"] = lyrics
+
     @commands.hybrid_command(name="download", aliases=["dl"])
     @app_commands.describe(
         query="The music URL or search query",
         upload_to="The upload provider to use (catbox, litterbox, uguu, rokket, telegram)",
         lyrics="Whether to fetch and embed lyrics in metadata",
-        provider="The downloader provider to use (auto or specific name)",
     )
     async def download(
         self,
@@ -700,20 +684,17 @@ class MusicDownloaderCommand(commands.Cog):
         query: str,
         upload_to: Literal["catbox", "litterbox", "uguu", "rokket", "telegram"] = "telegram",
         lyrics: bool = True,
-        provider: str = "auto",
     ) -> None:
         if not query:
             raise DownloadCommandError("URL is required.")
 
         output_dir = self._get_output_dir(ctx)
 
-        downloader = MusicDownloader()
-
         controller = DownloadEmbedController(ctx, title="Checking tracks...", provider=upload_to)
         await controller.send_initial()
 
         try:
-            collection_name, tracks, info = await self._resolve_metadata(downloader, query, controller)
+            collection_name, tracks, info = await self._resolve_metadata(controller, query)
         except NoConfidentMatchError as exc:
             msg = f'{exc}\nTry searching directly: `/download query:"{query}"`'
             if exc.candidates:
@@ -734,7 +715,7 @@ class MusicDownloaderCommand(commands.Cog):
             await controller.set_failed("No tracks found for the provided URL.")
             return
 
-        tracks = await self._resolve_tracks(downloader, tracks, query, controller)
+        tracks = await self._resolve_tracks(tracks, controller)
         selected_tracks = await self._select_tracks(ctx, tracks)
 
         if not selected_tracks:
@@ -743,14 +724,12 @@ class MusicDownloaderCommand(commands.Cog):
 
         is_album, is_playlist = resolve_collection_flags(info)
         failed_tracks = await self._run_download(
-            downloader,
             selected_tracks,
             collection_name,
             info,
             is_album,
             is_playlist,
             controller,
-            downloader_provider=provider,
             fetch_lyrics=lyrics,
         )
 

@@ -101,7 +101,29 @@ def build_download_options(
             "postprocessors": _build_postprocessors(codec),
         }
     )
+
+    if config.max_file_size_mb > 0:
+        # refuse oversized media before it is written to disk
+        options["max_filesize"] = config.max_file_size_mb * 1024 * 1024
+
+    if config.max_duration_seconds > 0:
+        options["match_filter"] = _max_duration_filter(config.max_duration_seconds)
+
     return options
+
+
+def _max_duration_filter(max_duration_seconds: int) -> Callable[[dict[str, Any], Any], str | None]:
+    """Build a yt-dlp match filter that rejects overly long media."""
+
+    def _filter(info: dict[str, Any], _incomplete: Any = None) -> str | None:
+        duration = info.get("duration")
+        if not isinstance(duration, (int, float)):
+            return None
+        if duration > max_duration_seconds:
+            return f"duration exceeds the {max_duration_seconds // 60} minute limit"
+        return None
+
+    return _filter
 
 
 def build_extract_options(

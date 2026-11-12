@@ -170,6 +170,8 @@ class NamelessMusicDownloaderConfig(NamelessBaseModel):
     proxy: str = ""
     socket_timeout: int = 20
     concurrent_fragments: int = 4
+    max_duration_seconds: int = 3600
+    max_file_size_mb: int = 500
     enrich_metadata: bool = False
     enrich_timeout: int = 5
     write_lrc_sidecar: bool = False
