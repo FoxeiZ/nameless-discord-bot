@@ -8,6 +8,7 @@ import discord
 import pytest
 from nameless.command.crossover import CrossOverCommand
 from nameless.db import db
+from nameless.db.migrations import upgrade_to_head
 from nameless.db.models import CrossChatConnection, CrossChatMessage, CrossChatRoom, Guild
 from nameless.db.repositories import (
     CrossChatConnectionRepository,
@@ -31,6 +32,7 @@ async def setup_crossover_db(crossover_db_path: Path) -> AsyncGenerator[None, No
         crossover_db_path.unlink()
 
     await db.init(f"sqlite+aiosqlite:///{crossover_db_path}")
+    await upgrade_to_head(f"sqlite+aiosqlite:///{crossover_db_path}")
     yield
     await db.dispose()
     if crossover_db_path.exists():

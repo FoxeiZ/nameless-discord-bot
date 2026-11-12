@@ -122,12 +122,13 @@ async def test_setup_hook_syncs_dev_guilds_when_dev_enabled() -> None:
 
     with (
         patch("nameless.nameless.db.init", new_callable=AsyncMock) as mock_db_init,
+        patch("nameless.nameless.upgrade_to_head", new_callable=AsyncMock),
         patch("nameless.nameless.nameless_cache.async_populate_from_persistence", new_callable=AsyncMock),
         patch.object(bot, "_register_commands", new_callable=AsyncMock),
     ):
         await bot.setup_hook()
 
-        mock_db_init.assert_awaited_once_with(database_url="sqlite+aiosqlite:///nameless.db")
+        mock_db_init.assert_awaited_once_with(database_url="sqlite+aiosqlite:///nameless.db", echo=False)
         bot.tree.copy_global_to.assert_called_once()
         bot.tree.sync.assert_awaited_once()
 
@@ -143,6 +144,7 @@ async def test_setup_hook_skips_tree_sync_in_production() -> None:
 
     with (
         patch("nameless.nameless.db.init", new_callable=AsyncMock),
+        patch("nameless.nameless.upgrade_to_head", new_callable=AsyncMock),
         patch("nameless.nameless.nameless_cache.async_populate_from_persistence", new_callable=AsyncMock),
         patch.object(bot, "_register_commands", new_callable=AsyncMock),
     ):

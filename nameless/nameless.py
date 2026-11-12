@@ -16,6 +16,7 @@ from nameless.command.music.exceptions import MusicError
 from nameless.config import NamelessConfig, nameless_config
 from nameless.custom.cache import nameless_cache
 from nameless.db import db
+from nameless.db.migrations import upgrade_to_head
 
 __all__ = ["Nameless"]
 
@@ -46,7 +47,8 @@ class Nameless(commands.Bot):
     @override
     async def setup_hook(self) -> None:
         db_url: str | None = self.config.database.url
-        await db.init(database_url=db_url)
+        await db.init(database_url=db_url, echo=self.config.database.echo)
+        await upgrade_to_head(db_url)
         await nameless_cache.async_populate_from_persistence()
         self.tree.on_error = self.on_app_command_error
         await self._register_commands()

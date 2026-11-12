@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from nameless.db import db
+from nameless.db.migrations import upgrade_to_head
 from nameless.db.models import Guild
 from nameless.db.repositories import ChatbotSettingsRepository, GuildRepository
 
@@ -23,6 +24,7 @@ async def setup_chatbot_db(repo_db_path: Path) -> AsyncGenerator[None, None]:
         repo_db_path.unlink()
 
     await db.init(f"sqlite+aiosqlite:///{repo_db_path}")
+    await upgrade_to_head(f"sqlite+aiosqlite:///{repo_db_path}")
     yield
     await db.dispose()
     if repo_db_path.exists():

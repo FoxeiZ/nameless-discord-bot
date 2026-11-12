@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 from nameless.db import db
 from nameless.db.crud import bulk_create, bulk_update, create, delete, get_by_pk, update
+from nameless.db.migrations import upgrade_to_head
 from nameless.db.models import CrossChatConnection, CrossChatMessage, CrossChatRoom, Guild, User
 from sqlmodel import select
 
@@ -33,6 +34,7 @@ async def setup_db(db_path: Path) -> AsyncGenerator[None, None]:
         db_path.unlink()
 
     await db.init(f"sqlite+aiosqlite:///{db_path}")
+    await upgrade_to_head(f"sqlite+aiosqlite:///{db_path}")
 
     yield
 

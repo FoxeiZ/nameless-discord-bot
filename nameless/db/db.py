@@ -4,7 +4,6 @@ import logging
 from contextlib import asynccontextmanager
 
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
-from sqlmodel import SQLModel
 
 logger = logging.getLogger(__name__)
 
@@ -12,7 +11,7 @@ _engine: AsyncEngine | None = None
 _async_session: async_sessionmaker[AsyncSession] | None = None
 
 
-async def init(database_url: str | None = None, filename: str | None = None) -> None:
+async def init(database_url: str | None = None, filename: str | None = None, *, echo: bool = False) -> None:
     if not database_url:
         if not filename:
             filename = "nameless.db"
@@ -24,11 +23,8 @@ async def init(database_url: str | None = None, filename: str | None = None) -> 
         return
 
     logger.info("Initializing database engine")
-    _engine = create_async_engine(database_url, echo=False, future=True)
+    _engine = create_async_engine(database_url, echo=echo, future=True)
     _async_session = async_sessionmaker(_engine, expire_on_commit=False, class_=AsyncSession)
-
-    # Create tables if using simple dev DB; migrations recommended for production
-    await create_tables()
 
 
 async def dispose() -> None:
@@ -60,10 +56,3 @@ async def get_session_context(*, commit: bool = True):
         except Exception:
             await session.rollback()
             raise
-
-
-async def create_tables() -> None:
-    if _engine is None:
-        raise RuntimeError("Database not initialized; call init(database_url) first")
-    async with _engine.begin() as conn:
-        await conn.run_sync(SQLModel.metadata.create_all)

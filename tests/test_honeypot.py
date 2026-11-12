@@ -9,6 +9,7 @@ import pytest
 from discord.ext import commands
 from nameless.command.honeypot import HoneypotCommand
 from nameless.db import db
+from nameless.db.migrations import upgrade_to_head
 from nameless.db.models import Guild
 from nameless.db.repositories import GuildRepository
 
@@ -27,6 +28,7 @@ async def setup_honeypot_db(honeypot_db_path: Path) -> AsyncGenerator[None, None
         honeypot_db_path.unlink()
 
     await db.init(f"sqlite+aiosqlite:///{honeypot_db_path}")
+    await upgrade_to_head(f"sqlite+aiosqlite:///{honeypot_db_path}")
     yield
     await db.dispose()
     if honeypot_db_path.exists():
