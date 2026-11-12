@@ -221,22 +221,43 @@ class MusicCommands(commands.GroupCog, name="music"):
         if not player:
             return
 
-        assert self.bot.user is not None  # for type checking
-        if not after.channel:
-            if member.id == self.bot.user.id and player.is_playing:
+        if self.bot.user is None:
+            return
+
+        if member.id == self.bot.user.id:
+            if not after.channel:
                 await player.destroy()
-                player.cleanup()
-            embed = create_info_embed("Disconnected", "I have been disconnected from the voice channel.")
-            await player.send_to_trigger_channel(embed=embed, make_controller=False)
-        else:
-            vc_members = filter(lambda m: not m.bot, after.channel.members)
-            if not any(m.id != self.bot.user.id for m in vc_members):
-                # note: add a config option for auto-pause instead of hardcoding it here
+                embed = create_info_embed("Disconnected", "I have been disconnected from the voice channel.")
+                await player.send_to_trigger_channel(embed=embed, make_controller=False)
+            return
+
+        if not isinstance(player.channel, (discord.VoiceChannel, discord.StageChannel)):
+            return
+
+        bot_channel = player.channel
+        if bot_channel not in (before.channel, after.channel):
+            return
+
+        human_members = [m for m in bot_channel.members if not m.bot]
+        if not human_members:
+            if player.is_auto_pause_enabled and player.is_playing and not player.is_paused:
                 await player.set_pause(True)
+                player._auto_paused_by_empty_vc = True
                 embed = create_info_embed(
                     "Auto-Paused",
                     "Playback has been auto-paused because everyone left the voice channel. "
                     "It will automatically resume when someone joins.",
+                )
+                await player.send_to_trigger_channel(embed=embed, make_controller=False)
+            player.start_disconnect_timer()
+        else:
+            player.cancel_disconnect_timer()
+            if player._auto_paused_by_empty_vc and player.is_paused:
+                await player.set_pause(False)
+                player._auto_paused_by_empty_vc = False
+                embed = create_info_embed(
+                    "Resumed",
+                    "Playback has resumed because a user joined the voice channel.",
                 )
                 await player.send_to_trigger_channel(embed=embed, make_controller=False)
 

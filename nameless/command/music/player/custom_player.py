@@ -16,7 +16,7 @@ import pomice
 from nameless.custom.track_cache import track_info_cache
 
 from ..exceptions import AutoplayPopulateError
-from ..ui.embeds import create_now_playing_embed
+from ..ui.embeds import create_info_embed, create_now_playing_embed
 from ..ui.views import MusicControlView
 
 if TYPE_CHECKING:
@@ -364,6 +364,26 @@ class CustomQueue(pomice.Queue):
 
         self._queue[index1], self._queue[index2] = self._queue[index2], self._queue[index1]
 
+    @override
+    def clear(self) -> None:
+        super().clear()
+        self._current_item = None
+
+    @override
+    def set_loop_mode(self, mode: pomice.LoopMode) -> None:
+        self._loop_mode = mode
+        if (
+            self._loop_mode == pomice.LoopMode.QUEUE
+            and self._current_item is not None
+            and self._current_item not in self._queue
+        ):
+            try:
+                index = self._index(self._current_item)
+            except ValueError:
+                index = 0
+            self._queue.insert(index, self._current_item)
+            self._current_item = self._queue[index]
+
     def _should_loop_current_track(self) -> bool:
         return self._loop_mode == pomice.LoopMode.TRACK and self._current_item is not None
 
@@ -390,6 +410,8 @@ class CustomPlayer(pomice.Player):
         self._autoplay_enabled: bool = True
         self._auto_disconnect_enabled: bool = True
         self._auto_disconnect_timeout: int = 300  # seconds
+        self._auto_pause_enabled: bool = True
+        self._auto_paused_by_empty_vc: bool = False
 
         self._logger: logging.Logger = logging.getLogger(f"CustomPlayer({self.guild.id})")
         self._auto_queue: deque[pomice.Track | str] = deque()
@@ -438,6 +460,13 @@ class CustomPlayer(pomice.Player):
         return self._auto_disconnect_enabled
 
     @property
+    def is_auto_pause_enabled(self) -> bool:
+        return self._auto_pause_enabled
+
+    def set_auto_pause(self, value: bool) -> None:
+        self._auto_pause_enabled = value
+
+    @property
     def auto_queue(self) -> deque[pomice.Track | str]:
         return self._auto_queue
 
@@ -472,9 +501,14 @@ class CustomPlayer(pomice.Player):
 
         try:
             await asyncio.sleep(self._auto_disconnect_timeout)
-            if not self.is_playing and not self.is_paused:
-                await self.send_to_trigger_channel("Disconnecting due to inactivity.")
-                await self.disconnect()
+            is_empty_channel = False
+            if self.channel:
+                is_empty_channel = not any(not m.bot for m in self.channel.members)
+
+            if is_empty_channel or (not self.is_playing and not self.is_paused):
+                embed = create_info_embed("Disconnected", "Disconnected from voice channel due to inactivity.")
+                await self.send_to_trigger_channel(embed=embed, make_controller=False)
+                await self.destroy()
         except asyncio.CancelledError:
             pass
         finally:
@@ -504,12 +538,21 @@ class CustomPlayer(pomice.Player):
         self._auto_queue.clear()
         self._history.clear()
         self.cancel_disconnect_timer()
+        self._auto_paused_by_empty_vc = False
         super().cleanup()
 
     @override
     async def disconnect(self, *, force: bool = False) -> None:
+        self.cancel_disconnect_timer()
         await self.disable_last_control_view()
         await super().disconnect(force=force)
+
+    @override
+    async def destroy(self) -> None:
+        self.cancel_disconnect_timer()
+        await self.disable_last_control_view()
+        await super().destroy()
+        self.cleanup()
 
     async def _get_youtube_recommendations(self, track: pomice.Track) -> list[str] | None:
         related_urls = await get_youtube_related_tracks(track.identifier)
@@ -636,26 +679,40 @@ class CustomPlayer(pomice.Player):
 
     async def _update_timescale_filter(self) -> None:
         timescale = pomice.Timescale(
+            tag="timescale",
             speed=self.speed,
             pitch=self.pitch,
             rate=self._rate,
         )
-        if self.filters.has_filter("timescale"):
-            await self.edit_filter("timescale", timescale)
+        if self.filters.has_filter(filter_tag="timescale"):
+            await self.edit_filter(filter_tag="timescale", edited_filter=timescale)
         else:
-            await self.add_filter("timescale", timescale)
+            await self.add_filter(timescale)
 
     async def set_speed(self, speed: float) -> None:
+        if not 0.1 <= speed <= 3.0:
+            raise ValueError("Speed must be between 0.1 and 3.0")
         self.speed = speed
         await self._update_timescale_filter()
 
     async def set_pitch(self, pitch: float) -> None:
+        if not 0.1 <= pitch <= 3.0:
+            raise ValueError("Pitch must be between 0.1 and 3.0")
         self.pitch = pitch
         await self._update_timescale_filter()
 
     async def set_rate(self, rate: float) -> None:
+        if not 0.1 <= rate <= 3.0:
+            raise ValueError("Rate must be between 0.1 and 3.0")
         self._rate = rate
         await self._update_timescale_filter()
+
+    async def reset_timescale(self) -> None:
+        self.speed = 1.0
+        self.pitch = 1.0
+        self._rate = 1.0
+        if self.filters.has_filter(filter_tag="timescale"):
+            await self.remove_filter(filter_tag="timescale")
 
     async def set_eq_band(self, band: int, gain: float) -> None:
         if not 0 <= band <= 14:

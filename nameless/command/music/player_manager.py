@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, cast, overload
 
 import discord
@@ -10,7 +11,139 @@ from .exceptions import ConnectionFailedError, NotInVoiceError
 from .player import CustomPlayer
 
 if TYPE_CHECKING:
+    import pomice
+
     from nameless.nameless import Nameless
+
+
+@dataclass
+class PlayerSnapshot:
+    # playback state
+    current_track: pomice.Track | None
+    current_position: float
+    queue_tracks: list[pomice.Track]
+    auto_queue_items: list[pomice.Track | str]
+    history_tracks: list[pomice.Track]
+
+    # settings
+    volume: int
+    is_paused: bool
+    loop_mode: pomice.LoopMode | None
+
+    # custom state
+    autoplay_enabled: bool
+    auto_disconnect_enabled: bool
+    auto_disconnect_timeout: int
+    np_message_allowed: bool
+    trigger_channel_id: int | None
+
+    # filters
+    speed: float
+    pitch: float
+    rate: float
+    eq_bands: dict[int, float]
+
+    # voice
+    guild_id: int
+    channel_id: int
+    voice_session_id: str | None = None
+    voice_token: str | None = None
+    voice_endpoint: str | None = None
+
+    # metadata
+    is_current_track_autoplay: bool = False
+    previous_track: pomice.Track | None = None
+
+    @classmethod
+    async def capture(cls, player: CustomPlayer) -> PlayerSnapshot:
+        voice_state = player.guild.me.voice if player.guild.me else None
+
+        trigger_channel_id: int | None = None
+        if player.trigger_channel:
+            cid = getattr(player.trigger_channel, "id", None)
+            if isinstance(cid, int):
+                trigger_channel_id = cid
+            elif hasattr(player.trigger_channel, "_get_channel"):
+                channel = await player.trigger_channel._get_channel()
+                cid_fetched = getattr(channel, "id", None)
+                if isinstance(cid_fetched, int):
+                    trigger_channel_id = cid_fetched
+
+        return cls(
+            # playback state
+            current_track=player.current,
+            current_position=float(player.position),
+            queue_tracks=list(player.queue._queue),
+            auto_queue_items=list(player.auto_queue),
+            history_tracks=list(player.history),
+            # settings
+            volume=player.volume,
+            is_paused=player.is_paused,
+            loop_mode=player.queue.loop_mode,
+            # custom state
+            autoplay_enabled=player.is_autoplay_enabled,
+            auto_disconnect_enabled=player.is_auto_disconnect_enabled,
+            auto_disconnect_timeout=player._auto_disconnect_timeout,
+            np_message_allowed=player.np_message_allowed,
+            trigger_channel_id=trigger_channel_id,
+            # filters
+            speed=player.speed,
+            pitch=player.pitch,
+            rate=player.rate,
+            eq_bands=player.eq_bands.copy(),
+            # voice
+            guild_id=player.guild.id,
+            channel_id=player.channel.id if player.channel else 0,
+            voice_session_id=voice_state.session_id if voice_state else None,
+            # metadata
+            is_current_track_autoplay=player.is_current_track_autoplay,
+            previous_track=player._previous,
+        )
+
+    async def restore(self, player: CustomPlayer) -> None:
+        await player.set_volume(self.volume)
+        if self.loop_mode:
+            player.queue.set_loop_mode(self.loop_mode)
+
+        player._autoplay_enabled = self.autoplay_enabled
+        player.set_auto_disconnect(self.auto_disconnect_enabled, self.auto_disconnect_timeout)
+        player.np_message_allowed = self.np_message_allowed
+        player._is_current_track_autoplay = self.is_current_track_autoplay
+        player._previous = self.previous_track
+
+        # restore filters
+        if self.speed != 1.0 or self.pitch != 1.0 or self.rate != 1.0:
+            player.speed = self.speed
+            player.pitch = self.pitch
+            player._rate = self.rate
+            await player._update_timescale_filter()
+
+        if self.eq_bands:
+            player.eq_bands = self.eq_bands.copy()
+            await player._update_equalizer()
+
+        # restore queues
+        player.queue.clear()
+        for track in self.queue_tracks:
+            player.queue.put(track)
+
+        player._auto_queue.clear()
+        player._auto_queue.extend(self.auto_queue_items)
+
+        player._history.clear()
+        player._history.extend(self.history_tracks)
+
+        # restore trigger channel if possible
+        if self.trigger_channel_id and hasattr(player, "bot") and player.bot:
+            channel = player.bot.get_channel(self.trigger_channel_id)
+            if channel and isinstance(channel, discord.abc.Messageable):
+                player.trigger_channel = channel
+
+        # restore playback if track was active
+        if self.current_track:
+            await player.play(self.current_track, start=int(self.current_position))
+            if self.is_paused:
+                await player.set_pause(True)
 
 
 class PlayerManager:
@@ -19,6 +152,22 @@ class PlayerManager:
 
     def __init__(self, bot: Nameless):
         self.bot = bot
+        self._snapshots: dict[int, PlayerSnapshot] = {}
+
+    async def create_snapshot(self, player: CustomPlayer) -> PlayerSnapshot:
+        snapshot = await PlayerSnapshot.capture(player)
+        self._snapshots[player.guild.id] = snapshot
+        return snapshot
+
+    def get_snapshot(self, guild_id: int) -> PlayerSnapshot | None:
+        return self._snapshots.get(guild_id)
+
+    async def restore_snapshot(self, player: CustomPlayer) -> bool:
+        snapshot = self._snapshots.get(player.guild.id)
+        if not snapshot:
+            return False
+        await snapshot.restore(player)
+        return True
 
     async def validate_voice_permissions(
         self,
