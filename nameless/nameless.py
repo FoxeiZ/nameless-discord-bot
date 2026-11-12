@@ -44,13 +44,16 @@ class Nameless(commands.Bot):
             **kwargs,
         )
 
+        # registered here rather than in setup_hook so the window where the tree
+        # falls back to the library default handler does not exist
+        self.tree.on_error = self.on_app_command_error
+
     @override
     async def setup_hook(self) -> None:
         db_url: str | None = self.config.database.url
         await db.init(database_url=db_url, echo=self.config.database.echo)
         await upgrade_to_head(db_url)
         await nameless_cache.async_populate_from_persistence()
-        self.tree.on_error = self.on_app_command_error
         await self._register_commands()
 
         logging.info("Syncing commands.")

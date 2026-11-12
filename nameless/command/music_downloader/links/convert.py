@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 from nameless.command.music_downloader.exceptions import NoConfidentMatchError, NoTracksFoundError
 from nameless.command.music_downloader.metadata.matcher import TrackMatcher
 from nameless.command.music_downloader.ytdlp.search import search
-from nameless.config import nameless_config
 
 if TYPE_CHECKING:
     from nameless.command.music_downloader.links.models import LinkMetadata
@@ -43,20 +42,18 @@ class ConversionResult:
 async def convert(
     metadata: LinkMetadata,
     client: YtDlpClient,
+    config: NamelessMusicDownloaderConfig,
     *,
     matcher: TrackMatcher | None = None,
     threshold: float | None = None,
     candidate_limit: int | None = None,
     pick_margin: float | None = None,
-    config: NamelessMusicDownloaderConfig | None = None,
 ) -> ConversionResult:
     """Convert third-party streaming metadata into a ranked YouTube target track."""
 
-    cfg = config if config is not None else nameless_config.music_downloader
-
-    min_threshold = threshold if threshold is not None else cfg.link_match_threshold
-    limit = candidate_limit if candidate_limit is not None else cfg.link_candidate_limit
-    margin = pick_margin if pick_margin is not None else cfg.link_pick_margin
+    min_threshold = threshold if threshold is not None else config.link_match_threshold
+    limit = candidate_limit if candidate_limit is not None else config.link_candidate_limit
+    margin = pick_margin if pick_margin is not None else config.link_pick_margin
     track_matcher = matcher or TrackMatcher()
 
     primary_artist = metadata.artists[0] if metadata.artists else ""

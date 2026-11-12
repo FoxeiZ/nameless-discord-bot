@@ -29,6 +29,7 @@ def _make_dummy_track(video_id: str, title: str, artist: str) -> YtDlpTrack:
 @pytest.fixture
 def cog() -> MusicDownloaderCommand:
     bot = cast("Nameless", MagicMock(spec=Nameless))
+    bot.config = nameless_config
     return MusicDownloaderCommand(bot)
 
 

@@ -13,7 +13,6 @@ from anyio import Path as AsyncPath
 from nameless.command.music_downloader.enums import StatusState
 from nameless.command.music_downloader.exceptions import DownloadCommandError
 from nameless.command.music_downloader.uploader import UPLOADER_REGISTRY
-from nameless.config import nameless_config
 
 if TYPE_CHECKING:
     import aiohttp
@@ -68,15 +67,14 @@ async def upload_via_external_provider(
     controller: DownloadEmbedController,
     provider: Literal["catbox", "litterbox", "uguu", "rokket", "telegram"],
     *,
+    chat_id: int | str | None,
     tracks: list[TrackMetadata] | None = None,
-    chat_id: int | str | None = None,
 ) -> str | None:
     factory = UPLOADER_REGISTRY.get(provider)
     if not factory:
         raise ValueError(f"unknown upload provider: {provider}")
 
-    resolved_chat_id = chat_id if chat_id is not None else (nameless_config.telegram.chat_id if tg_client else None)
-    uploader = factory(session=session, tg_client=tg_client, chat_id=resolved_chat_id)
+    uploader = factory(session=session, tg_client=tg_client, chat_id=chat_id)
 
     # validate all files in list
     total_size = 0

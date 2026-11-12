@@ -458,6 +458,7 @@ async def test_upload_via_external_provider_metadata_matching():
                 upload_paths=[AsyncPath(file_path)],
                 controller=mock_controller,
                 provider="telegram",
+                chat_id=12345,
                 tracks=[track],
             )
 

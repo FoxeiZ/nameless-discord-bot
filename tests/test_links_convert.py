@@ -8,6 +8,7 @@ from nameless.command.music_downloader.exceptions import NoConfidentMatchError
 from nameless.command.music_downloader.links.convert import convert
 from nameless.command.music_downloader.links.models import LinkMetadata
 from nameless.command.music_downloader.ytdlp.client import YtDlpClient
+from nameless.config import NamelessMusicDownloaderConfig
 
 
 @pytest.mark.asyncio
@@ -44,7 +45,7 @@ async def test_convert_auto_selects_clear_winner() -> None:
         source="spotify",
     )
 
-    result = await convert(metadata, client, threshold=0.75, pick_margin=0.10)
+    result = await convert(metadata, client, NamelessMusicDownloaderConfig(), threshold=0.75, pick_margin=0.10)
     assert not result.requires_choice
     assert result.track is not None
     assert result.track.video_id == "match1"
@@ -86,7 +87,7 @@ async def test_convert_requires_picker_when_scores_are_within_margin() -> None:
         source="spotify",
     )
 
-    result = await convert(metadata, client, threshold=0.75, pick_margin=0.10)
+    result = await convert(metadata, client, NamelessMusicDownloaderConfig(), threshold=0.75, pick_margin=0.10)
     assert result.requires_choice
     assert result.track is None
     assert len(result.candidates) == 2
@@ -121,7 +122,7 @@ async def test_convert_rejects_when_all_below_threshold() -> None:
     )
 
     with pytest.raises(NoConfidentMatchError) as exc_info:
-        await convert(metadata, client, threshold=0.75)
+        await convert(metadata, client, NamelessMusicDownloaderConfig(), threshold=0.75)
 
     assert "below threshold" in str(exc_info.value)
     assert len(exc_info.value.candidates) == 1
@@ -145,4 +146,4 @@ async def test_convert_rejects_empty_results() -> None:
     )
 
     with pytest.raises(NoConfidentMatchError):
-        await convert(metadata, client)
+        await convert(metadata, client, NamelessMusicDownloaderConfig())

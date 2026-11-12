@@ -39,7 +39,6 @@ from nameless.command.music_downloader.ytdlp.resolve import (
     validate_file_size,
 )
 from nameless.command.music_downloader.ytdlp.search import resolve as resolve_url
-from nameless.config import NamelessConfig, nameless_config
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -47,6 +46,7 @@ if TYPE_CHECKING:
     from nameless.command.music_downloader.links.models import LinkMetadata
     from nameless.command.music_downloader.models import TrackMetadata
     from nameless.command.music_downloader.ytdlp.models import YtDlpTrack
+    from nameless.config import NamelessConfig
     from nameless.nameless import Nameless
 
 
@@ -394,8 +394,7 @@ class MusicDownloaderCommand(commands.Cog):
         self._download_root = Path("Downloads")
         self._session: aiohttp.ClientSession | None = None
 
-        cfg = getattr(bot, "config", None)
-        self.config: NamelessConfig = cfg if isinstance(cfg, NamelessConfig) else nameless_config
+        self.config: NamelessConfig = bot.config
 
         tg_config = self.config.telegram
         self._tg_client = None
@@ -480,7 +479,7 @@ class MusicDownloaderCommand(commands.Cog):
                     for idx, meta in enumerate(items_to_convert, start=1):
                         await controller.update_title(f"Converting collection ({idx}/{len(items_to_convert)})...")
                         try:
-                            conv = await convert(meta, ytdlp_client, config=self.config.music_downloader)
+                            conv = await convert(meta, ytdlp_client, self.config.music_downloader)
                             target_track = conv.track or (conv.candidates[0].track if conv.candidates else None)
                             if target_track is not None:
                                 tracks_meta.append(self._link_to_track_metadata(target_track, meta))
@@ -501,7 +500,7 @@ class MusicDownloaderCommand(commands.Cog):
 
                 meta = resolved.tracks[0]
                 await controller.update_title(f"Matching {meta.title} on YouTube...")
-                conv = await convert(meta, ytdlp_client)
+                conv = await convert(meta, ytdlp_client, self.config.music_downloader)
 
                 if conv.requires_choice:
                     tracks_meta = [self._link_to_track_metadata(c.track, meta) for c in conv.candidates]
