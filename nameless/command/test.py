@@ -276,7 +276,6 @@ class TestCommand(commands.Cog):
 
 
 REQUIRES_FULL_RESTART = False
-COG_CONFIG_KEY = "test"
 
 
 async def setup(bot: Nameless):

@@ -193,7 +193,6 @@ class GeneralCommand(commands.Cog):
 
 
 REQUIRES_FULL_RESTART = False
-COG_CONFIG_KEY = "general"
 
 
 async def setup(bot: Nameless):

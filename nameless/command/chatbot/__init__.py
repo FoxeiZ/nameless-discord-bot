@@ -13,7 +13,6 @@ __all__ = ["ChatbotCog", "setup", "teardown"]
 
 
 REQUIRES_FULL_RESTART = True
-COG_CONFIG_KEY = "chatbot"
 
 
 async def setup(bot: Nameless) -> None:

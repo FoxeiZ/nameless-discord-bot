@@ -1,15 +1,14 @@
 """Guards on the cog registration contract.
 
-A cog module declares two module-level attributes that the loader reads:
+A cog module declares one module-level attribute that the loader reads:
+``REQUIRES_FULL_RESTART``, which states whether ``reload_extension`` is unsafe
+for it, so ``/reload_commands`` can leave it for a process restart.
 
-``COG_CONFIG_KEY``
-    which config section governs whether the cog loads.
-``REQUIRES_FULL_RESTART``
-    whether ``reload_extension`` is unsafe for it, so ``/reload_commands`` must
-    leave it for a process restart.
-
-Both are module-level because the loader inspects the module, not an instance.
-These tests fail loudly if either drifts from the cogs that actually exist.
+The mapping from module to config section is the module's own last path
+component, so ``nameless/command/honeypot.py`` is gated by ``[honeypot]``. That
+coupling is what makes a rename dangerous: renaming the file would leave the
+section unreferenced and the cog enabled. The tests here are what turn that
+silent failure into a failing build.
 """
 
 from __future__ import annotations
@@ -40,34 +39,19 @@ def _declared_modules() -> list[tuple[str, object]]:
     return importable
 
 
-def test_every_cog_declares_a_config_key() -> None:
-    missing = [name for name, module in _declared_modules() if not getattr(module, "COG_CONFIG_KEY", None)]
-    assert not missing, f"cog modules without COG_CONFIG_KEY: {missing}"
+def _section_for(cfg: NamelessConfig, module_name: str) -> object:
+    return getattr(cfg, module_name.rsplit(".", maxsplit=1)[-1], None)
 
 
-def test_every_config_key_resolves_to_a_cog_section() -> None:
-    """A typo or a renamed file must not silently detach a cog from its config."""
+def test_every_cog_module_resolves_to_a_config_section() -> None:
+    """A renamed or newly added cog must fail here rather than load silently."""
     cfg = NamelessConfig()
-    problems: list[str] = []
-
-    for name, module in _declared_modules():
-        key = module.COG_CONFIG_KEY
-        section = getattr(cfg, key, None)
-        if not isinstance(section, NamelessCogConfig):
-            problems.append(f"{name} declares COG_CONFIG_KEY={key!r} but no NamelessCogConfig section exists")
-
+    problems = [
+        f"{name} has no NamelessCogConfig section; expected [{'/'.join(name.split('.')[-1:])}]"
+        for name, _ in _declared_modules()
+        if not isinstance(_section_for(cfg, name), NamelessCogConfig)
+    ]
     assert not problems, "\n".join(problems)
-
-
-def test_config_key_governs_a_renamed_module() -> None:
-    """The point of the key: renaming a file must not re-enable a disabled cog."""
-    cfg = NamelessConfig()
-    cfg.honeypot.enabled = False
-
-    # the old name-based lookup would load this, because no section matches it
-    assert cfg.is_cog_enabled("honeypot_moderation") is True
-    # the declared key keeps it governed by the section the cog actually owns
-    assert cfg.is_cog_enabled("honeypot_moderation", "honeypot") is False
 
 
 def test_every_cog_declares_the_restart_requirement() -> None:
@@ -87,7 +71,7 @@ def test_stateful_cogs_require_a_full_restart() -> None:
 
     wrongly_reloadable = [name for name in expected_true if declared.get(name) is not True]
     assert not wrongly_reloadable, (
-        f"these hold live state and must set REQUIRE_FULL_RESTART = True: {wrongly_reloadable}"
+        f"these hold live state and must set REQUIRES_FULL_RESTART = True: {wrongly_reloadable}"
     )
 
 
@@ -95,3 +79,18 @@ def test_stateful_cogs_require_a_full_restart() -> None:
 def test_stateless_cogs_allow_in_place_reload(name: str) -> None:
     module = importlib.import_module(name)
     assert module.REQUIRES_FULL_RESTART is False
+
+
+def test_is_cog_enabled_reads_the_section_named_after_the_module() -> None:
+    cfg = NamelessConfig()
+    cfg.honeypot.enabled = False
+
+    assert cfg.is_cog_enabled("honeypot") is False
+    assert cfg.is_cog_enabled("nameless.command.honeypot") is False
+    assert cfg.is_cog_enabled("general") is True
+
+
+def test_is_cog_enabled_defaults_to_enabled_for_unknown_modules() -> None:
+    # a module with no section must still register, or a new cog would vanish
+    cfg = NamelessConfig()
+    assert cfg.is_cog_enabled("some_future_cog") is True

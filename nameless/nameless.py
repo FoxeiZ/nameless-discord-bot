@@ -260,8 +260,8 @@ class Nameless(commands.Bot):
             if name.startswith("_"):
                 continue
 
-            # cheap check first: a disabled module is never imported, which keeps
-            # optional heavy dependencies (pomice, pyrogram) out of a disabled run
+            # a disabled module is never imported, which keeps optional heavy
+            # dependencies (pomice, pyrogram) out of a disabled run
             if not self.config.is_cog_enabled(name):
                 logging.info("Skipped extension: %s (disabled in config)", module_name)
                 skipped.append(module_name)
@@ -269,15 +269,6 @@ class Nameless(commands.Bot):
 
             try:
                 module = importlib.import_module(module_name)
-
-                # a module may declare which section governs it, so renaming the
-                # file cannot detach it from its configuration
-                declared_key = getattr(module, "COG_CONFIG_KEY", None)
-                if declared_key is not None and not self.config.is_cog_enabled(name, declared_key):
-                    logging.info("Skipped extension: %s (disabled via config key %r)", module_name, declared_key)
-                    skipped.append(module_name)
-                    continue
-
                 if hasattr(module, "setup") and callable(module.setup):
                     await self.load_extension(module_name)
                     logging.info("Loaded extension: %s", module_name)

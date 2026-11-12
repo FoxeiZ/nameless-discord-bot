@@ -766,7 +766,6 @@ class MusicDownloaderCommand(commands.Cog):
 
 
 REQUIRES_FULL_RESTART = True
-COG_CONFIG_KEY = "music_downloader"
 
 
 async def setup(bot: Nameless) -> None:

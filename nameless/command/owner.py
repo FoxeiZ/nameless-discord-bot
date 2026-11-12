@@ -117,7 +117,6 @@ class OwnerCommand(commands.Cog):
 
 
 REQUIRES_FULL_RESTART = False
-COG_CONFIG_KEY = "owner"
 
 
 async def setup(bot: Nameless) -> None:

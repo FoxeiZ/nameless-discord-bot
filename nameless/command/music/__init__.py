@@ -880,7 +880,6 @@ class MusicCommands(commands.GroupCog, name="music"):
 
 
 REQUIRES_FULL_RESTART = True
-COG_CONFIG_KEY = "music"
 
 
 async def setup(bot: Nameless) -> None:

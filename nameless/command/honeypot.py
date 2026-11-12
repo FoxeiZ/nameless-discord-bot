@@ -138,7 +138,6 @@ class HoneypotCommand(commands.Cog):
 
 
 REQUIRES_FULL_RESTART = False
-COG_CONFIG_KEY = "honeypot"
 
 
 async def setup(bot: Nameless) -> None:
