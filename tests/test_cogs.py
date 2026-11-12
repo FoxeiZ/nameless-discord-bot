@@ -14,7 +14,9 @@ from nameless.config import (
     NamelessChatbotConfig,
     NamelessCommands,
     NamelessConfig,
+    NamelessCrossoverConfig,
     NamelessDevConfig,
+    NamelessHoneypotConfig,
     NamelessMusicConfig,
     NamelessMusicDownloaderConfig,
     NamelessTelegramConfig,
@@ -42,7 +44,6 @@ def _create_mock_bot(config: NamelessConfig | None = None) -> Nameless:
 async def test_register_commands_skips_disabled_cogs() -> None:
     cfg = NamelessConfig(
         dev=NamelessDevConfig(enabled=False),
-        command=NamelessCommands(ignores=["music"]),
         music=NamelessMusicConfig(enabled=False),
     )
     bot = _create_mock_bot(cfg)
@@ -61,7 +62,10 @@ async def test_register_commands_skips_disabled_cogs() -> None:
 async def test_register_commands_loads_jishaku_in_dev_mode() -> None:
     cfg = NamelessConfig(
         dev=NamelessDevConfig(enabled=True),
-        command=NamelessCommands(ignores=["music", "music_downloader", "crossover", "honeypot", "maimai"]),
+        music=NamelessMusicConfig(enabled=False),
+        music_downloader=NamelessMusicDownloaderConfig(enabled=False),
+        crossover=NamelessCrossoverConfig(enabled=False),
+        honeypot=NamelessHoneypotConfig(enabled=False),
     )
     bot = _create_mock_bot(cfg)
 

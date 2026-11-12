@@ -90,7 +90,6 @@ class NamelessCommands(NamelessBaseModel):
     """Command system settings."""
 
     prefixes: set[str] = Field(default_factory=lambda: {"n."})
-    ignores: list[str] = Field(default_factory=list)
 
 
 class NamelessBlacklist(NamelessBaseModel):
@@ -139,6 +138,12 @@ class NamelessDatabaseConfig(NamelessBaseModel):
     echo: bool = False
 
 
+class NamelessCogConfig(NamelessBaseModel):
+    """Base toggleable configuration for cogs."""
+
+    enabled: bool = True
+
+
 class NamelessWebRadio(NamelessBaseModel):
     """WebRadio streaming configuration."""
 
@@ -158,10 +163,9 @@ class NamelessTelegramConfig(NamelessBaseModel):
     chat_id: int | str = 0
 
 
-class NamelessMusicDownloaderConfig(NamelessBaseModel):
+class NamelessMusicDownloaderConfig(NamelessCogConfig):
     """Settings for the music downloader subsystem."""
 
-    enabled: bool = True
     download_root: str = "Downloads"
     audio_format: str = "opus"
     max_playlist_items: int = 100
@@ -181,13 +185,13 @@ class NamelessMusicDownloaderConfig(NamelessBaseModel):
     link_pick_margin: float = 0.10
 
 
-class NamelessChatbotConfig(NamelessBaseModel):
+class NamelessChatbotConfig(NamelessCogConfig):
     """AI chatbot integration parameters."""
 
     enabled: bool = False
-    base_url: str = "https://logfare.ai/v1"
+    base_url: str = ""
     api_key: str = ""
-    model: str = "economy/deepseek-v4.1-flash"
+    model: str = ""
     temperature: float = 0.7
     system_prompt: str = ""
     chime_in_chance: float = 0.05
@@ -200,12 +204,6 @@ class NamelessChatbotConfig(NamelessBaseModel):
         if not self.api_key:
             self.api_key = os.getenv("CHATBOT_API_KEY") or os.getenv("OPENAI_API_KEY") or ""
         return self
-
-
-class NamelessCogConfig(NamelessBaseModel):
-    """Base toggleable configuration for cogs."""
-
-    enabled: bool = True
 
 
 class NamelessMusicConfig(NamelessCogConfig):
@@ -257,13 +255,10 @@ class NamelessConfig(NamelessBaseModel):
     test: NamelessTestConfig = Field(default_factory=NamelessTestConfig)
 
     def is_cog_enabled(self, cog_name: str) -> bool:
-        """Check whether a cog is enabled via configuration or blacklist."""
-        normalized = cog_name.lower().replace("nameless.command.", "").replace("command.", "")
-        if normalized in self.command.ignores or cog_name in self.command.ignores:
-            return False
-        cog_attr = getattr(self, normalized, None)
-        if cog_attr is not None and hasattr(cog_attr, "enabled"):
-            return bool(cog_attr.enabled)
+        section_name = cog_name.rsplit(".", maxsplit=1)[-1]
+        section = getattr(self, section_name, None)
+        if isinstance(section, NamelessCogConfig):
+            return section.enabled
         return True
 
 

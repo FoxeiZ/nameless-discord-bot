@@ -9,10 +9,8 @@ support_server = ""
 
 # Command settings
 # :prefixes | list[str]: A list of prefixes the bot will respond to
-# :ignores | list[str]: A list of command names to ignore (not load)
 [command]
 prefixes = ["n."]
-ignores = []
 
 # Development settings
 # :enabled | bool: Whether development mode is enabled

@@ -98,18 +98,27 @@ def test_chatbot_config_api_key_env_fallback() -> None:
         os.environ.pop("CHATBOT_API_KEY", None)
 
 
-def test_is_cog_enabled_checks_ignores_and_toggles() -> None:
+def test_is_cog_enabled_reads_the_cog_section() -> None:
     cfg = NamelessConfig()
     assert cfg.is_cog_enabled("music") is True
 
-    cfg.command.ignores = ["music"]
-    assert cfg.is_cog_enabled("music") is False
-    assert cfg.is_cog_enabled("nameless.command.music") is False
-
-    cfg.command.ignores = []
     cfg.music.enabled = False
     assert cfg.is_cog_enabled("music") is False
+    assert cfg.is_cog_enabled("nameless.command.music") is False
     assert cfg.is_cog_enabled("general") is True
+
+
+def test_is_cog_enabled_defaults_to_enabled_for_unknown_modules() -> None:
+    cfg = NamelessConfig()
+    assert cfg.is_cog_enabled("some_future_cog") is True
+    assert cfg.is_cog_enabled("nameless.command.some_future_cog") is True
+
+
+def test_is_cog_enabled_ignores_sections_that_are_not_cog_configs() -> None:
+    # database has an enabled-like shape? it does not, so it must not be consulted
+    cfg = NamelessConfig()
+    cfg.database.echo = True
+    assert cfg.is_cog_enabled("database") is True
 
 
 def test_load_config_from_example(tmp_path: Path) -> None:
