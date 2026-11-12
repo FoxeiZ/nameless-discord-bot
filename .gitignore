@@ -17,4 +17,25 @@ nameless.cache
 
 .cache/
 .pytest_cache/
+
+# Documentation lives in its own git repository
 .docs/
+
+# Music downloader output. download_root defaults to "Downloads"; the directory
+# holds per-user folders plus uploaded archives and telegram session files.
+Downloads/
+
+# Downloaded or sample audio. Media is never a source artifact; tests generate
+# their own files under tmp_path.
+*.flac
+*.mp3
+*.m4a
+*.opus
+*.ogg
+*.wav
+
+# Ad-hoc scratch scripts
+/test.py
+/test_a.py
+/aaa.md
+/*.session
