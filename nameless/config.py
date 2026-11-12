@@ -211,6 +211,9 @@ class NamelessCogConfig(NamelessBaseModel):
 class NamelessMusicConfig(NamelessCogConfig):
     """Music player cog configuration."""
 
+    auto_pause: bool = True
+    auto_disconnect_timeout: int = 300
+
 
 class NamelessCrossoverConfig(NamelessCogConfig):
     """Cross-guild chat relay cog configuration."""

@@ -281,6 +281,7 @@ class PlayerManager:
             assert ctx.guild is not None  # for type checking
             player = cast("CustomPlayer", ctx.guild.voice_client)
             player.trigger_channel = ctx.channel
+            self._apply_player_defaults(player)
             player.start_disconnect_timer()
 
             if ctx.guild:
@@ -295,6 +296,12 @@ class PlayerManager:
         except Exception as e:
             logging.error(f"Failed to connect to voice channel: {e}")
             raise ConnectionFailedError(str(e)) from e
+
+    def _apply_player_defaults(self, player: CustomPlayer) -> None:
+        """Apply the configured auto-pause and auto-disconnect behaviour to a new player."""
+        music_config = self.bot.config.music
+        player.set_auto_pause(music_config.auto_pause)
+        player.set_auto_disconnect(True, music_config.auto_disconnect_timeout)
 
     def _get_custom_player_class(self):
         return CustomPlayer

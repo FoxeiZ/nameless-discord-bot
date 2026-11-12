@@ -71,8 +71,12 @@ chat_id = ""
 
 # Music playback settings
 # :enabled | bool: Whether music playback commands and player are enabled
+# :auto_pause | bool: Pause playback when every human leaves the voice channel
+# :auto_disconnect_timeout | int: Seconds of inactivity before the player disconnects
 [music]
 enabled = true
+auto_pause = true
+auto_disconnect_timeout = 300
 
 # Music downloader settings
 # :enabled | bool: whether the download command is registered

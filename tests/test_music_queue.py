@@ -10,6 +10,7 @@ import pytest
 from nameless.command.music import MusicCommands
 from nameless.command.music.player.custom_player import CustomPlayer, CustomQueue
 from nameless.command.music.player_manager import PlayerManager, PlayerSnapshot
+from nameless.config import NamelessConfig, NamelessMusicConfig
 
 
 def _create_mock_track(track_id: str, title: str, length: int = 180000) -> pomice.Track:
@@ -403,3 +404,27 @@ async def test_on_voice_state_update_user_rejoins_resumes() -> None:
     player.cancel_disconnect_timer.assert_called_once()
     player.set_pause.assert_awaited_once_with(False)
     assert player._auto_paused_by_empty_vc is False
+
+
+def test_apply_player_defaults_uses_music_config() -> None:
+    bot = MagicMock()
+    bot.config = NamelessConfig(music=NamelessMusicConfig(auto_pause=False, auto_disconnect_timeout=42))
+    manager = PlayerManager(bot)
+
+    player = MagicMock(spec=CustomPlayer)
+    manager._apply_player_defaults(player)
+
+    player.set_auto_pause.assert_called_once_with(False)
+    player.set_auto_disconnect.assert_called_once_with(True, 42)
+
+
+def test_apply_player_defaults_falls_back_to_defaults() -> None:
+    bot = MagicMock()
+    bot.config = NamelessConfig()
+    manager = PlayerManager(bot)
+
+    player = MagicMock(spec=CustomPlayer)
+    manager._apply_player_defaults(player)
+
+    player.set_auto_pause.assert_called_once_with(True)
+    player.set_auto_disconnect.assert_called_once_with(True, 300)
