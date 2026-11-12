@@ -254,9 +254,15 @@ class NamelessConfig(NamelessBaseModel):
     owner: NamelessOwnerConfig = Field(default_factory=NamelessOwnerConfig)
     test: NamelessTestConfig = Field(default_factory=NamelessTestConfig)
 
-    def is_cog_enabled(self, cog_name: str) -> bool:
-        section_name = cog_name.rsplit(".", maxsplit=1)[-1]
-        section = getattr(self, section_name, None)
+    def is_cog_enabled(self, cog_name: str, config_key: str | None = None) -> bool:
+        """Whether the cog is enabled, judged by its own config section.
+
+        ``config_key`` lets a cog declare which section governs it instead of
+        relying on the module name, so renaming a file cannot silently detach it
+        from its configuration. Without a key the module name is used.
+        """
+        key = config_key or cog_name.rsplit(".", maxsplit=1)[-1]
+        section = getattr(self, key, None)
         if isinstance(section, NamelessCogConfig):
             return section.enabled
         return True

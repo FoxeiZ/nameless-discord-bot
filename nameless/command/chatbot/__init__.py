@@ -12,6 +12,10 @@ if TYPE_CHECKING:
 __all__ = ["ChatbotCog", "setup", "teardown"]
 
 
+REQUIRES_FULL_RESTART = True
+COG_CONFIG_KEY = "chatbot"
+
+
 async def setup(bot: Nameless) -> None:
     await bot.add_cog(ChatbotCog(bot))
 

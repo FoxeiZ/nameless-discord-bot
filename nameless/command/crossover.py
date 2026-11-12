@@ -475,6 +475,10 @@ class CrossOverCommand(commands.Cog):
         )
 
 
+REQUIRES_FULL_RESTART = False
+COG_CONFIG_KEY = "crossover"
+
+
 async def setup(bot: Nameless) -> None:
     await bot.add_cog(CrossOverCommand(bot))
     logger.info("CrossOverCommand cog added")

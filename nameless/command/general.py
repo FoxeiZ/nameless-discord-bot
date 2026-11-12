@@ -43,19 +43,19 @@ class GeneralCommand(commands.Cog):
                 description=f"Public handle: `@{member.name}`",
                 timestamp=datetime.now(),
                 title=f"@{member.display_name} - "
-                + ("[👑]" if member.guild.owner == member else "[😎]")
-                + ("[🤖]" if member.bot else ""),
+                + ("[Ã°Å¸â€˜â€˜]" if member.guild.owner == member else "[Ã°Å¸ËœÅ½]")
+                + ("[Ã°Å¸Â¤â€“]" if member.bot else ""),
                 color=discord.Color.orange(),
             )
             .set_thumbnail(url=member.display_avatar.url)
-            .add_field(name="ℹ️ User ID", value=f"{member.id}")
+            .add_field(name="Ã¢â€žÂ¹Ã¯Â¸Â User ID", value=f"{member.id}")
             .add_field(
-                name="📆 Account created since",
+                name="Ã°Å¸â€œâ€  Account created since",
                 value=f"<t:{int(account_create_date.timestamp())}:R>",
             )
-            .add_field(name="🤝 Membership since", value=f"<t:{int(join_date.timestamp())}:R>")
+            .add_field(name="Ã°Å¸Â¤Â Membership since", value=f"<t:{int(join_date.timestamp())}:R>")
             .add_field(
-                name="🌟 Badges",
+                name="Ã°Å¸Å’Å¸ Badges",
                 value=", ".join(flags) if flags else "None",
                 inline=False,
             )
@@ -91,22 +91,22 @@ class GeneralCommand(commands.Cog):
                 color=discord.Color.orange(),
             )
             .set_thumbnail(url=guild.icon.url if guild.icon else "")
-            .add_field(name="ℹ️ Guild ID", value=f"{guild.id}")
+            .add_field(name="Ã¢â€žÂ¹Ã¯Â¸Â Guild ID", value=f"{guild.id}")
             .add_field(
-                name="⏰ Creation date",
+                name="Ã¢ÂÂ° Creation date",
                 value=f"<t:{int(guild_create_date.timestamp())}:f>",
             )
             .add_field(
-                name=f"👋 Headcount: {total_count}",
+                name=f"Ã°Å¸â€˜â€¹ Headcount: {total_count}",
                 value=f"BOT: {bots_count}, Human: {humans_count}",
             )
             .add_field(
-                name="💬 Channels",
+                name="Ã°Å¸â€™Â¬ Channels",
                 value=(f"{len(guild.channels)} channel(s) - " + f"{public_threads_count} thread(s)"),
             )
-            .add_field(name="⭐ Roles", value=f"{len(guild.roles)}")
-            .add_field(name="📆 Events", value=f"{len(events)}")
-            .add_field(name="⬆️ Boosts", value=f"{boosts_count} boost(s)")
+            .add_field(name="Ã¢Â­Â Roles", value=f"{len(guild.roles)}")
+            .add_field(name="Ã°Å¸â€œâ€  Events", value=f"{len(events)}")
+            .add_field(name="Ã¢Â¬â€ Ã¯Â¸Â Boosts", value=f"{boosts_count} boost(s)")
             .set_image(url=guild.banner.url if guild.banner else "")
         )
 
@@ -134,26 +134,26 @@ class GeneralCommand(commands.Cog):
 
         embed: discord.Embed = (
             discord.Embed(
-                title="So... you would like to know me, right 😳",
+                title="So... you would like to know me, right Ã°Å¸ËœÂ³",
                 color=discord.Color.orange(),
                 timestamp=datetime.now(),
                 description="*Not much thing, I guess.*",
             )
             .set_thumbnail(url=ctx.bot.user.display_avatar.url)
-            .add_field(name="⭐ Biography", value=ctx.bot.description, inline=False)
+            .add_field(name="Ã¢Â­Â Biography", value=ctx.bot.description, inline=False)
             .add_field(
-                name="🫡 Service status",
+                name="Ã°Å¸Â«Â¡ Service status",
                 value=(f"Serving {servers_count} servers " + f"and {total_members_count} users."),
                 inline=False,
             )
             .add_field(
-                name="👋 Online since",
+                name="Ã°Å¸â€˜â€¹ Online since",
                 value=f"<t:{uptime}:F> (<t:{uptime}:R>)",
                 inline=False,
             )
-            .add_field(name="ℹ️ Version", value=ctx.bot.config.nameless.version)
+            .add_field(name="Ã¢â€žÂ¹Ã¯Â¸Â Version", value=ctx.bot.config.nameless.version)
             .add_field(
-                name="💻 Runtime",
+                name="Ã°Å¸â€™Â» Runtime",
                 value=(f"**discord.py {discord.__version__}** " + f"on **Python {python_version()}**"),
             )
         )
@@ -166,7 +166,7 @@ class GeneralCommand(commands.Cog):
                     label="Invite me!",
                     style=discord.ButtonStyle.url,
                     url=bot_inv,
-                    emoji="😳",
+                    emoji="Ã°Å¸ËœÂ³",
                 )
             )
 
@@ -176,7 +176,7 @@ class GeneralCommand(commands.Cog):
                     label="Support server",
                     style=discord.ButtonStyle.url,
                     url=support_guild,
-                    emoji="🤝",
+                    emoji="Ã°Å¸Â¤Â",
                 )
             )
 
@@ -185,11 +185,15 @@ class GeneralCommand(commands.Cog):
                 label="Source code",
                 style=discord.ButtonStyle.url,
                 url="https://github.com/team-nameless/nameless-discord-bot",
-                emoji="📃",
+                emoji="Ã°Å¸â€œÆ’",
             )
         )
 
         await ctx.send(embed=embed, view=buttons)
+
+
+REQUIRES_FULL_RESTART = False
+COG_CONFIG_KEY = "general"
 
 
 async def setup(bot: Nameless):

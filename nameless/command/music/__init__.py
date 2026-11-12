@@ -469,7 +469,7 @@ class MusicCommands(commands.GroupCog, name="music"):
             history_text.append(f"{i}. **{track.title}**")
 
         embed = discord.Embed(
-            title="📜 Recently Played", description="\n".join(history_text), color=discord.Color.blue()
+            title="Ã°Å¸â€œÅ“ Recently Played", description="\n".join(history_text), color=discord.Color.blue()
         )
         await ctx.send(embed=embed)
 
@@ -877,6 +877,10 @@ class MusicCommands(commands.GroupCog, name="music"):
             self._connect_task = None
         with contextlib.suppress(aiohttp.client_exceptions.ClientConnectorError, ConnectionRefusedError):
             await self.node_pool.disconnect()
+
+
+REQUIRES_FULL_RESTART = True
+COG_CONFIG_KEY = "music"
 
 
 async def setup(bot: Nameless) -> None:

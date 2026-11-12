@@ -38,16 +38,24 @@ class OwnerCommand(commands.Cog):
     @commands.hybrid_command()
     @commands.is_owner()
     async def reload_commands(self, ctx: commands.Context[Nameless]) -> None:
-        """Reload all loaded commands."""
+        """Reload every loaded extension that does not require a full restart."""
         await ctx.defer()
 
-        loaded_extensions = dict(ctx.bot.extensions).copy()
+        reloaded: list[str] = []
+        deferred: list[str] = []
 
-        for ext in loaded_extensions:
+        for ext, module in dict(ctx.bot.extensions).items():
+            if getattr(module, "REQUIRES_FULL_RESTART", False):
+                deferred.append(ext)
+                continue
             await ctx.bot.reload_extension(ext)
-            logging.info("Done reloading %s", ext)
+            reloaded.append(ext)
+            logging.info("Reloaded %s", ext)
 
-        await ctx.send("Done reloading all commands.")
+        lines = [f"Reloaded {len(reloaded)} extension(s)."]
+        if deferred:
+            lines.append("Needs a full restart, left alone: " + ", ".join(sorted(deferred)))
+        await ctx.send("\n".join(lines))
 
     @commands.hybrid_command()
     @commands.is_owner()
@@ -106,6 +114,10 @@ class OwnerCommand(commands.Cog):
         synced = await ctx.bot.tree.sync(guild=target_guild)
         await ctx.send(f"Synced {len(synced)} command(s) to guild ID {target_guild.id}.")
         logging.info("Owner manually synced %d command(s) to guild ID %d", len(synced), target_guild.id)
+
+
+REQUIRES_FULL_RESTART = False
+COG_CONFIG_KEY = "owner"
 
 
 async def setup(bot: Nameless) -> None:

@@ -153,7 +153,7 @@ class CommandChain:
             color=discord.Color.orange(),
         )
 
-        failure_text = "\n".join(f"• **{cmd}**: {err}" for cmd, err in self.failed_commands)
+        failure_text = "\n".join(f"Ã¢â‚¬Â¢ **{cmd}**: {err}" for cmd, err in self.failed_commands)
         embed.add_field(name="failed commands", value=failure_text[:1024], inline=False)
 
         logging.warning("command chain '%s' completed with %d failures", self.test_name, len(self.failed_commands))
@@ -273,6 +273,10 @@ class TestCommand(commands.Cog):
             .add(MusicCommands.equalizer, delay=2)
             .execute()
         )
+
+
+REQUIRES_FULL_RESTART = False
+COG_CONFIG_KEY = "test"
 
 
 async def setup(bot: Nameless):

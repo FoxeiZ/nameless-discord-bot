@@ -765,6 +765,10 @@ class MusicDownloaderCommand(commands.Cog):
             await cleanup_download_files(output_dir, upload_paths, is_zip)
 
 
+REQUIRES_FULL_RESTART = True
+COG_CONFIG_KEY = "music_downloader"
+
+
 async def setup(bot: Nameless) -> None:
     await bot.add_cog(MusicDownloaderCommand(bot))
     logging.info("%s added!", __name__)

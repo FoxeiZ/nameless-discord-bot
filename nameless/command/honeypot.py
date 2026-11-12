@@ -137,6 +137,10 @@ class HoneypotCommand(commands.Cog):
             await ctx.send("Deactivated spam-bait (channel was already removed).")
 
 
+REQUIRES_FULL_RESTART = False
+COG_CONFIG_KEY = "honeypot"
+
+
 async def setup(bot: Nameless) -> None:
     await bot.add_cog(HoneypotCommand(bot))
     logger.info("HoneypotCommand cog added")
