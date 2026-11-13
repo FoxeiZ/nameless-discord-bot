@@ -201,9 +201,9 @@ def test_apply_enrichment_sets_every_provided_field() -> None:
 
     assert metadata["album"] == "Kakeashi"
     assert metadata["album_artist"] == "SEE"
-    assert metadata["release_date"] == "2025"
-    assert metadata["track_number"] == 2
-    assert metadata["genre"] == "J-Pop"
+    assert metadata.get("release_date") == "2025"
+    assert metadata.get("track_number") == 2
+    assert metadata.get("genre") == "J-Pop"
     assert metadata["isrc"] == "JPXX02500001"
 
 
@@ -249,4 +249,4 @@ def test_apply_enrichment_parses_a_slash_track_number() -> None:
 
     apply_enrichment(metadata, AlbumInfo(track_number="7/12"))
 
-    assert metadata["track_number"] == 7
+    assert metadata.get("track_number") == 7

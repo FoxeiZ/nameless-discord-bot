@@ -21,7 +21,14 @@ from nameless.config import (
 from nameless.nameless import Nameless
 
 
-def _create_mock_bot(config: NamelessConfig | None = None) -> Nameless:
+def _create_mock_bot(config: NamelessConfig | None = None) -> MagicMock:
+    """A bot stand-in that answers `spec=Nameless` and records calls.
+
+    Annotated `MagicMock` rather than `Nameless` on purpose: the callers read
+    mock-only attributes such as `load_extension.call_args_list`, which are invisible
+    when the value is typed as the real class. `MagicMock(spec=Nameless)` is still
+    accepted wherever a `Nameless` is expected, which is how the cogs take it.
+    """
     cfg = config or NamelessConfig()
     bot = MagicMock(spec=Nameless)
     bot.config = cfg

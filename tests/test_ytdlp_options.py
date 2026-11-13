@@ -15,10 +15,15 @@ _LOGGER = logging.getLogger("test-ytdlp-options")
 _FORBIDDEN_KEYS = ("verbose", "ignoreerrors", "overwrites", "allowed_extractors", "cookiesfrombrowser")
 
 
+def _which_none(_name: str) -> None:
+    """Stand-in for shutil.which that finds no runtime."""
+    return None
+
+
 @pytest.fixture(autouse=True)
 def _no_js_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
     # keep option building deterministic: no runtime found unless a test says so
-    monkeypatch.setattr(options_module.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(options_module.shutil, "which", _which_none)
 
 
 def _build(config: NamelessMusicDownloaderConfig | None = None) -> dict[str, object]:
@@ -133,7 +138,10 @@ def test_extract_options_omit_playlist_limit_when_not_given() -> None:
 
 
 def test_js_runtime_autodetects_first_available(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(options_module.shutil, "which", lambda name: "/usr/bin/node" if name == "node" else None)
+    def _which_node(name: str) -> str | None:
+        return "/usr/bin/node" if name == "node" else None
+
+    monkeypatch.setattr(options_module.shutil, "which", _which_node)
 
     options = _build(NamelessMusicDownloaderConfig(js_runtime=""))
 
@@ -141,7 +149,10 @@ def test_js_runtime_autodetects_first_available(monkeypatch: pytest.MonkeyPatch)
 
 
 def test_js_runtime_autodetect_prefers_deno(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(options_module.shutil, "which", lambda name: f"/usr/bin/{name}")
+    def _which_any(name: str) -> str:
+        return f"/usr/bin/{name}"
+
+    monkeypatch.setattr(options_module.shutil, "which", _which_any)
 
     options = _build(NamelessMusicDownloaderConfig(js_runtime=""))
 

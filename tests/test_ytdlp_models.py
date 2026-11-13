@@ -108,5 +108,5 @@ def test_to_track_metadata_fills_required_fields() -> None:
     assert metadata["cover_url"] == "https://i.ytimg.com/vi/abc123/hqdefault.jpg"
     assert metadata["isrc"] == ""
     assert metadata["duration_ms"] == 180_000
-    assert metadata["service"] == "ytdlp"
-    assert metadata["external_links"] == {"webpage": "https://www.youtube.com/watch?v=abc123"}
+    assert metadata.get("service") == "ytdlp"
+    assert metadata.get("external_links") == {"webpage": "https://www.youtube.com/watch?v=abc123"}

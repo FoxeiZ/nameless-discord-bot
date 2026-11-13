@@ -15,10 +15,14 @@ from __future__ import annotations
 
 import importlib
 import pkgutil
+from typing import TYPE_CHECKING
 
 import nameless.command as command_package
 import pytest
 from nameless.config import NamelessCogConfig, NamelessConfig
+
+if TYPE_CHECKING:
+    from types import ModuleType
 
 
 def _cog_modules() -> list[str]:
@@ -30,8 +34,8 @@ def _cog_modules() -> list[str]:
     ]
 
 
-def _declared_modules() -> list[tuple[str, object]]:
-    importable: list[tuple[str, object]] = []
+def _declared_modules() -> list[tuple[str, ModuleType]]:
+    importable: list[tuple[str, ModuleType]] = []
     for name in _cog_modules():
         module = importlib.import_module(name)
         if callable(getattr(module, "setup", None)):

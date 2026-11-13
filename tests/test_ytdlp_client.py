@@ -16,13 +16,14 @@ from nameless.config import NamelessMusicDownloaderConfig
 from yt_dlp.utils import DownloadError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
 _instances: list[FakeYoutubeDL] = []
 
 
 class FakeYoutubeDL:
-    handler: ClassVar[object] = None
+    handler: ClassVar[Callable[[FakeYoutubeDL], None] | None] = None
     extract_result: ClassVar[object] = None
 
     def __init__(self, params: object) -> None:
@@ -50,7 +51,7 @@ class FakeYoutubeDL:
 
 
 @pytest.fixture
-def fake_ydl(monkeypatch: pytest.MonkeyPatch) -> type[FakeYoutubeDL]:
+def fake_ydl(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[FakeYoutubeDL]]:
     _instances.clear()
     FakeYoutubeDL.handler = None
     FakeYoutubeDL.extract_result = None

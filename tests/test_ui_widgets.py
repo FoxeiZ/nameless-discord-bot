@@ -11,7 +11,12 @@ from nameless.custom.ui.paginated_view import JumpToPageModal, NamelessPaginated
 from nameless.custom.ui.yes_no import NamelessYesNoPrompt
 
 
-def _create_mock_context(author_id: int = 12345) -> commands.Context[commands.Bot]:
+def _create_mock_context(author_id: int = 12345) -> MagicMock:
+    """A context stand-in that answers `spec=commands.Context` and records calls.
+
+    Annotated `MagicMock` rather than the real type so mock-only attributes stay
+    visible; `MagicMock(spec=...)` is still accepted where the real type is expected.
+    """
     ctx = MagicMock(spec=commands.Context)
     author = MagicMock(spec=discord.Member)
     author.id = author_id
@@ -22,7 +27,7 @@ def _create_mock_context(author_id: int = 12345) -> commands.Context[commands.Bo
     return ctx
 
 
-def _create_mock_interaction(user_id: int = 12345, is_done: bool = False) -> discord.Interaction:
+def _create_mock_interaction(user_id: int = 12345, is_done: bool = False) -> MagicMock:
     interaction = MagicMock(spec=discord.Interaction)
     user = MagicMock(spec=discord.User)
     user.id = user_id

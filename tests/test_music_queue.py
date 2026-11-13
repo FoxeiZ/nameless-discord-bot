@@ -157,7 +157,10 @@ def test_player_auto_pause_and_disconnect_state() -> None:
     player._inactive_disconnect_task = MagicMock()
     player._inactive_disconnect_task.done.return_value = False
 
-    assert CustomPlayer.is_auto_pause_enabled.fget(player) is True
+    # property.fget is optional by type even when the property was declared with one
+    auto_pause_getter = CustomPlayer.is_auto_pause_enabled.fget
+    assert auto_pause_getter is not None
+    assert auto_pause_getter(player) is True
     CustomPlayer.set_auto_pause(player, False)
     assert player._auto_pause_enabled is False
 

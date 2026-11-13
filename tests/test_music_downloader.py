@@ -100,7 +100,7 @@ class TestSearchTracks:
 
         assert len(tracks) == 1
         assert tracks[0]["title"] == "Test Track"
-        assert tracks[0]["service"] == "ytdlp"
+        assert tracks[0].get("service") == "ytdlp"
 
     @pytest.mark.asyncio
     async def test_rejects_empty_query(self) -> None:
@@ -160,6 +160,7 @@ class TestRunDownload:
         assert failed == []
         mock_download.assert_awaited_once()
         # progress callback is forwarded under the correct keyword name
+        assert mock_download.await_args is not None
         assert "on_progress" in mock_download.await_args.kwargs
         mock_embed.assert_called_once()
 
