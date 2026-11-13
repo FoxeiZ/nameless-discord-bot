@@ -211,3 +211,124 @@ def test_custom_system_prompt_bypasses_preset_rules():
     assert prompt.startswith("be huahua exactly")
     assert "Never describe yourself or your persona" not in prompt
     assert "Current time:" in prompt
+
+
+_EPITAPH_A = (
+    'oh no, the robot wants a hat. i am already writing your tribute. '
+    '"rest well, brave device, gone too soon."'
+)
+_EPITAPH_B = (
+    'oh no the robot has a hobby. i am putting this in your will. '
+    '"rest well, brave device, taken early."'
+)
+
+
+def test_structural_repeat_flags_a_reused_template():
+    """The real regression: same joke template, different nouns, low lexical similarity."""
+    service = ChatbotService()
+
+    assert service._is_repeat(_EPITAPH_B, _EPITAPH_A, 0.85) is False
+    assert service._is_structural_repeat(_EPITAPH_B, _EPITAPH_A, 0.3) is True
+
+
+def test_structural_repeat_flags_an_identical_opening():
+    """An identical opener is caught even when overall word overlap stays low."""
+    service = ChatbotService()
+    first = "robot wants a hat again and i cannot cope with all of this nonsense today"
+    second = "robot wants a hat again so here is a completely different sentence about weather"
+
+    assert service._is_structural_repeat(second, first, 0.5) is True
+
+
+def test_structural_repeat_ignores_unrelated_replies():
+    service = ChatbotService()
+
+    assert service._is_structural_repeat("anyway what does everyone want for lunch", _EPITAPH_A, 0.3) is False
+    assert (
+        service._is_structural_repeat(
+            "the weather is miserable today so i might stay inside and play games",
+            _EPITAPH_A,
+            0.3,
+        )
+        is False
+    )
+
+
+def test_structural_repeat_ignores_short_replies():
+    service = ChatbotService()
+
+    assert service._is_structural_repeat("yeah same", _EPITAPH_A, 0.3) is False
+
+
+@pytest.mark.asyncio
+async def test_generate_response_retries_a_structural_repeat():
+    service = ChatbotService()
+
+    history: list[ChatTurn] = [
+        {"role": "user", "content": "Alex: the robot wants a hat"},
+        {"role": "assistant", "content": _EPITAPH_A},
+        {"role": "user", "content": "Alex: i think that is pretty funny"},
+    ]
+
+    first_choice = MagicMock()
+    first_choice.message.content = _EPITAPH_B
+    first_response = MagicMock()
+    first_response.choices = [first_choice]
+
+    second_choice = MagicMock()
+    second_choice.message.content = "anyway, what's for dinner"
+    second_response = MagicMock()
+    second_response.choices = [second_choice]
+
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=[first_response, second_response],
+    ) as mock_create:
+        reply = await service.generate_response(history, "huahua")
+
+    assert reply == "anyway, what's for dinner"
+    assert mock_create.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_generate_response_forwards_repetition_penalties():
+    service = ChatbotService(NamelessChatbotConfig(frequency_penalty=0.4, presence_penalty=0.2))
+
+    choice = MagicMock()
+    choice.message.content = "hello there"
+    response = MagicMock()
+    response.choices = [choice]
+
+    with patch.object(service._client.chat.completions, "create", new_callable=AsyncMock) as mock_create:
+        mock_create.return_value = response
+        await service.generate_response([{"role": "user", "content": "Alice: hi"}], "Nameless")
+
+    assert mock_create.call_args.kwargs["frequency_penalty"] == 0.4
+    assert mock_create.call_args.kwargs["presence_penalty"] == 0.2
+
+
+@pytest.mark.asyncio
+async def test_generate_response_compares_against_recent_turns_not_only_the_last():
+    service = ChatbotService(NamelessChatbotConfig(repeat_context_turns=3))
+    history: list[ChatTurn] = [
+        {"role": "assistant", "content": _EPITAPH_A},
+        {"role": "user", "content": "Alex: unrelated"},
+        {"role": "assistant", "content": "anyway what is for dinner"},
+        {"role": "user", "content": "Alex: and now"},
+    ]
+
+    choice = MagicMock()
+    choice.message.content = _EPITAPH_B
+    response = MagicMock()
+    response.choices = [choice]
+
+    with patch.object(service._client.chat.completions, "create", new_callable=AsyncMock) as mock_create:
+        mock_create.return_value = response
+        reply = await service.generate_response(history, "huahua")
+
+    # the immediate previous turn is unrelated, but the tribute two turns back triggers a retry
+    assert mock_create.await_count == 2
+    # both the retry and the first attempt returned the repeat, so it is suppressed
+    assert reply is None

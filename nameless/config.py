@@ -209,6 +209,10 @@ class NamelessChatbotConfig(NamelessCogConfig):
     history_store_limit: int = 200
     session_timeout_seconds: float = 30.0
     repeat_similarity_threshold: float = 0.85
+    repeat_context_turns: int = 3
+    structural_repeat_jaccard: float = Field(default=0.3, ge=0.0, le=1.0)
+    frequency_penalty: float = Field(default=0.3, ge=-2.0, le=2.0)
+    presence_penalty: float = Field(default=0.3, ge=-2.0, le=2.0)
     vision: bool = True
     max_tokens: int = 1024
     image_max_bytes: int = 8_000_000

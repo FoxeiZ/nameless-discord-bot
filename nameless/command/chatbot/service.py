@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import difflib
 import logging
+import re
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -19,9 +20,24 @@ logger = logging.getLogger(__name__)
 __all__ = ["ChatbotService"]
 
 _SIMILARITY_RETRY_NUDGE = (
-    "Your previous reply was too similar to what you already said. Say something new, "
-    "move the conversation forward, or reply with exactly [SILENT]."
+    "You already used this joke, comparison, or template. Do not extend it again: change the "
+    "subject, react to something new, ask a question, or reply with exactly [SILENT]."
 )
+
+# filler words dropped before a structural comparison; the content words are what carry the bit
+_STOPWORDS = frozenset(
+    [
+        "a", "an", "and", "are", "as", "at", "be", "been", "but", "by", "for", "from", "had", "has",
+        "have", "i", "if", "in", "into", "is", "it", "its", "just", "like", "me", "my", "no", "not",
+        "of", "on", "or", "so", "that", "the", "their", "them", "then", "there", "these", "they",
+        "this", "to", "too", "up", "was", "we", "were", "what", "when", "where", "which", "who",
+        "why", "will", "with", "you", "your", "im", "ive", "dont", "thats", "youre",
+    ]
+)
+
+_MIN_CONTENT_WORDS = 4
+_TEMPLATE_OPENING_WORDS = 3
+_MIN_QUOTE_WORDS = 2
 
 
 class ChatbotService:
@@ -103,6 +119,8 @@ class ChatbotService:
             messages=messages,  # pyright: ignore[reportArgumentType]
             temperature=self._temperature,
             max_tokens=self._config.max_tokens,
+            frequency_penalty=self._config.frequency_penalty,
+            presence_penalty=self._config.presence_penalty,
         )
         first_choice = response.choices[0]
         raw_content = first_choice.message.content
@@ -128,6 +146,44 @@ class ChatbotService:
         ratio = difflib.SequenceMatcher(None, candidate.lower().strip(), previous.lower().strip()).ratio()
         return ratio >= threshold
 
+    @staticmethod
+    def _is_structural_repeat(candidate: str, previous: str, jaccard_threshold: float) -> bool:
+        """Detect a reused joke or template that shares wording but not sentences.
+
+        Character similarity misses "same bit, different nouns", so this compares
+        content words instead: an identical opening formula, a high content-word
+        overlap, or a quoted phrase that repeats across both replies all count.
+        """
+        candidate_words = _content_words(candidate)
+        previous_words = _content_words(previous)
+        if len(candidate_words) < _MIN_CONTENT_WORDS or len(previous_words) < _MIN_CONTENT_WORDS:
+            return False
+
+        if candidate_words[:_TEMPLATE_OPENING_WORDS] == previous_words[:_TEMPLATE_OPENING_WORDS]:
+            return True
+
+        candidate_set = set(candidate_words)
+        previous_set = set(previous_words)
+        union = candidate_set | previous_set
+        if union and len(candidate_set & previous_set) / len(union) >= jaccard_threshold:
+            return True
+
+        return _quotes_overlap(candidate, previous)
+
+    def _find_repeat(self, reply: str, history: list[ChatTurn]) -> bool:
+        """Whether ``reply`` repeats any of the recent assistant turns."""
+        assistant_turns = [
+            turn["content"]
+            for turn in history
+            if turn["role"] == "assistant" and isinstance(turn["content"], str) and turn["content"].strip()
+        ][-self._config.repeat_context_turns :]
+
+        return any(
+            self._is_repeat(reply, previous, self._config.repeat_similarity_threshold)
+            or self._is_structural_repeat(reply, previous, self._config.structural_repeat_jaccard)
+            for previous in assistant_turns
+        )
+
     async def generate_response(self, history: list[ChatTurn], bot_name: str) -> str | None:
         if not history:
             return None
@@ -138,19 +194,11 @@ class ChatbotService:
             if reply is None:
                 return None
 
-            previous = next(
-                (
-                    turn["content"]
-                    for turn in reversed(history)
-                    if turn["role"] == "assistant" and isinstance(turn["content"], str)
-                ),
-                None,
-            )
-            if previous and self._is_repeat(reply, previous, self._config.repeat_similarity_threshold):
-                logger.debug("Chatbot reply was near-duplicate of its previous turn, retrying once")
+            if self._find_repeat(reply, history):
+                logger.debug("Chatbot reply repeated a recent turn, retrying once")
                 retry_messages = await self._build_messages(history, bot_name, extra_user=_SIMILARITY_RETRY_NUDGE)
                 retry = await self._complete(retry_messages)
-                if retry is None or self._is_repeat(retry, previous, self._config.repeat_similarity_threshold):
+                if retry is None or self._find_repeat(retry, history):
                     logger.debug("Chatbot repeat persisted, suppressing reply")
                     return None
                 return retry
@@ -160,3 +208,21 @@ class ChatbotService:
         except Exception:
             logger.error("Failed to generate chatbot response from endpoint", exc_info=True)
             return None
+
+
+def _content_words(text: str) -> list[str]:
+    """Lowercase content words in order, with filler and short tokens removed."""
+    words = re.findall(r"[a-z0-9']+", text.lower())
+    stripped = [word.strip("'") for word in words]
+    return [word for word in stripped if len(word) >= 3 and word not in _STOPWORDS]
+
+
+def _quotes_overlap(candidate: str, previous: str) -> bool:
+    """Whether a quoted phrase in each reply shares content words (e.g. a name)."""
+    candidate_quotes = [set(_content_words(quote)) for quote in re.findall(r'"([^"]+)"', candidate)]
+    previous_quotes = [set(_content_words(quote)) for quote in re.findall(r'"([^"]+)"', previous)]
+    return any(
+        len(candidate_set & previous_set) >= _MIN_QUOTE_WORDS
+        for candidate_set in candidate_quotes
+        for previous_set in previous_quotes
+    )
