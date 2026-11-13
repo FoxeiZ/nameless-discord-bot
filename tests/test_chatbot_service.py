@@ -166,3 +166,48 @@ def test_resolve_system_prompt_preset_and_fallback():
 
     unknown = resolve_system_prompt(NamelessChatbotConfig(persona="not-a-real-persona"), "huahua")
     assert unknown == PERSONAS["gremlin"].format(bot_name="huahua")
+
+
+def test_system_prompt_uses_terse_time_metadata():
+    service = ChatbotService(NamelessChatbotConfig())
+    prompt = service._system_prompt("huahua")
+
+    assert "Current time:" in prompt
+    assert "time is not a conversation topic" in prompt
+    assert "The current local time is" not in prompt
+
+
+def test_system_prompt_keeps_the_ghosting_protection():
+    """The short clock block must not drop the fix from CP-29."""
+    service = ChatbotService(NamelessChatbotConfig())
+    prompt = service._system_prompt("huahua")
+
+    assert "ghosting" in prompt
+
+
+@pytest.mark.parametrize("persona", sorted(PERSONAS))
+def test_shared_rules_forbid_persona_self_description(persona: str):
+    prompt = resolve_system_prompt(NamelessChatbotConfig(persona=persona), "huahua")
+    assert "Never describe yourself or your persona" in prompt
+
+
+@pytest.mark.parametrize("persona", sorted(PERSONAS))
+def test_shared_rules_forbid_unprompted_time_talk(persona: str):
+    prompt = resolve_system_prompt(NamelessChatbotConfig(persona=persona), "huahua")
+    assert "are metadata" in prompt
+    assert "directly asks" in prompt
+
+
+@pytest.mark.parametrize("persona", sorted(PERSONAS))
+def test_shared_rules_cover_a_fresh_greeting(persona: str):
+    prompt = resolve_system_prompt(NamelessChatbotConfig(persona=persona), "huahua")
+    assert "holds only a greeting" in prompt
+
+
+def test_custom_system_prompt_bypasses_preset_rules():
+    service = ChatbotService(NamelessChatbotConfig(system_prompt="be {bot_name} exactly"))
+    prompt = service._system_prompt("huahua")
+
+    assert prompt.startswith("be huahua exactly")
+    assert "Never describe yourself or your persona" not in prompt
+    assert "Current time:" in prompt

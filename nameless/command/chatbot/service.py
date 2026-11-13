@@ -50,11 +50,10 @@ class ChatbotService:
         now = datetime.now(UTC).astimezone()
         return (
             f"{prompt}\n\n"
-            f"The current local time is {now:%H:%M} on {now:%Y-%m-%d}. Each line of chat "
-            "history is prefixed with the local time it was sent, so you can tell how long "
-            "ago something happened. You only see messages when they arrive, you cannot see "
-            "typing, and you cannot act between them. Never accuse anyone of ignoring or "
-            "ghosting you because of a gap in the transcript."
+            f"Current time: {now:%H:%M} on {now:%Y-%m-%d}. The transcript time stamps are "
+            "metadata for judging how long ago something was said; time is not a conversation "
+            "topic. You only see messages when they arrive, so never accuse anyone of ignoring "
+            "or ghosting you because of a gap."
         )
 
     async def _build_messages(
