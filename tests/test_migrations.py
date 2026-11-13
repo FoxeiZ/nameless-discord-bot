@@ -94,8 +94,10 @@ def test_database_indexes_match_models_exactly(migrated_db_path: Path) -> None:
     mismatches: list[str] = []
 
     for table_name, table in metadata.tables.items():
-        live = {index["name"] for index in inspector.get_indexes(table_name)}
-        model = {index.name for index in table.indexes}
+        # index names are typed as optional by sqlalchemy; an unnamed index is not
+        # comparable, so it is dropped from both sides rather than cast away
+        live = {name for index in inspector.get_indexes(table_name) if (name := index["name"]) is not None}
+        model = {index.name for index in table.indexes if index.name is not None}
         if live != model:
             mismatches.append(
                 f"{table_name}: only in database {sorted(live - model)}, only in models {sorted(model - live)}"
