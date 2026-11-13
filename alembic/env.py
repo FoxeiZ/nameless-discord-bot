@@ -8,6 +8,7 @@ The database URL and metadata come from the application itself rather than from
 from __future__ import annotations
 
 import asyncio
+import logging
 from logging.config import fileConfig
 from typing import TYPE_CHECKING
 
@@ -23,7 +24,13 @@ if TYPE_CHECKING:
 
 config = context.config
 
-if config.config_file_name is not None:
+# The application configures logging before it migrates: bootstrapper.py calls
+# discord.utils.setup_logging, and pytest installs its own handlers. Running
+# fileConfig here would replace the root handler and set root to the ini's WARNING
+# level, which drops every INFO line for the rest of startup and rewrites the format
+# mid-run. Only configure when nothing has a handler yet, which is the standalone
+# `alembic` CLI case; there the ini is what supplies any logging at all.
+if config.config_file_name is not None and not logging.getLogger().handlers:
     fileConfig(config.config_file_name)
 
 target_metadata = metadata
