@@ -209,6 +209,9 @@ class NamelessChatbotConfig(NamelessCogConfig):
     session_timeout_seconds: float = 30.0
     repeat_similarity_threshold: float = 0.85
     vision: bool = True
+    max_tokens: int = 1024
+    image_max_bytes: int = 8_000_000
+    image_fetch_timeout: float = 10.0
     default_trigger_names: list[str] = Field(default_factory=lambda: ["nameless"])
 
     @model_validator(mode="after")

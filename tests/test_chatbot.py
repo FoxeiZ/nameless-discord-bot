@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
@@ -24,7 +25,7 @@ def _make_mock_message(
     msg = MagicMock(spec=discord.Message)
     msg.id = message_id
     msg.clean_content = content
-    msg.created_at = "2026-01-01T00:00:00Z"
+    msg.created_at = datetime(2026, 1, 1, tzinfo=UTC)
     msg.channel = MagicMock(spec=discord.TextChannel)
     msg.channel.id = channel_id
     msg.channel.typing = MagicMock()

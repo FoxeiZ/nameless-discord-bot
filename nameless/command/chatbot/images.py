@@ -1,0 +1,93 @@
+"""Fetch remote images and turn them into base64 data URIs.
+
+Some OpenAI-compatible endpoints reject remote ``image_url`` links and accept only
+base64-encoded image data. This module fetches the bytes once, checks that the response
+really is an image, and caches the resulting data URI so the same buffered image is not
+refetched on every turn.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import logging
+from typing import TYPE_CHECKING
+
+import cachetools
+import httpx
+
+if TYPE_CHECKING:
+    from nameless.config import NamelessChatbotConfig
+
+__all__ = ["ImageFetcher"]
+
+logger = logging.getLogger(__name__)
+
+_CACHE_MAX_SIZE = 128
+
+
+class ImageFetcher:
+    """Turn image URLs into data URIs the model endpoint accepts."""
+
+    def __init__(self, config: NamelessChatbotConfig) -> None:
+        self._config = config
+        self._cache: cachetools.TTLCache[str, str] = cachetools.TTLCache(
+            maxsize=_CACHE_MAX_SIZE,
+            ttl=max(config.session_timeout_seconds * 4, 300.0),
+        )
+        self._client: httpx.AsyncClient | None = None
+        self._lock = asyncio.Lock()
+
+    @property
+    def client(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = httpx.AsyncClient(
+                timeout=self._config.image_fetch_timeout,
+                follow_redirects=True,
+            )
+        return self._client
+
+    async def close(self) -> None:
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
+
+    async def fetch(self, url: str) -> str | None:
+        """Return a data URI for ``url``, or None when it is not a usable image."""
+        if url in self._cache:
+            return self._cache[url]
+
+        async with self._lock:
+            if url in self._cache:
+                return self._cache[url]
+
+            data_uri = await self._download(url)
+            if data_uri is not None:
+                self._cache[url] = data_uri
+            return data_uri
+
+    async def _download(self, url: str) -> str | None:
+        try:
+            response = await self.client.get(url)
+            response.raise_for_status()
+        except Exception as exc:
+            logger.warning("Failed to fetch image %s: %s", url, exc)
+            return None
+
+        content_type = (response.headers.get("content-type") or "").split(";")[0].strip().lower()
+        if not content_type.startswith("image/"):
+            logger.debug("Skipping non-image response for %s (%s)", url, content_type or "unknown")
+            return None
+
+        body = response.content
+        if len(body) > self._config.image_max_bytes:
+            logger.warning(
+                "Image %s is %d bytes, above the %d byte cap; skipping",
+                url,
+                len(body),
+                self._config.image_max_bytes,
+            )
+            return None
+
+        encoded = base64.b64encode(body).decode()
+        return f"data:{content_type};base64,{encoded}"

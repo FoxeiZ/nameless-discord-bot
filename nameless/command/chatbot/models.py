@@ -49,7 +49,8 @@ class CachedMessage:
 
     def to_chat_line(self) -> str:
         reply_context = f" (replying to {self.reply_to_name})" if self.reply_to_name else ""
-        return f"{self.author_name}{reply_context}: {self.content}"
+        stamp = self.timestamp.astimezone().strftime("%H:%M")
+        return f"[{stamp}] {self.author_name}{reply_context}: {self.content}"
 
     def to_content(self) -> str | list[ContentPart]:
         """Text-only content, or text plus image parts when the line carries images."""

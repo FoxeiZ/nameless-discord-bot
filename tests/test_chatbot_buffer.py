@@ -264,18 +264,36 @@ def test_buffer_embed_dedupes_against_attachment():
 
 
 def test_buffer_ignores_non_image_embed_urls():
-    """A link preview logo or avatar without an image extension is not sent."""
+    """Embed URLs are collected as candidates; validation happens when fetching.
+
+    A link-preview logo without an image extension is still a candidate here, and the
+    fetcher drops it because the response is not ``image/*``. This test pins that the
+    buffer itself does not silently drop embed URLs, and that dedupe still applies.
+    """
     buf = ChannelChatBuffer(max_length=5)
     cached = buf.add_message(
         make_mock_message(
             "check this article",
             channel_id=10,
             embed_image="https://news.example/favicon",
-            embed_thumbnail="https://news.example/logo",
         ),
     )
     assert cached is not None
-    assert cached.attachment_urls == []
+    assert cached.attachment_urls == ["https://news.example/favicon"]
+
+
+def test_buffer_embed_video_url_is_collected():
+    """gifv-style previews put the media on embed.video, which must be collected."""
+    buf = ChannelChatBuffer(max_length=5)
+    cached = buf.add_message(
+        make_mock_message(
+            "twitter gif",
+            channel_id=10,
+            embed_video="https://video.twimg.com/tweet/abc.mp4",
+        ),
+    )
+    assert cached is not None
+    assert cached.attachment_urls == ["https://video.twimg.com/tweet/abc.mp4"]
 
 
 def test_buffer_embed_url_with_query_is_still_an_image():

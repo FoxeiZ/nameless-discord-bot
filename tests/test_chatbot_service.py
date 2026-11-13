@@ -72,12 +72,48 @@ async def test_generate_response_forwards_multimodal_content():
     mock_response = MagicMock()
     mock_response.choices = [mock_choice]
 
-    with patch.object(service._client.chat.completions, "create", new_callable=AsyncMock) as mock_create:
+    data_uri = "data:image/gif;base64,AAAA"
+    with (
+        patch.object(service._images, "fetch", new_callable=AsyncMock, return_value=data_uri) as mock_fetch,
+        patch.object(service._client.chat.completions, "create", new_callable=AsyncMock) as mock_create,
+    ):
+        mock_create.return_value = mock_response
+        await service.generate_response(history, "Nameless")
+
+        mock_fetch.assert_awaited_once_with("https://cdn.example/a.gif")
+        sent = mock_create.call_args.kwargs["messages"]
+        # the remote URL is replaced with the fetched base64 data URI
+        assert sent[1]["content"][1]["image_url"]["url"] == data_uri
+
+
+@pytest.mark.asyncio
+async def test_generate_response_drops_unfetchable_image():
+    service = ChatbotService()
+    history: list[ChatTurn] = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Alice: look"},
+                {"type": "image_url", "image_url": {"url": "https://cdn.example/broken"}},
+            ],
+        }
+    ]
+
+    mock_choice = MagicMock()
+    mock_choice.message.content = "ok"
+    mock_response = MagicMock()
+    mock_response.choices = [mock_choice]
+
+    with (
+        patch.object(service._images, "fetch", new_callable=AsyncMock, return_value=None),
+        patch.object(service._client.chat.completions, "create", new_callable=AsyncMock) as mock_create,
+    ):
         mock_create.return_value = mock_response
         await service.generate_response(history, "Nameless")
 
         sent = mock_create.call_args.kwargs["messages"]
-        assert sent[1]["content"][1]["image_url"]["url"] == "https://cdn.example/a.gif"
+        # the image part is gone, the text part remains
+        assert [part["type"] for part in sent[1]["content"]] == ["text"]
 
 
 @pytest.mark.asyncio

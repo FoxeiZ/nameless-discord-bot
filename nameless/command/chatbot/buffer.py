@@ -194,11 +194,12 @@ def _merge_content(
 
 
 def _image_urls(message: discord.Message) -> list[str]:
-    """Return direct image URLs from a message's attachments and link embeds.
+    """Return candidate image URLs from a message's attachments and link embeds.
 
-    Attachments are trusted by their ``image/`` content type. Embeds carry no content
-    type, so their image and thumbnail URLs are gated by file extension to avoid
-    picking up site logos or avatars from link previews.
+    Attachments are trusted by their ``image/`` content type. Embeds expose a direct
+    ``image`` or ``thumbnail`` (and sometimes a ``video`` for gif-style previews) but
+    carry no content type, so every embed URL is treated as a candidate; the caller
+    verifies the real content type when it fetches the bytes. Results are deduped.
     """
     urls: list[str] = []
     for attachment in message.attachments:
@@ -207,20 +208,12 @@ def _image_urls(message: discord.Message) -> list[str]:
             urls.append(attachment.url)
 
     for embed in message.embeds:
-        for media in (embed.image, embed.thumbnail):
+        for media in (embed.image, embed.thumbnail, embed.video):
             candidate = media.url
-            if candidate and _looks_like_image_url(candidate):
+            if candidate:
                 urls.append(candidate)
 
     return _dedupe(urls)
-
-
-_IMAGE_EXTENSIONS = (".gif", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".avif")
-
-
-def _looks_like_image_url(url: str) -> bool:
-    path = url.split("?", maxsplit=1)[0].lower()
-    return path.endswith(_IMAGE_EXTENSIONS)
 
 
 def _dedupe(urls: list[str]) -> list[str]:
