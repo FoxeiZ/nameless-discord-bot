@@ -48,7 +48,7 @@ download = [
 [tool.pyright]
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
-include = ["nameless"]
+include = ["nameless", "tests"]
 exclude = ["**/__pycache__", ".venv", "**/.*", "venv", "**/node_modules"]
 
 reportUnusedImport = false
