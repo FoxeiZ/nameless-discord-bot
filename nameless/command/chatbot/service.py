@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import difflib
 import logging
+from typing import TYPE_CHECKING
 
 from openai import AsyncOpenAI
 
 from nameless.command.chatbot.personas import resolve_system_prompt
 from nameless.config import NamelessChatbotConfig
+
+if TYPE_CHECKING:
+    from nameless.command.chatbot.models import ChatTurn
 
 logger = logging.getLogger(__name__)
 
@@ -39,19 +43,19 @@ class ChatbotService:
 
     def _build_messages(
         self,
-        history: list[dict[str, str]],
+        history: list[ChatTurn],
         bot_name: str,
         extra_user: str | None = None,
-    ) -> list[dict[str, str]]:
-        messages: list[dict[str, str]] = [
+    ) -> list[dict[str, object]]:
+        messages: list[dict[str, object]] = [
             {"role": "system", "content": resolve_system_prompt(self._config, bot_name)}
         ]
-        messages.extend(history)
+        messages.extend(dict(turn) for turn in history)
         if extra_user:
             messages.append({"role": "user", "content": extra_user})
         return messages
 
-    async def _complete(self, messages: list[dict[str, str]]) -> str | None:
+    async def _complete(self, messages: list[dict[str, object]]) -> str | None:
         response = await self._client.chat.completions.create(
             model=self._model,
             messages=messages,  # pyright: ignore[reportArgumentType]
@@ -77,7 +81,7 @@ class ChatbotService:
         ratio = difflib.SequenceMatcher(None, candidate.lower().strip(), previous.lower().strip()).ratio()
         return ratio >= threshold
 
-    async def generate_response(self, history: list[dict[str, str]], bot_name: str) -> str | None:
+    async def generate_response(self, history: list[ChatTurn], bot_name: str) -> str | None:
         if not history:
             return None
 
@@ -88,7 +92,11 @@ class ChatbotService:
                 return None
 
             previous = next(
-                (turn["content"] for turn in reversed(history) if turn["role"] == "assistant"),
+                (
+                    turn["content"]
+                    for turn in reversed(history)
+                    if turn["role"] == "assistant" and isinstance(turn["content"], str)
+                ),
                 None,
             )
             if previous and self._is_repeat(reply, previous, self._config.repeat_similarity_threshold):

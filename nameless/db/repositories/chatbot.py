@@ -138,3 +138,10 @@ class ChatbotMessageRepository(BaseRepository[ChatbotMessage]):
         result = await self.session.execute(stmt)
         await self.session.commit()
         return cast("sa.CursorResult[Any]", result).rowcount
+
+    async def clear_all(self) -> int:
+        """Delete every stored message. Returns the rows removed."""
+        stmt = sa.delete(ChatbotMessage)
+        result = await self.session.execute(stmt)
+        await self.session.commit()
+        return cast("sa.CursorResult[Any]", result).rowcount

@@ -3,7 +3,19 @@ from unittest.mock import MagicMock
 
 import discord
 from nameless.command.chatbot.buffer import ChannelChatBuffer
-from nameless.command.chatbot.models import CachedMessage
+from nameless.command.chatbot.models import CachedMessage, ChatTurn
+
+
+def text_of(history: list[ChatTurn]) -> str:
+    """Flatten turn content (string or multimodal parts) into one string for asserts."""
+    lines: list[str] = []
+    for turn in history:
+        content = turn["content"]
+        if isinstance(content, str):
+            lines.append(content)
+        else:
+            lines.extend(part["text"] for part in content if part["type"] == "text")
+    return "\n".join(lines)
 
 
 def make_mock_message(
@@ -14,6 +26,7 @@ def make_mock_message(
     message_id: int = 1,
     is_bot: bool = False,
     reply_to: str | None = None,
+    image_urls: list[str] | None = None,
 ) -> discord.Message:
     msg = MagicMock(spec=discord.Message)
     msg.id = message_id
@@ -25,6 +38,14 @@ def make_mock_message(
     msg.author.display_name = author_name
     msg.author.bot = is_bot
     msg.created_at = datetime.now(UTC)
+
+    attachments = []
+    for url in image_urls or []:
+        attachment = MagicMock()
+        attachment.url = url
+        attachment.content_type = "image/gif"
+        attachments.append(attachment)
+    msg.attachments = attachments
 
     if reply_to:
         ref = MagicMock()
@@ -85,7 +106,7 @@ def test_buffer_sliding_window():
     buf.add_message(m3)
 
     history = buf.get_chat_messages(10)
-    content = "\n".join(turn["content"] for turn in history)
+    content = text_of(history)
     assert "msg 1" not in content
     assert "msg 2" in content
     assert "msg 3" in content
@@ -101,7 +122,7 @@ def test_command_skipped_from_buffer():
 
     assert res1 is not None
     assert res2 is None
-    content = "\n".join(turn["content"] for turn in buf.get_chat_messages(10))
+    content = text_of(buf.get_chat_messages(10))
     assert "?play song" not in content
 
 
@@ -119,7 +140,7 @@ def test_buffer_hydrate_seeds_history():
 
     history = buf.get_chat_messages(10)
     assert [turn["role"] for turn in history] == ["user", "assistant"]
-    assert "Alice: hi" in history[0]["content"]
+    assert "Alice: hi" in text_of(history)
 
 
 def test_buffer_hydrate_respects_max_length():
@@ -133,7 +154,7 @@ def test_buffer_hydrate_respects_max_length():
             for i in range(5)
         ],
     )
-    content = "\n".join(turn["content"] for turn in buf.get_chat_messages(10))
+    content = text_of(buf.get_chat_messages(10))
     assert "m3" in content
     assert "m4" in content
     assert "m0" not in content
@@ -145,6 +166,48 @@ def test_buffer_remove_user():
     buf.add_message(make_mock_message("from bob", channel_id=10, author_id=2, author_name="Bob"))
 
     buf.remove_user(10, 1)
-    content = "\n".join(turn["content"] for turn in buf.get_chat_messages(10))
+    content = text_of(buf.get_chat_messages(10))
     assert "from alice" not in content
     assert "from bob" in content
+
+
+def test_buffer_reset_and_reset_all():
+    buf = ChannelChatBuffer(max_length=5)
+    buf.add_message(make_mock_message("hi", channel_id=10))
+    buf.add_message(make_mock_message("yo", channel_id=20))
+
+    assert buf.reset(10) == 1
+    assert buf.get_chat_messages(10) == []
+    assert buf.get_chat_messages(20) != []
+
+    assert buf.reset_all() == 1
+    assert buf.get_chat_messages(20) == []
+
+
+def test_buffer_image_attachment_becomes_multimodal_turn():
+    buf = ChannelChatBuffer(max_length=5)
+    buf.add_message(
+        make_mock_message("look at this", channel_id=10, image_urls=["https://cdn.example/a.gif"]),
+    )
+
+    history = buf.get_chat_messages(10)
+    content = history[0]["content"]
+    assert isinstance(content, list)
+    assert content[0]["type"] == "text"
+    assert "look at this" in content[0]["text"]
+    assert content[1] == {"type": "image_url", "image_url": {"url": "https://cdn.example/a.gif"}}
+
+
+def test_buffer_attachment_only_message_is_kept():
+    buf = ChannelChatBuffer(max_length=5)
+    cached = buf.add_message(make_mock_message("", channel_id=10, image_urls=["https://cdn.example/a.png"]))
+    assert cached is not None
+    assert cached.content == ""
+
+
+def test_buffer_vision_disabled_ignores_attachments():
+    buf = ChannelChatBuffer(max_length=5, collect_attachments=False)
+    assert buf.add_message(make_mock_message("", channel_id=10, image_urls=["https://cdn.example/a.png"])) is None
+    cached = buf.add_message(make_mock_message("text only", channel_id=10, image_urls=["https://cdn.example/a.png"]))
+    assert cached is not None
+    assert cached.attachment_urls == []

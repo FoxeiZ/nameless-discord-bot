@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
+import discord
 import pytest
 from nameless.command.chatbot.cog import ChatbotCog
 from nameless.config import NamelessConfig
@@ -180,3 +181,72 @@ async def test_chatbot_context_survives_restart():
     rehydrated = second.buffer.get_chat_messages(900)
     assert [turn["role"] for turn in rehydrated] == ["user", "assistant"]
     assert "can you see the gif" in rehydrated[0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_chatbot_history_reset_clears_buffer_and_store():
+    """The admin reset drops both the in-memory buffer and the persisted rows."""
+    async with db.get_session_context() as session:
+        repo = ChatbotMessageRepository(session)
+        for i in range(3):
+            await repo.add(
+                ChatbotMessage(
+                    Id=5000 + i,
+                    ChannelId=901,
+                    GuildId=123,
+                    AuthorId=1,
+                    AuthorName="Alice",
+                    Content=f"line {i}",
+                )
+            )
+
+    bot = MagicMock()
+    bot.config = NamelessConfig()
+    cog = ChatbotCog(bot)
+
+    await cog._hydrate_channel(901)
+    assert cog.buffer.get_chat_messages(901) != []
+
+    removed = await cog._clear_channel_history(901)
+
+    assert removed == 3
+    assert cog.buffer.get_chat_messages(901) == []
+    assert 901 not in cog._hydrated_channels
+
+    async with db.get_session_context() as session:
+        repo = ChatbotMessageRepository(session)
+        assert await repo.get_recent(901, 10) == []
+
+    # the channel re-hydrates cleanly afterwards
+    await cog._hydrate_channel(901)
+    assert cog.buffer.get_chat_messages(901) == []
+
+
+@pytest.mark.asyncio
+async def test_chatbot_history_reset_requires_admin():
+    """A non-admin interaction is refused and no rows are touched."""
+    async with db.get_session_context() as session:
+        repo = ChatbotMessageRepository(session)
+        await repo.add(
+            ChatbotMessage(Id=6000, ChannelId=902, GuildId=123, AuthorId=1, AuthorName="Alice", Content="keep me")
+        )
+
+    bot = MagicMock()
+    bot.config = NamelessConfig()
+    bot.is_owner = AsyncMock(return_value=False)
+    cog = ChatbotCog(bot)
+
+    interaction = MagicMock()
+    interaction.user = MagicMock(spec=discord.Member)
+    interaction.user.guild_permissions.manage_guild = False
+    interaction.response = MagicMock()
+    interaction.response.send_message = AsyncMock()
+
+    await cog.history_reset.callback(cog, interaction)
+
+    interaction.response.send_message.assert_awaited_once()
+    assert "Only server managers" in interaction.response.send_message.call_args[0][0]
+
+    async with db.get_session_context() as session:
+        repo = ChatbotMessageRepository(session)
+        assert len(await repo.get_recent(902, 10)) == 1

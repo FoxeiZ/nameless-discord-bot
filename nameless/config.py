@@ -208,6 +208,7 @@ class NamelessChatbotConfig(NamelessCogConfig):
     history_store_limit: int = 200
     session_timeout_seconds: float = 30.0
     repeat_similarity_threshold: float = 0.85
+    vision: bool = True
     default_trigger_names: list[str] = Field(default_factory=lambda: ["nameless"])
 
     @model_validator(mode="after")

@@ -55,6 +55,11 @@ class ChatbotCog(commands.Cog):
         description="Chatbot privacy and opt-in settings",
         parent=chatbot_group,
     )
+    history_group = app_commands.Group(
+        name="history",
+        description="Chatbot conversation history management",
+        parent=chatbot_group,
+    )
 
     def __init__(self, bot: Nameless) -> None:
         self.bot: Nameless = bot
@@ -63,6 +68,7 @@ class ChatbotCog(commands.Cog):
         self.buffer = ChannelChatBuffer(
             max_messages=chatbot_cfg.history_limit,
             prefixes=bot.config.command.prefixes,
+            collect_attachments=chatbot_cfg.vision,
         )
         self.service = ChatbotService(config=chatbot_cfg)
         self._guild_cache: dict[int, GuildChatbotState] = {}
@@ -338,6 +344,77 @@ class ChatbotCog(commands.Cog):
     def _drop_user_from_buffer(self, user_id: int) -> None:
         for channel_id in list(self._hydrated_channels):
             self.buffer.remove_user(channel_id, user_id)
+
+    async def _clear_channel_history(self, channel_id: int) -> int:
+        """Drop a channel's in-memory buffer and stored rows. Returns rows removed."""
+        self.buffer.reset(channel_id)
+        self._hydrated_channels.discard(channel_id)
+        self._active_sessions.pop(channel_id, None)
+        self._last_unsolicited_reply.pop(channel_id, None)
+
+        async with db.get_session_context() as session:
+            repo = ChatbotMessageRepository(session)
+            return await repo.clear_channel(channel_id)
+
+    @history_group.command(name="reset", description="Wipe the chatbot's conversation memory for this server")
+    async def history_reset(self, interaction: discord.Interaction) -> None:
+        if not await self._is_admin_or_owner(interaction):
+            await interaction.response.send_message(_NO_PERMISSION_MSG, ephemeral=True)
+            return
+
+        assert interaction.guild_id is not None
+        guild_id = interaction.guild_id
+        state = await self._get_or_load_guild_state(guild_id)
+
+        if state.channel_id <= 0:
+            await interaction.response.send_message(
+                "No active chatbot channel is configured for this server.",
+                ephemeral=True,
+            )
+            return
+
+        memory_lines = self.buffer.count(state.channel_id)
+        removed_rows = await self._clear_channel_history(state.channel_id)
+
+        logger.info(
+            "Chatbot history reset for channel %s by %s: %d rows, %d buffered lines",
+            state.channel_id,
+            interaction.user.id,
+            removed_rows,
+            memory_lines,
+        )
+        await interaction.response.send_message(
+            f"Chatbot memory cleared for <#{state.channel_id}>: "
+            f"{removed_rows} stored message(s) and {memory_lines} buffered line(s) removed.",
+            ephemeral=False,
+        )
+
+    @history_group.command(name="reset_all", description="Wipe the chatbot's conversation memory for every channel")
+    async def history_reset_all(self, interaction: discord.Interaction) -> None:
+        if not await self._is_admin_or_owner(interaction):
+            await interaction.response.send_message(_NO_PERMISSION_MSG, ephemeral=True)
+            return
+
+        memory_lines = self.buffer.reset_all()
+        self._hydrated_channels.clear()
+        self._active_sessions.clear()
+        self._last_unsolicited_reply.clear()
+
+        async with db.get_session_context() as session:
+            repo = ChatbotMessageRepository(session)
+            removed_rows = await repo.clear_all()
+
+        logger.info(
+            "Chatbot history reset for all channels by %s: %d rows, %d buffered lines",
+            interaction.user.id,
+            removed_rows,
+            memory_lines,
+        )
+        await interaction.response.send_message(
+            f"Chatbot memory cleared for all channels: "
+            f"{removed_rows} stored message(s) and {memory_lines} buffered line(s) removed.",
+            ephemeral=False,
+        )
 
     @privacy_group.command(name="status", description="Check your personal chatbot privacy status and server policy")
     async def privacy_status(self, interaction: discord.Interaction) -> None:

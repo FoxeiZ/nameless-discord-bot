@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 import discord
 
-from nameless.command.chatbot.models import CachedMessage
+from nameless.command.chatbot.models import CachedMessage, ChatTurn, ContentPart
 
 __all__ = ["ChannelChatBuffer"]
 
@@ -16,11 +16,13 @@ class ChannelChatBuffer:
         prefixes: Iterable[str] | None = None,
         *,
         max_length: int | None = None,
+        collect_attachments: bool = True,
     ) -> None:
         limit = max_length if max_length is not None else max_messages
         self._buffers: dict[int, deque[CachedMessage]] = {}
         self._max_length = max(1, limit)
         self._prefixes: set[str] = set(prefixes) if prefixes is not None else set()
+        self._collect_attachments = collect_attachments
 
     @property
     def max_length(self) -> int:
@@ -45,7 +47,10 @@ class ChannelChatBuffer:
 
     def add_message(self, message: discord.Message) -> CachedMessage | None:
         raw_text = message.clean_content.strip()
-        if not raw_text or self.is_command_message(raw_text):
+        attachments = _image_urls(message) if self._collect_attachments else []
+        if not raw_text and not attachments:
+            return None
+        if raw_text and self.is_command_message(raw_text):
             return None
 
         reply_name: str | None = None
@@ -62,6 +67,7 @@ class ChannelChatBuffer:
             timestamp=message.created_at,
             reply_to_name=reply_name,
             is_bot=message.author.bot,
+            attachment_urls=attachments,
         )
         return self._append(message.channel.id, cached)
 
@@ -103,23 +109,24 @@ class ChannelChatBuffer:
         buffer.extend(messages)
         self._buffers[channel_id] = buffer
 
-    def get_chat_messages(self, channel_id: int) -> list[dict[str, str]]:
+    def get_chat_messages(self, channel_id: int) -> list[ChatTurn]:
         """Return the buffered channel history as role-tagged chat turns.
 
         Consecutive messages from the same role are merged into one turn so the
         resulting list alternates naturally. Human turns are prefixed with the
-        author name for group-chat attribution.
+        author name for group-chat attribution. A line that carries images keeps
+        its text and adds the image parts.
         """
         buffer = self._buffers.get(channel_id)
         if not buffer:
             return []
 
-        messages: list[dict[str, str]] = []
+        messages: list[ChatTurn] = []
         for msg in buffer:
             role = "assistant" if msg.is_bot else "user"
-            content = msg.content if msg.is_bot else msg.to_chat_line()
+            content = msg.to_content()
             if messages and messages[-1]["role"] == role:
-                messages[-1]["content"] = f"{messages[-1]['content']}\n{content}"
+                messages[-1]["content"] = _merge_content(messages[-1]["content"], content)
             else:
                 messages.append({"role": role, "content": content})
         return messages
@@ -127,6 +134,21 @@ class ChannelChatBuffer:
     def clear(self, channel_id: int) -> None:
         if channel_id in self._buffers:
             self._buffers[channel_id].clear()
+
+    def count(self, channel_id: int) -> int:
+        """Return the number of buffered lines for a channel."""
+        return len(self._buffers.get(channel_id, ()))
+
+    def reset(self, channel_id: int) -> int:
+        """Drop the whole in-memory buffer for a channel. Returns the lines removed."""
+        removed = len(self._buffers.pop(channel_id, deque()))
+        return removed
+
+    def reset_all(self) -> int:
+        """Drop every channel's in-memory buffer. Returns the total lines removed."""
+        removed = sum(len(buffer) for buffer in self._buffers.values())
+        self._buffers.clear()
+        return removed
 
     def remove_user(self, channel_id: int, user_id: int) -> None:
         """Drop every buffered line authored by a user in one channel."""
@@ -137,3 +159,33 @@ class ChannelChatBuffer:
             (msg for msg in buffer if msg.author_id != user_id),
             maxlen=self._max_length,
         )
+
+
+def _merge_content(
+    existing: str | list[ContentPart],
+    incoming: str | list[ContentPart],
+) -> str | list[ContentPart]:
+    """Concatenate two turn contents, keeping a text-only pair as a plain string."""
+    if isinstance(existing, str) and isinstance(incoming, str):
+        return f"{existing}\n{incoming}"
+
+    parts: list[ContentPart] = []
+    if isinstance(existing, str):
+        parts.append({"type": "text", "text": existing})
+    else:
+        parts.extend(existing)
+    if isinstance(incoming, str):
+        parts.append({"type": "text", "text": incoming})
+    else:
+        parts.extend(incoming)
+    return parts
+
+
+def _image_urls(message: discord.Message) -> list[str]:
+    """Return the http(s) URLs of image attachments on a message."""
+    urls: list[str] = []
+    for attachment in message.attachments:
+        content_type = attachment.content_type or ""
+        if content_type.startswith("image/"):
+            urls.append(attachment.url)
+    return urls

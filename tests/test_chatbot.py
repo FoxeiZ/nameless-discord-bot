@@ -6,7 +6,7 @@ import discord
 import pytest
 from nameless.command.chatbot.buffer import ChannelChatBuffer
 from nameless.command.chatbot.cog import ChatbotCog
-from nameless.command.chatbot.models import CachedMessage, GuildChatbotState
+from nameless.command.chatbot.models import CachedMessage, ChatTurn, GuildChatbotState
 from nameless.command.chatbot.service import ChatbotService
 from nameless.config import NamelessChatbotConfig, NamelessConfig
 
@@ -38,6 +38,7 @@ def _make_mock_message(
     msg.guild.id = 500
     msg.mentions = []
     msg.reference = reference
+    msg.attachments = []
     return msg
 
 
@@ -52,7 +53,11 @@ def test_buffer_message_capacity_and_eviction() -> None:
         assert isinstance(cached, CachedMessage)
 
     history = buffer.get_chat_messages(100)
-    lines = [line for turn in history for line in turn["content"].splitlines()]
+    lines: list[str] = []
+    for turn in history:
+        content = turn["content"]
+        assert isinstance(content, str)
+        lines.extend(content.splitlines())
     assert len(lines) == 3
     assert "message 2" in lines[0]
     assert "message 3" in lines[1]
@@ -101,7 +106,7 @@ async def test_chatbot_service_generate_response_mock() -> None:
     mock_completion = MagicMock()
     mock_completion.choices = [mock_choice]
 
-    history = [{"role": "user", "content": "User: Hi"}]
+    history: list[ChatTurn] = [{"role": "user", "content": "User: Hi"}]
 
     with patch.object(service.client.chat.completions, "create", new_callable=AsyncMock) as mock_create:
         mock_create.return_value = mock_completion
@@ -129,7 +134,7 @@ async def test_chatbot_service_suppresses_repeated_reply() -> None:
     )
     service = ChatbotService(config=config)
 
-    history = [
+    history: list[ChatTurn] = [
         {"role": "user", "content": "Alice: can you see the gif"},
         {"role": "assistant", "content": "yeah i can read the link, it's just text to me"},
         {"role": "user", "content": "Alice: really"},
