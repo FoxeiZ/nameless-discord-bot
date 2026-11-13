@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import asyncio
+from datetime import UTC, datetime
+from typing import cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 import pytest
-from nameless.command.chatbot.cog import ChatbotCog
-from nameless.command.chatbot.models import GuildChatbotState
+from nameless.command.chatbot.cog import ChatbotCog, _format_context_preview
+from nameless.command.chatbot.models import ChatTurn, GuildChatbotState
 from nameless.config import NamelessConfig
 
 
@@ -416,3 +419,251 @@ async def test_chatbot_cog_privacy_strict_mode_allows_opted_in_users():
     ):
         await cog.on_message(message)
         message.reply.assert_awaited_once_with("hello!", mention_author=False)
+
+
+def _build_cog() -> tuple[MagicMock, ChatbotCog]:
+    bot = MagicMock()
+    bot.config = NamelessConfig()
+    bot_user = MagicMock(spec=discord.ClientUser)
+    bot_user.id = 1000
+    bot_user.display_name = "Nameless"
+    bot.user = bot_user
+    cog = ChatbotCog(bot)
+    return bot, cog
+
+
+def _make_message(
+    message_id: int,
+    content: str,
+    *,
+    channel_id: int = 555,
+    mentions: list[discord.ClientUser] | None = None,
+    image_url: str | None = None,
+) -> MagicMock:
+    message = MagicMock(spec=discord.Message)
+    message.id = message_id
+    message.author.bot = False
+    message.author.id = 2000
+    message.author.display_name = "Alice"
+    message.guild = MagicMock()
+    message.guild.id = 123
+    message.channel.id = channel_id
+    message.channel.send = AsyncMock()
+    message.clean_content = content
+    message.mentions = list(mentions or [])
+    message.reference = None
+    message.created_at = datetime.now(UTC)
+    message.reply = AsyncMock(return_value=MagicMock(id=message_id + 1000))
+
+    attachments = []
+    if image_url is not None:
+        attachment = MagicMock()
+        attachment.url = image_url
+        attachment.content_type = "image/png"
+        attachments.append(attachment)
+    message.attachments = attachments
+    message.embeds = []
+
+    typing_ctx = MagicMock()
+    typing_ctx.__aenter__ = AsyncMock(return_value=None)
+    typing_ctx.__aexit__ = AsyncMock(return_value=None)
+    message.channel.typing.return_value = typing_ctx
+    return message
+
+
+def _image_urls_in(history: list[ChatTurn]) -> list[str]:
+    urls: list[str] = []
+    for turn in history:
+        content = turn["content"]
+        if isinstance(content, list):
+            urls.extend(part["image_url"]["url"] for part in content if part["type"] == "image_url")
+    return urls
+
+
+def _reference(message_id: int | None, resolved: discord.Message | None = None) -> MagicMock:
+    reference = MagicMock()
+    reference.message_id = message_id
+    reference.resolved = resolved
+    return reference
+
+
+def _sent_history(mock_generate: AsyncMock) -> list[ChatTurn]:
+    call = mock_generate.await_args
+    assert call is not None
+    return cast("list[ChatTurn]", call.args[0])
+
+
+@pytest.mark.asyncio
+async def test_chatbot_cog_fetches_and_embeds_out_of_buffer_image():
+    bot, cog = _build_cog()
+    cog._user_privacy_cache[2000] = True
+
+    message = _make_message(7001, "<@1000> what is this", mentions=[bot.user])
+    message.reference = _reference(42)
+    fetched = _make_message(42, "old picture", image_url="https://cdn.example/old.png")
+    message.channel.fetch_message = AsyncMock(return_value=fetched)
+
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+    with (
+        patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
+        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value="nice pic") as mock_gen,
+        patch("asyncio.sleep", new_callable=AsyncMock),
+    ):
+        await cog.on_message(message)
+
+        message.channel.fetch_message.assert_awaited_once_with(42)
+        history = _sent_history(mock_gen)
+
+    assert _image_urls_in(history) == ["https://cdn.example/old.png"]
+
+
+@pytest.mark.asyncio
+async def test_chatbot_cog_skips_fetch_when_referenced_message_is_buffered():
+    bot, cog = _build_cog()
+    cog._user_privacy_cache[2000] = True
+    cog.buffer.add_message(_make_message(42, "already here", image_url="https://cdn.example/here.png"))
+
+    message = _make_message(7002, "<@1000> look again", mentions=[bot.user])
+    message.reference = _reference(42)
+    message.channel.fetch_message = AsyncMock()
+
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+    with (
+        patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
+        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value="i see it"),
+        patch("asyncio.sleep", new_callable=AsyncMock),
+    ):
+        await cog.on_message(message)
+
+    message.channel.fetch_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_chatbot_cog_skips_fetch_without_reference_id():
+    bot, cog = _build_cog()
+    cog._user_privacy_cache[2000] = True
+
+    message = _make_message(7003, "<@1000> hello", mentions=[bot.user])
+    message.reference = _reference(None)
+    message.channel.fetch_message = AsyncMock()
+
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+    with (
+        patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
+        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value="hi") as mock_gen,
+        patch("asyncio.sleep", new_callable=AsyncMock),
+    ):
+        await cog.on_message(message)
+
+    message.channel.fetch_message.assert_not_awaited()
+    assert _image_urls_in(_sent_history(mock_gen)) == []
+
+
+@pytest.mark.asyncio
+async def test_chatbot_cog_uses_resolved_reference_without_a_fetch():
+    """A resolved reference is already in the gateway payload, so no REST call is needed."""
+    bot, cog = _build_cog()
+    cog._user_privacy_cache[2000] = True
+
+    resolved = _make_message(44, "just text")
+    message = _make_message(7004, "<@1000> look", mentions=[bot.user])
+    message.reference = _reference(44, resolved)
+    message.channel.fetch_message = AsyncMock()
+
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+    with (
+        patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
+        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value="ok") as mock_gen,
+        patch("asyncio.sleep", new_callable=AsyncMock),
+    ):
+        await cog.on_message(message)
+
+    message.channel.fetch_message.assert_not_awaited()
+    assert _image_urls_in(_sent_history(mock_gen)) == []
+
+
+@pytest.mark.asyncio
+async def test_chatbot_cog_fetches_when_resolved_reference_has_no_image():
+    bot, cog = _build_cog()
+    cog._user_privacy_cache[2000] = True
+
+    message = _make_message(7005, "<@1000> and this one", mentions=[bot.user])
+    message.reference = _reference(45)
+    fetched = _make_message(45, "no image here")
+    message.channel.fetch_message = AsyncMock(return_value=fetched)
+
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+    with (
+        patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
+        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value="ok") as mock_gen,
+        patch("asyncio.sleep", new_callable=AsyncMock),
+    ):
+        await cog.on_message(message)
+
+    message.channel.fetch_message.assert_awaited_once_with(45)
+    assert _image_urls_in(_sent_history(mock_gen)) == []
+
+
+@pytest.mark.asyncio
+async def test_chatbot_cog_serializes_generation_per_channel():
+    bot, cog = _build_cog()
+    cog._user_privacy_cache[2000] = True
+
+    first_message = _make_message(8001, "<@1000> first", mentions=[bot.user])
+    second_message = _make_message(8002, "<@1000> second", mentions=[bot.user])
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_generate(history: list[ChatTurn], bot_name: str) -> str:
+        started.set()
+        await release.wait()
+        return "a reply"
+
+    real_sleep = asyncio.sleep
+
+    async def fast_sleep(delay: float) -> None:
+        await real_sleep(0)
+
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+    with (
+        patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
+        patch.object(cog.service, "generate_response", side_effect=slow_generate) as mock_gen,
+        patch.object(cog, "_send_chunked_reply", new_callable=AsyncMock, return_value=9000),
+        patch("asyncio.sleep", side_effect=fast_sleep),
+    ):
+        first = asyncio.create_task(cog.on_message(first_message))
+        await asyncio.wait_for(started.wait(), timeout=2)
+
+        second = asyncio.create_task(cog.on_message(second_message))
+        await real_sleep(0.05)
+
+        # the second message waits on the channel lock, so only one generation is in flight
+        assert mock_gen.await_count == 1
+
+        release.set()
+        await asyncio.wait_for(asyncio.gather(first, second), timeout=2)
+
+        assert mock_gen.await_count == 2
+
+
+def test_format_context_preview_marks_embedded_images():
+    history: list[ChatTurn] = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "look [sent an image]"},
+                {"type": "image_url", "image_url": {"url": "https://cdn.example/a.png"}},
+            ],
+        }
+    ]
+
+    text = _format_context_preview(history)
+
+    assert "**1. user**" in text
+    assert "[image]" in text
+    assert "[sent an image]" in text
+
+
+def test_format_context_preview_handles_empty_history():
+    assert _format_context_preview([]) == "The context is empty."

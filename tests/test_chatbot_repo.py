@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 import pytest
 from nameless.command.chatbot.cog import ChatbotCog
+from nameless.command.chatbot.models import CachedMessage, ChatTurn, GuildChatbotState
 from nameless.config import NamelessConfig
 from nameless.db import db
 from nameless.db.migrations import upgrade_to_head
@@ -250,3 +252,98 @@ async def test_chatbot_history_reset_requires_admin():
     async with db.get_session_context() as session:
         repo = ChatbotMessageRepository(session)
         assert len(await repo.get_recent(902, 10)) == 1
+
+
+def _image_urls_in(history: list[ChatTurn]) -> list[str]:
+    urls: list[str] = []
+    for turn in history:
+        content = turn["content"]
+        if isinstance(content, list):
+            urls.extend(part["image_url"]["url"] for part in content if part["type"] == "image_url")
+    return urls
+
+
+@pytest.mark.asyncio
+async def test_chatbot_attachment_urls_and_reply_id_survive_a_restart():
+    """Persisted image metadata round-trips, so the context rules survive a restart."""
+    cached = CachedMessage(
+        message_id=7000,
+        author_id=1,
+        author_name="Alice",
+        content="nice pic",
+        timestamp=datetime(2026, 11, 14, 12, 0, tzinfo=UTC),
+        reply_to_name="Bob",
+        reply_to_message_id=6999,
+        attachment_urls=["https://cdn.example/a.png", "https://cdn.example/b.png"],
+    )
+
+    async with db.get_session_context() as session:
+        repo = ChatbotMessageRepository(session)
+        await repo.add(ChatbotCog._cached_to_row(cached, channel_id=903, guild_id=123))
+        rows = await repo.get_recent(903, 10)
+        assert await repo.count_channel(903) == 1
+
+    restored = ChatbotCog._row_to_cached(rows[0])
+    assert restored.attachment_urls == ["https://cdn.example/a.png", "https://cdn.example/b.png"]
+    assert restored.reply_to_message_id == 6999
+    assert restored.reply_to_name == "Bob"
+
+    bot = MagicMock()
+    bot.config = NamelessConfig()
+    cog = ChatbotCog(bot)
+    await cog._hydrate_channel(903)
+    history = cog.buffer.get_chat_messages(903)
+    assert _image_urls_in(history) == ["https://cdn.example/a.png", "https://cdn.example/b.png"]
+
+
+@pytest.mark.asyncio
+async def test_chatbot_history_preview_is_ephemeral_and_shows_context():
+    async with db.get_session_context() as session:
+        repo = ChatbotMessageRepository(session)
+        await repo.add(
+            ChatbotMessage(
+                Id=9040,
+                ChannelId=904,
+                GuildId=123,
+                AuthorId=1,
+                AuthorName="Alice",
+                Content="look at this",
+                AttachmentUrls="https://cdn.example/preview.png",
+            )
+        )
+        await repo.add(
+            ChatbotMessage(
+                Id=9041,
+                ChannelId=904,
+                GuildId=123,
+                AuthorId=2,
+                AuthorName="Bob",
+                Content="nice one",
+            )
+        )
+
+    bot = MagicMock()
+    bot.config = NamelessConfig()
+    bot.is_owner = AsyncMock(return_value=True)
+    cog = ChatbotCog(bot)
+
+    interaction = MagicMock()
+    interaction.guild_id = 123
+    interaction.user = MagicMock(spec=discord.Member)
+    interaction.user.guild_permissions.manage_guild = True
+    interaction.response.send_message = AsyncMock()
+
+    state = GuildChatbotState(guild_id=123, channel_id=904, is_enabled=True)
+    with patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state):
+        await cog.history_preview.callback(cog, interaction)
+
+    interaction.response.send_message.assert_awaited_once()
+    kwargs = interaction.response.send_message.call_args.kwargs
+    assert kwargs["ephemeral"] is True
+
+    embed: discord.Embed = kwargs["embed"]
+    assert embed.description is not None
+    assert "[image]" in embed.description
+    fields = {field.name: field.value for field in embed.fields}
+    assert fields["Buffered Lines"] == "2"
+    assert fields["Stored Rows"] == "2"

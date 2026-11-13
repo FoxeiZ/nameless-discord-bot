@@ -11,7 +11,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from nameless.command.chatbot.buffer import ChannelChatBuffer
+from nameless.command.chatbot.buffer import ChannelChatBuffer, with_referenced_turn
 from nameless.command.chatbot.models import CachedMessage, GuildChatbotState
 from nameless.command.chatbot.service import ChatbotService
 from nameless.db import db
@@ -24,6 +24,7 @@ from nameless.db.repositories import (
 )
 
 if TYPE_CHECKING:
+    from nameless.command.chatbot.models import ChatTurn, ContentPart
     from nameless.config import NamelessConfig
     from nameless.nameless import Nameless
 
@@ -76,6 +77,7 @@ class ChatbotCog(commands.Cog):
         self._active_sessions: dict[int, tuple[int, float]] = {}
         self._user_privacy_cache: dict[int, bool | None] = {}
         self._hydrated_channels: set[int] = set()
+        self._channel_locks: dict[int, asyncio.Lock] = {}
 
     @override
     async def cog_unload(self) -> None:
@@ -105,7 +107,9 @@ class ChatbotCog(commands.Cog):
             content=row.Content,
             timestamp=row.Timestamp,
             reply_to_name=row.ReplyToName,
+            reply_to_message_id=row.ReplyToMessageId,
             is_bot=row.IsBot,
+            attachment_urls=[url for url in row.AttachmentUrls.split("\n") if url],
         )
 
     @staticmethod
@@ -119,6 +123,8 @@ class ChatbotCog(commands.Cog):
             Content=cached.content,
             IsBot=cached.is_bot,
             ReplyToName=cached.reply_to_name,
+            ReplyToMessageId=cached.reply_to_message_id,
+            AttachmentUrls="\n".join(cached.attachment_urls),
             Timestamp=cached.timestamp,
         )
 
@@ -476,6 +482,41 @@ class ChatbotCog(commands.Cog):
             ephemeral=False,
         )
 
+    @history_group.command(name="preview", description="Show the context the chatbot would send right now")
+    async def history_preview(self, interaction: discord.Interaction) -> None:
+        if not await self._is_admin_or_owner(interaction):
+            await interaction.response.send_message(_NO_PERMISSION_MSG, ephemeral=True)
+            return
+
+        assert interaction.guild_id is not None
+        state = await self._get_or_load_guild_state(interaction.guild_id)
+        if state.channel_id <= 0:
+            await interaction.response.send_message(
+                "No active chatbot channel is configured for this server.",
+                ephemeral=True,
+            )
+            return
+
+        await self._hydrate_channel(state.channel_id)
+        history = self.buffer.get_chat_messages(state.channel_id)
+        stored = await self._count_stored_messages(state.channel_id)
+
+        embed = discord.Embed(
+            title="Chatbot Context Preview",
+            color=discord.Color.blue(),
+            description=_format_context_preview(history),
+        )
+        embed.add_field(name="Channel", value=f"<#{state.channel_id}>", inline=True)
+        embed.add_field(name="Buffered Lines", value=str(self.buffer.count(state.channel_id)), inline=True)
+        embed.add_field(name="Stored Rows", value=str(stored), inline=True)
+
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+    async def _count_stored_messages(self, channel_id: int) -> int:
+        async with db.get_session_context() as session:
+            repo = ChatbotMessageRepository(session)
+            return await repo.count_channel(channel_id)
+
     def _should_respond(self, message: discord.Message, state: GuildChatbotState) -> bool:
         bot_user = self.bot.user
         if not bot_user:
@@ -587,6 +628,11 @@ class ChatbotCog(commands.Cog):
         if not self._should_respond(message, state):
             return
 
+        lock = self._channel_locks.setdefault(message.channel.id, asyncio.Lock())
+        async with lock:
+            await self._respond(message, message.guild.id)
+
+    async def _respond(self, message: discord.Message, guild_id: int) -> None:
         session = self._active_sessions.get(message.channel.id)
         is_active_session = session is not None and session[0] == message.author.id
 
@@ -602,6 +648,10 @@ class ChatbotCog(commands.Cog):
         )
 
         chat_history = self.buffer.get_chat_messages(message.channel.id)
+        referenced = await self._fetch_referenced_image(message)
+        if referenced is not None:
+            chat_history = with_referenced_turn(chat_history, referenced)
+
         bot_name = bot_user.display_name if bot_user else "Nameless"
 
         async with message.channel.typing():
@@ -627,4 +677,72 @@ class ChatbotCog(commands.Cog):
                 message_id=reply_id,
             )
             if bot_cached is not None:
-                await self._persist_message(bot_cached, message.channel.id, message.guild.id)
+                await self._persist_message(bot_cached, message.channel.id, guild_id)
+
+    async def _fetch_referenced_image(self, message: discord.Message) -> CachedMessage | None:
+        """Fetch the replied-to message when it is outside the buffer and carries an image."""
+        reference = message.reference
+        if reference is None:
+            return None
+        target_id = reference.message_id
+        if not isinstance(target_id, int):
+            return None
+        if self.buffer.holds_message(message.channel.id, target_id):
+            return None
+
+        # a resolved reference already arrived with the gateway payload, so no REST call is needed
+        target: discord.Message | None = None
+        if isinstance(reference.resolved, discord.Message):
+            target = reference.resolved
+        if target is None:
+            try:
+                target = await message.channel.fetch_message(target_id)
+            except (discord.NotFound, discord.Forbidden):
+                logger.debug(
+                    "Could not fetch referenced message %s in channel %s; continuing without it",
+                    target_id,
+                    message.channel.id,
+                )
+                return None
+
+        cached = self.buffer.describe_message(target)
+        if cached is None or not cached.attachment_urls:
+            return None
+
+        logger.debug(
+            "Re-embedding image from referenced message %s outside channel %s buffer",
+            target_id,
+            message.channel.id,
+        )
+        return cached
+
+
+_PREVIEW_MAX_CHARS = 3800
+
+
+def _format_context_preview(history: list[ChatTurn]) -> str:
+    """Render the outgoing turns, marking embedded images and collapsed ones."""
+    if not history:
+        return "The context is empty."
+
+    blocks = [
+        f"**{index}. {turn['role']}**\n{_format_turn_content(turn['content'])}"
+        for index, turn in enumerate(history, start=1)
+    ]
+    text = "\n\n".join(blocks)
+    if len(text) > _PREVIEW_MAX_CHARS:
+        text = f"{text[:_PREVIEW_MAX_CHARS]}\n\n... truncated"
+    return text
+
+
+def _format_turn_content(content: str | list[ContentPart]) -> str:
+    if isinstance(content, str):
+        return content or "(empty)"
+
+    rendered: list[str] = []
+    for part in content:
+        if part["type"] == "text":
+            rendered.append(part["text"])
+        else:
+            rendered.append("[image]")
+    return "\n".join(rendered) or "(empty)"

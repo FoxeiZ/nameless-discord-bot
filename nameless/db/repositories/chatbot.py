@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, cast
 
 import sqlalchemy as sa
-from sqlmodel import col, select
+from sqlmodel import col, func, select
 
 from nameless.db.models.chatbot import ChatbotMessage, ChatbotSettings, ChatbotUserPrivacy
 from nameless.db.repositories.base import BaseRepository
@@ -107,6 +107,12 @@ class ChatbotMessageRepository(BaseRepository[ChatbotMessage]):
         rows = list(result.scalars().all())
         rows.reverse()
         return rows
+
+    async def count_channel(self, channel_id: int) -> int:
+        """Return the number of stored messages for a channel."""
+        stmt = select(func.count()).select_from(ChatbotMessage).where(col(ChatbotMessage.ChannelId) == channel_id)
+        result = await self.session.execute(stmt)
+        return result.scalar_one()
 
     async def prune(self, channel_id: int, keep: int) -> None:
         """Delete all but the newest ``keep`` messages for a channel."""

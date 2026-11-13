@@ -85,3 +85,27 @@ async def test_image_fetcher_caches_by_url():
     assert first == second
     client.get.assert_awaited_once()
     await fetcher.close()
+
+
+@pytest.mark.asyncio
+async def test_image_fetcher_caches_failures():
+    """A dead URL is not re-downloaded on every turn while it stays buffered."""
+    fetcher, client = _fetcher_with(_response(b"", "image/png", status=404))
+
+    first = await fetcher.fetch("https://cdn.example/missing.png")
+    second = await fetcher.fetch("https://cdn.example/missing.png")
+
+    assert first is None
+    assert second is None
+    client.get.assert_awaited_once()
+    await fetcher.close()
+
+
+@pytest.mark.asyncio
+async def test_image_fetcher_caches_non_image_failures():
+    fetcher, client = _fetcher_with(_response(b"<html>", "text/html"))
+
+    assert await fetcher.fetch("https://news.example/article") is None
+    assert await fetcher.fetch("https://news.example/article") is None
+    client.get.assert_awaited_once()
+    await fetcher.close()

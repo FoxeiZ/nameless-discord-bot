@@ -2,8 +2,8 @@ from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
 import discord
-from nameless.command.chatbot.buffer import ChannelChatBuffer
-from nameless.command.chatbot.models import CachedMessage, ChatTurn
+from nameless.command.chatbot.buffer import ChannelChatBuffer, with_referenced_turn
+from nameless.command.chatbot.models import IMAGE_PLACEHOLDER, CachedMessage, ChatTurn
 
 
 def text_of(history: list[ChatTurn]) -> str:
@@ -26,6 +26,7 @@ def make_mock_message(
     message_id: int = 1,
     is_bot: bool = False,
     reply_to: str | None = None,
+    reply_message_id: int | None = None,
     image_urls: list[str] | None = None,
     embed_image: str | None = None,
     embed_thumbnail: str | None = None,
@@ -56,17 +57,31 @@ def make_mock_message(
     embed.video.url = embed_video
     msg.embeds = [embed] if (embed_image or embed_thumbnail or embed_video) else []
 
-    if reply_to:
+    if reply_to or reply_message_id is not None:
         ref = MagicMock()
-        resolved_msg = MagicMock(spec=discord.Message)
-        resolved_msg.author = MagicMock(spec=discord.Member)
-        resolved_msg.author.display_name = reply_to
-        ref.resolved = resolved_msg
+        ref.message_id = reply_message_id
+        if reply_to:
+            resolved_msg = MagicMock(spec=discord.Message)
+            resolved_msg.author = MagicMock(spec=discord.Member)
+            resolved_msg.author.display_name = reply_to
+            ref.resolved = resolved_msg
+        else:
+            ref.resolved = None
         msg.reference = ref
     else:
         msg.reference = None
 
     return msg
+
+
+def image_urls_of(history: list[ChatTurn]) -> list[str]:
+    """Every image URL actually embedded in the outgoing turns."""
+    urls: list[str] = []
+    for turn in history:
+        content = turn["content"]
+        if isinstance(content, list):
+            urls.extend(part["image_url"]["url"] for part in content if part["type"] == "image_url")
+    return urls
 
 
 def test_command_detection():
@@ -307,3 +322,134 @@ def test_buffer_embed_url_with_query_is_still_an_image():
     )
     assert cached is not None
     assert cached.attachment_urls == ["https://cdn.example/a.png?format=webp&width=400"]
+
+
+def test_buffer_keeps_only_newest_image():
+    buf = ChannelChatBuffer(max_length=10)
+    buf.add_message(
+        make_mock_message("first image", channel_id=10, message_id=1, image_urls=["https://cdn.example/old.png"])
+    )
+    buf.add_message(
+        make_mock_message("second image", channel_id=10, message_id=2, image_urls=["https://cdn.example/new.png"])
+    )
+
+    history = buf.get_chat_messages(10)
+    assert image_urls_of(history) == ["https://cdn.example/new.png"]
+    content = text_of(history)
+    assert "first image" in content
+    assert IMAGE_PLACEHOLDER in content
+    assert "second image" in content
+
+
+def test_buffer_reembeds_image_a_later_message_replies_to():
+    buf = ChannelChatBuffer(max_length=10)
+    buf.add_message(
+        make_mock_message("old picture", channel_id=10, message_id=1, image_urls=["https://cdn.example/old.png"])
+    )
+    buf.add_message(
+        make_mock_message("new picture", channel_id=10, message_id=2, image_urls=["https://cdn.example/new.png"])
+    )
+    buf.add_message(
+        make_mock_message(
+            "what about the old one",
+            channel_id=10,
+            message_id=3,
+            reply_to="Alice",
+            reply_message_id=1,
+        )
+    )
+
+    history = buf.get_chat_messages(10)
+    assert image_urls_of(history) == ["https://cdn.example/old.png", "https://cdn.example/new.png"]
+
+
+def test_buffer_does_not_reembed_an_image_replied_to_by_an_earlier_message():
+    """Only a later reply re-embeds an image; a reply pointing forward proves nothing."""
+    buf = ChannelChatBuffer(max_length=10)
+    buf.add_message(
+        make_mock_message(
+            "citing a future message",
+            channel_id=10,
+            message_id=1,
+            reply_to="Alice",
+            reply_message_id=2,
+        )
+    )
+    buf.add_message(
+        make_mock_message("fresh image", channel_id=10, message_id=2, image_urls=["https://cdn.example/new.png"])
+    )
+
+    assert image_urls_of(buf.get_chat_messages(10)) == ["https://cdn.example/new.png"]
+
+
+def test_buffer_collapsed_image_only_message_keeps_a_body():
+    buf = ChannelChatBuffer(max_length=10)
+    buf.add_message(make_mock_message("", channel_id=10, message_id=1, image_urls=["https://cdn.example/a.png"]))
+    buf.add_message(make_mock_message("chatting", channel_id=10, message_id=2))
+    buf.add_message(make_mock_message("", channel_id=10, message_id=3, image_urls=["https://cdn.example/b.png"]))
+
+    history = buf.get_chat_messages(10)
+    assert image_urls_of(history) == ["https://cdn.example/b.png"]
+    assert IMAGE_PLACEHOLDER in text_of(history)
+
+
+def test_buffer_captures_reply_target_id():
+    buf = ChannelChatBuffer(max_length=5)
+    cached = buf.add_message(
+        make_mock_message("replying", channel_id=10, message_id=2, reply_to="Alice", reply_message_id=1)
+    )
+    assert cached is not None
+    assert cached.reply_to_message_id == 1
+
+    plain = buf.add_message(make_mock_message("not a reply", channel_id=10, message_id=3))
+    assert plain is not None
+    assert plain.reply_to_message_id is None
+
+
+def test_buffer_holds_message():
+    buf = ChannelChatBuffer(max_length=5)
+    buf.add_message(make_mock_message("hi", channel_id=10, message_id=42))
+
+    assert buf.holds_message(10, 42) is True
+    assert buf.holds_message(10, 43) is False
+    assert buf.holds_message(999, 42) is False
+
+
+def test_with_referenced_turn_prepends_older_message():
+    history: list[ChatTurn] = [{"role": "assistant", "content": "earlier reply"}]
+    referenced = CachedMessage(
+        message_id=1,
+        author_id=1,
+        author_name="Alice",
+        content="look at this",
+        timestamp=datetime.now(UTC),
+        attachment_urls=["https://cdn.example/old.png"],
+    )
+
+    merged = with_referenced_turn(history, referenced)
+
+    assert [turn["role"] for turn in merged] == ["user", "assistant"]
+    content = merged[0]["content"]
+    assert isinstance(content, list)
+    assert content[1] == {"type": "image_url", "image_url": {"url": "https://cdn.example/old.png"}}
+
+
+def test_with_referenced_turn_merges_into_leading_user_turn():
+    history: list[ChatTurn] = [{"role": "user", "content": "follow-up text"}]
+    referenced = CachedMessage(
+        message_id=1,
+        author_id=1,
+        author_name="Alice",
+        content="look at this",
+        timestamp=datetime.now(UTC),
+        attachment_urls=["https://cdn.example/old.png"],
+    )
+
+    merged = with_referenced_turn(history, referenced)
+
+    assert len(merged) == 1
+    assert merged[0]["role"] == "user"
+    content = merged[0]["content"]
+    assert isinstance(content, list)
+    assert image_urls_of(merged) == ["https://cdn.example/old.png"]
+    assert "follow-up text" in text_of(merged)

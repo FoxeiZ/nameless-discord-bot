@@ -39,4 +39,6 @@ class ChatbotMessage(BaseModel, table=True):
     Content: str = Field(default="", nullable=False)
     IsBot: bool = Field(default=False, nullable=False)
     ReplyToName: str | None = Field(default=None)
+    ReplyToMessageId: int | None = Field(default=None)
+    AttachmentUrls: str = Field(default="", nullable=False)
     Timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC), nullable=False)

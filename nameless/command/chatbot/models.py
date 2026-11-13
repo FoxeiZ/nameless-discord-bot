@@ -3,6 +3,7 @@ from datetime import datetime
 from typing import Literal, TypedDict
 
 __all__ = [
+    "IMAGE_PLACEHOLDER",
     "CachedMessage",
     "ChatTurn",
     "ContentPart",
@@ -10,6 +11,8 @@ __all__ = [
     "ImagePart",
     "TextPart",
 ]
+
+IMAGE_PLACEHOLDER = "[sent an image]"
 
 
 class ImageUrl(TypedDict):
@@ -44,6 +47,7 @@ class CachedMessage:
     content: str
     timestamp: datetime
     reply_to_name: str | None = None
+    reply_to_message_id: int | None = None
     is_bot: bool = False
     attachment_urls: list[str] = field(default_factory=list[str])
 
@@ -52,11 +56,18 @@ class CachedMessage:
         stamp = self.timestamp.astimezone().strftime("%H:%M")
         return f"[{stamp}] {self.author_name}{reply_context}: {self.content}"
 
-    def to_content(self) -> str | list[ContentPart]:
-        """Text-only content, or text plus image parts when the line carries images."""
+    def to_content(self, *, include_images: bool = True) -> str | list[ContentPart]:
+        """Text-only content, or text plus image parts when the line carries images.
+
+        ``include_images`` is False for an image that the context rules decided to
+        collapse; the line still needs a body, so a placeholder marks that an image
+        was sent without resending it.
+        """
         text = self.content if self.is_bot else self.to_chat_line()
         if not self.attachment_urls:
             return text
+        if not include_images:
+            return f"{text} {IMAGE_PLACEHOLDER}" if text else IMAGE_PLACEHOLDER
         parts: list[ContentPart] = [{"type": "text", "text": text}]
         parts.extend({"type": "image_url", "image_url": {"url": url}} for url in self.attachment_urls)
         return parts

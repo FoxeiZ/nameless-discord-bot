@@ -7,7 +7,7 @@ import discord
 
 from nameless.command.chatbot.models import CachedMessage, ChatTurn, ContentPart
 
-__all__ = ["ChannelChatBuffer"]
+__all__ = ["ChannelChatBuffer", "with_referenced_turn"]
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +49,13 @@ class ChannelChatBuffer:
         return trimmed.startswith(("/", "!", "?", "nl."))
 
     def add_message(self, message: discord.Message) -> CachedMessage | None:
+        cached = self.describe_message(message)
+        if cached is None:
+            return None
+        return self._append(message.channel.id, cached)
+
+    def describe_message(self, message: discord.Message) -> CachedMessage | None:
+        """Build a cacheable line from a Discord message without buffering it."""
         raw_text = message.clean_content.strip()
         attachments = _image_urls(message) if self._collect_attachments else []
         if not raw_text and not attachments:
@@ -71,17 +78,17 @@ class ChannelChatBuffer:
             if isinstance(resolved, discord.Message):
                 reply_name = resolved.author.display_name
 
-        cached = CachedMessage(
+        return CachedMessage(
             message_id=message.id,
             author_id=message.author.id,
             author_name=message.author.display_name,
             content=raw_text,
             timestamp=message.created_at,
             reply_to_name=reply_name,
+            reply_to_message_id=_reply_target_id(message),
             is_bot=message.author.bot,
             attachment_urls=attachments,
         )
-        return self._append(message.channel.id, cached)
 
     def add_bot_message(
         self,
@@ -126,22 +133,35 @@ class ChannelChatBuffer:
 
         Consecutive messages from the same role are merged into one turn so the
         resulting list alternates naturally. Human turns are prefixed with the
-        author name for group-chat attribution. A line that carries images keeps
-        its text and adds the image parts.
+        author name for group-chat attribution.
+
+        Images are resent on every request, so only two are kept in context: the
+        newest image-bearing line, and any line that a later message replies to.
+        Every other image collapses to a text placeholder.
         """
         buffer = self._buffers.get(channel_id)
         if not buffer:
             return []
 
+        cached_messages = list(buffer)
+        keep_images = _kept_image_ids(cached_messages)
+
         messages: list[ChatTurn] = []
-        for msg in buffer:
+        for msg in cached_messages:
             role = "assistant" if msg.is_bot else "user"
-            content = msg.to_content()
+            content = msg.to_content(include_images=msg.message_id in keep_images)
             if messages and messages[-1]["role"] == role:
                 messages[-1]["content"] = _merge_content(messages[-1]["content"], content)
             else:
                 messages.append({"role": role, "content": content})
         return messages
+
+    def holds_message(self, channel_id: int, message_id: int) -> bool:
+        """Whether a message id is currently buffered for a channel."""
+        buffer = self._buffers.get(channel_id)
+        if not buffer:
+            return False
+        return any(msg.message_id == message_id for msg in buffer)
 
     def clear(self, channel_id: int) -> None:
         if channel_id in self._buffers:
@@ -171,6 +191,47 @@ class ChannelChatBuffer:
             (msg for msg in buffer if msg.author_id != user_id),
             maxlen=self._max_length,
         )
+
+
+def with_referenced_turn(history: list[ChatTurn], referenced: CachedMessage) -> list[ChatTurn]:
+    """Fold a fetched older message into history, ahead of the buffered turns.
+
+    The referenced message predates everything buffered, so it is prepended. If the
+    first buffered turn has the same role, the two are merged so roles still alternate.
+    """
+    role = "assistant" if referenced.is_bot else "user"
+    content = referenced.to_content()
+    if history and history[0]["role"] == role:
+        return [{"role": role, "content": _merge_content(content, history[0]["content"])}, *history[1:]]
+    return [{"role": role, "content": content}, *history]
+
+
+def _kept_image_ids(messages: list[CachedMessage]) -> set[int]:
+    """Ids of image lines that stay embedded: the newest one and referenced ones."""
+    image_positions = {
+        msg.message_id: index for index, msg in enumerate(messages) if msg.attachment_urls
+    }
+    if not image_positions:
+        return set()
+
+    keep = {max(image_positions, key=image_positions.__getitem__)}
+    for index, msg in enumerate(messages):
+        target = msg.reply_to_message_id
+        if target is None:
+            continue
+        position = image_positions.get(target)
+        if position is not None and position < index:
+            keep.add(target)
+    return keep
+
+
+def _reply_target_id(message: discord.Message) -> int | None:
+    """The referenced message id, when the reference actually carries one."""
+    reference = message.reference
+    if reference is None:
+        return None
+    target = reference.message_id
+    return target if isinstance(target, int) else None
 
 
 def _merge_content(
