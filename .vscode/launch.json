@@ -26,5 +26,33 @@
                 "DEBUG": "1"
             }
         },
+        {
+            "name": "Python Debugger: Pytest (All Tests)",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "pytest",
+            "args": [],
+            "console": "integratedTerminal"
+        },
+        {
+            "name": "Python Debugger: Pytest (Only Real Lyrics API)",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "pytest",
+            "args": [
+                "--only-run-lyrics-api"
+            ],
+            "console": "integratedTerminal"
+        },
+        {
+            "name": "Python Debugger: Pytest (All + Real Lyrics API)",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "pytest",
+            "args": [
+                "--run-lyrics-api"
+            ],
+            "console": "integratedTerminal"
+        }
     ]
 }
