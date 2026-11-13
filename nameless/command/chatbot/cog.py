@@ -5,6 +5,7 @@ import logging
 import random
 import re
 import time
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, override
 
 import discord
@@ -12,7 +13,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from nameless.command.chatbot.buffer import ChannelChatBuffer, with_referenced_turn
-from nameless.command.chatbot.models import CachedMessage, GuildChatbotState
+from nameless.command.chatbot.models import IMAGE_PLACEHOLDER, CachedMessage, GuildChatbotState
 from nameless.command.chatbot.service import ChatbotService
 from nameless.db import db
 from nameless.db.models import ChatbotMessage
@@ -24,6 +25,8 @@ from nameless.db.repositories import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from nameless.command.chatbot.models import ChatTurn, ContentPart
     from nameless.config import NamelessConfig
     from nameless.nameless import Nameless
@@ -500,15 +503,20 @@ class ChatbotCog(commands.Cog):
         await self._hydrate_channel(state.channel_id)
         history = self.buffer.get_chat_messages(state.channel_id)
         stored = await self._count_stored_messages(state.channel_id)
+        size_lookup = self.service.cached_image_size
+        stats = _context_stats(history, size_lookup)
 
         embed = discord.Embed(
             title="Chatbot Context Preview",
             color=discord.Color.blue(),
-            description=_format_context_preview(history),
+            description=_format_context_preview(history, size_lookup),
         )
         embed.add_field(name="Channel", value=f"<#{state.channel_id}>", inline=True)
         embed.add_field(name="Buffered Lines", value=str(self.buffer.count(state.channel_id)), inline=True)
         embed.add_field(name="Stored Rows", value=str(stored), inline=True)
+        embed.add_field(name="Images", value=f"{stats.embedded} embedded, {stats.collapsed} collapsed", inline=True)
+        embed.add_field(name="Payload", value=_payload_note(stats), inline=True)
+        embed.set_footer(text=_PREVIEW_LEGEND)
 
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
@@ -532,8 +540,14 @@ class ChatbotCog(commands.Cog):
             if isinstance(resolved, discord.Message) and resolved.author.id == bot_user.id:
                 return True
 
-        # 3. trigger nickname mention (whole-word match)
+        # 3. wake words: the bot's own names always win, configured nicknames keep a roll
         content_lower = message.clean_content.lower()
+        if any(
+            re.search(rf"\b{re.escape(name)}\b", content_lower)
+            for name in _wake_names(bot_user, message.guild)
+        ):
+            return True
+
         if any(
             re.search(rf"\b{re.escape(nick.lower())}\b", content_lower)
             for nick in state.trigger_names
@@ -654,16 +668,16 @@ class ChatbotCog(commands.Cog):
 
         bot_name = bot_user.display_name if bot_user else "Nameless"
 
+        # anchor the conversation window on the user's message, not the bot's reply
+        self._active_sessions[message.channel.id] = (message.author.id, time.monotonic())
+
         async with message.channel.typing():
             reply_text = await self.service.generate_response(chat_history, bot_name)
             if not reply_text:
-                self._active_sessions.pop(message.channel.id, None)
                 return
 
             delay = min(max(len(reply_text) * 0.02, 0.6), 2.5)
             await asyncio.sleep(delay)
-
-            self._active_sessions[message.channel.id] = (message.author.id, time.monotonic())
 
             if not is_direct:
                 self._last_unsolicited_reply[message.channel.id] = time.monotonic()
@@ -717,16 +731,49 @@ class ChatbotCog(commands.Cog):
         return cached
 
 
+def _wake_names(bot_user: discord.ClientUser | None, guild: discord.Guild | None) -> set[str]:
+    """Names that wake the bot: its username, display name, and per-guild nickname."""
+    candidates: list[object] = []
+    if bot_user is not None:
+        candidates.extend((bot_user.name, bot_user.display_name))
+    if guild is not None:
+        me = getattr(guild, "me", None)
+        if me is not None:
+            candidates.append(getattr(me, "display_name", None))
+
+    return {
+        name.strip().lower()
+        for name in candidates
+        if isinstance(name, str) and len(name.strip()) >= 2
+    }
+
+
 _PREVIEW_MAX_CHARS = 3800
+_PREVIEW_LEGEND = (
+    "[sent an image] is the text a collapsed image leaves behind; "
+    "[image: ...] is a base64 part that is actually sent."
+)
 
 
-def _format_context_preview(history: list[ChatTurn]) -> str:
+@dataclass(frozen=True, slots=True)
+class _PreviewStats:
+    embedded: int = 0
+    collapsed: int = 0
+    text_chars: int = 0
+    cached_bytes: int = 0
+    uncached: int = 0
+
+
+def _format_context_preview(
+    history: list[ChatTurn],
+    size_lookup: Callable[[str], int | None] | None = None,
+) -> str:
     """Render the outgoing turns, marking embedded images and collapsed ones."""
     if not history:
         return "The context is empty."
 
     blocks = [
-        f"**{index}. {turn['role']}**\n{_format_turn_content(turn['content'])}"
+        f"**{index}. {turn['role']}**\n{_format_turn_content(turn['content'], size_lookup)}"
         for index, turn in enumerate(history, start=1)
     ]
     text = "\n\n".join(blocks)
@@ -735,7 +782,10 @@ def _format_context_preview(history: list[ChatTurn]) -> str:
     return text
 
 
-def _format_turn_content(content: str | list[ContentPart]) -> str:
+def _format_turn_content(
+    content: str | list[ContentPart],
+    size_lookup: Callable[[str], int | None] | None = None,
+) -> str:
     if isinstance(content, str):
         return content or "(empty)"
 
@@ -743,6 +793,65 @@ def _format_turn_content(content: str | list[ContentPart]) -> str:
     for part in content:
         if part["type"] == "text":
             rendered.append(part["text"])
-        else:
-            rendered.append("[image]")
+            continue
+        url = part["image_url"]["url"]
+        size = size_lookup(url) if size_lookup is not None else None
+        rendered.append(f"[image: {_short_image_ref(url)}, {_image_size_note(size)}]")
     return "\n".join(rendered) or "(empty)"
+
+
+def _short_image_ref(url: str) -> str:
+    cleaned = url.split("?", 1)[0]
+    return cleaned.rsplit("/", 1)[-1] or cleaned[:60]
+
+
+def _image_size_note(size: int | None) -> str:
+    if size is None:
+        return "not cached"
+    return f"~{max(1, round(size / 1024))} KB base64"
+
+
+def _context_stats(
+    history: list[ChatTurn],
+    size_lookup: Callable[[str], int | None] | None = None,
+) -> _PreviewStats:
+    embedded = 0
+    collapsed = 0
+    text_chars = 0
+    cached_bytes = 0
+    uncached = 0
+
+    for turn in history:
+        content = turn["content"]
+        if isinstance(content, str):
+            text_chars += len(content)
+            collapsed += content.count(IMAGE_PLACEHOLDER)
+            continue
+        for part in content:
+            if part["type"] == "text":
+                text_chars += len(part["text"])
+                collapsed += part["text"].count(IMAGE_PLACEHOLDER)
+                continue
+            embedded += 1
+            size = size_lookup(part["image_url"]["url"]) if size_lookup is not None else None
+            if size is None:
+                uncached += 1
+            else:
+                cached_bytes += size
+
+    return _PreviewStats(
+        embedded=embedded,
+        collapsed=collapsed,
+        text_chars=text_chars,
+        cached_bytes=cached_bytes,
+        uncached=uncached,
+    )
+
+
+def _payload_note(stats: _PreviewStats) -> str:
+    note = f"~{stats.text_chars} chars text"
+    if stats.cached_bytes:
+        note += f" + ~{max(1, round(stats.cached_bytes / 1024))} KB base64"
+    if stats.uncached:
+        note += f"; {stats.uncached} image(s) not cached"
+    return note

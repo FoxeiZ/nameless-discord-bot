@@ -82,6 +82,15 @@ class ImageFetcher:
                 self._failures[url] = time.monotonic()
             return data_uri
 
+    def cached_size(self, url: str) -> int | None:
+        """Length of the cached data URI, or None when it is not currently cached.
+
+        Reads the cache only; it never downloads, so callers such as the history
+        preview can report payload size without making a network request.
+        """
+        data_uri = self._cache.get(url)
+        return len(data_uri) if data_uri is not None else None
+
     async def _download(self, url: str) -> str | None:
         try:
             response = await self.client.get(url)

@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 import pytest
-from nameless.command.chatbot.cog import ChatbotCog, _format_context_preview
+from nameless.command.chatbot.cog import ChatbotCog, _context_stats, _format_context_preview
 from nameless.command.chatbot.models import ChatTurn, GuildChatbotState
 from nameless.config import NamelessConfig
 
@@ -257,7 +257,7 @@ async def test_chatbot_cog_active_session_cleared_when_addressing_another_human(
 
 
 @pytest.mark.asyncio
-async def test_chatbot_cog_active_session_cleared_on_silence():
+async def test_chatbot_cog_active_session_survives_silence():
     bot = MagicMock()
     bot.config = NamelessConfig()
     bot_user = MagicMock(spec=discord.ClientUser)
@@ -292,7 +292,34 @@ async def test_chatbot_cog_active_session_cleared_on_silence():
         patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=None),
     ):
         await cog.on_message(message)
-        assert 555 not in cog._active_sessions
+
+    # a silent reply must not end the conversation
+    assert 555 in cog._active_sessions
+    assert cog._active_sessions[555][0] == 2000
+
+
+@pytest.mark.asyncio
+async def test_chatbot_cog_session_stamp_uses_message_time():
+    """The window is stamped before generation, so a slow reply does not extend it."""
+    bot, cog = _build_cog()
+    cog._active_sessions[555] = (2000, 1000.0)
+
+    message = _make_message(9100, "<@1000> hi", mentions=[bot.user])
+    clock = {"now": 1020.0}
+
+    async def slow_generate(history: list[ChatTurn], bot_name: str) -> str:
+        clock["now"] = 1100.0
+        return "hey"
+
+    with (
+        patch("nameless.command.chatbot.cog.time.monotonic", side_effect=lambda: clock["now"]),
+        patch.object(cog.service, "generate_response", side_effect=slow_generate),
+        patch.object(cog, "_send_chunked_reply", new_callable=AsyncMock, return_value=9101),
+        patch("asyncio.sleep", new_callable=AsyncMock),
+    ):
+        await cog._respond(message, 123)
+
+    assert cog._active_sessions[555] == (2000, 1020.0)
 
 
 @pytest.mark.asyncio
@@ -661,9 +688,112 @@ def test_format_context_preview_marks_embedded_images():
     text = _format_context_preview(history)
 
     assert "**1. user**" in text
-    assert "[image]" in text
+    assert "[image: a.png, not cached]" in text
     assert "[sent an image]" in text
+
+
+def test_format_context_preview_reports_cached_size():
+    history: list[ChatTurn] = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "look"},
+                {"type": "image_url", "image_url": {"url": "https://cdn.example/a.png?size=large"}},
+            ],
+        }
+    ]
+
+    text = _format_context_preview(history, lambda url: 4096)
+
+    assert "[image: a.png, ~4 KB base64]" in text
+
+
+def test_context_stats_counts_embedded_and_collapsed():
+    history: list[ChatTurn] = [
+        {"role": "user", "content": "old [sent an image]"},
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "new"},
+                {"type": "image_url", "image_url": {"url": "https://cdn.example/a.png"}},
+            ],
+        },
+    ]
+
+    stats = _context_stats(history, lambda url: 2048)
+
+    assert stats.embedded == 1
+    assert stats.collapsed == 1
+    assert stats.cached_bytes == 2048
+    assert stats.uncached == 0
+    assert stats.text_chars == len("old [sent an image]") + len("new")
 
 
 def test_format_context_preview_handles_empty_history():
     assert _format_context_preview([]) == "The context is empty."
+
+
+def test_chatbot_cog_responds_to_own_name_without_mention():
+    bot, cog = _build_cog()
+    bot.user.name = "huahua"
+    bot.user.display_name = "huahua"
+
+    message = _make_message(9200, "huahua are you there")
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+
+    assert cog._should_respond(message, state) is True
+
+
+def test_chatbot_cog_own_name_is_case_insensitive():
+    bot, cog = _build_cog()
+    bot.user.name = "huahua"
+    bot.user.display_name = "huahua"
+
+    message = _make_message(9201, "Huahua what's up")
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+
+    assert cog._should_respond(message, state) is True
+
+
+def test_chatbot_cog_guild_nickname_wakes_the_bot():
+    bot, cog = _build_cog()
+    bot.user.name = "botuser"
+    bot.user.display_name = "botuser"
+
+    message = _make_message(9202, "huahua you around")
+    message.guild.me.display_name = "Huahua"
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+
+    assert cog._should_respond(message, state) is True
+
+
+def test_chatbot_cog_wake_name_requires_a_whole_word():
+    bot, cog = _build_cog()
+    bot.user.name = "huahua"
+    bot.user.display_name = "huahua"
+
+    message = _make_message(9203, "huahuas are cool")
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+
+    with patch("nameless.command.chatbot.cog.random.random", return_value=1.0):
+        assert cog._should_respond(message, state) is False
+
+
+def test_chatbot_cog_configured_trigger_still_rolls():
+    bot, cog = _build_cog()
+    bot.user.name = "huahua"
+    bot.user.display_name = "huahua"
+
+    message = _make_message(9204, "nameless hello")
+    state = GuildChatbotState(
+        guild_id=123,
+        channel_id=555,
+        is_enabled=True,
+        trigger_names=["nameless"],
+    )
+
+    with patch("nameless.command.chatbot.cog.random.random", return_value=0.5):
+        assert cog._should_respond(message, state) is True
+
+    with patch("nameless.command.chatbot.cog.random.random", return_value=0.9):
+        assert cog._should_respond(message, state) is False

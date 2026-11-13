@@ -45,6 +45,10 @@ class ChatbotService:
         await self._images.close()
         await self._client.close()
 
+    def cached_image_size(self, url: str) -> int | None:
+        """Length of a cached image data URI, or None when it is not cached."""
+        return self._images.cached_size(url)
+
     def _system_prompt(self, bot_name: str) -> str:
         prompt = resolve_system_prompt(self._config, bot_name)
         now = datetime.now(UTC).astimezone()

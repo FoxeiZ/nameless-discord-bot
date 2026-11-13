@@ -343,7 +343,14 @@ async def test_chatbot_history_preview_is_ephemeral_and_shows_context():
 
     embed: discord.Embed = kwargs["embed"]
     assert embed.description is not None
-    assert "[image]" in embed.description
+    assert "[image: preview.png, not cached]" in embed.description
     fields = {field.name: field.value for field in embed.fields}
     assert fields["Buffered Lines"] == "2"
     assert fields["Stored Rows"] == "2"
+    assert fields["Images"] == "1 embedded, 0 collapsed"
+    payload = fields["Payload"]
+    assert payload is not None
+    assert "chars text" in payload
+    assert "1 image(s) not cached" in payload
+    assert embed.footer.text is not None
+    assert "collapsed" in embed.footer.text

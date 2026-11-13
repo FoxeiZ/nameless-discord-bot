@@ -77,6 +77,21 @@ async def test_image_fetcher_returns_none_on_http_error():
 
 
 @pytest.mark.asyncio
+async def test_image_fetcher_reports_cached_size():
+    """The preview asks for payload size; it must not trigger a download."""
+    fetcher, client = _fetcher_with(_response(PNG_BYTES, "image/png"))
+
+    assert fetcher.cached_size("https://cdn.example/a.png") is None
+
+    uri = await fetcher.fetch("https://cdn.example/a.png")
+
+    assert uri is not None
+    assert fetcher.cached_size("https://cdn.example/a.png") == len(uri)
+    client.get.assert_awaited_once()
+    await fetcher.close()
+
+
+@pytest.mark.asyncio
 async def test_image_fetcher_caches_by_url():
     fetcher, client = _fetcher_with(_response(PNG_BYTES, "image/png"))
     first = await fetcher.fetch("https://cdn.example/a.png")
