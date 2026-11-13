@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any, cast
 
 import sqlalchemy as sa
@@ -56,6 +57,11 @@ class ChatbotSettingsRepository(BaseRepository[ChatbotSettings]):
     async def set_require_opt_in(self, guild_id: int, require_opt_in: bool) -> ChatbotSettings:
         settings = await self.get_or_create_settings(guild_id)
         settings.RequireOptIn = require_opt_in
+        return await self._commit_and_refresh(settings)
+
+    async def set_chime_words(self, guild_id: int, chime_words: dict[str, int]) -> ChatbotSettings:
+        settings = await self.get_or_create_settings(guild_id)
+        settings.ChimeWords = json.dumps(chime_words, ensure_ascii=False, sort_keys=True)
         return await self._commit_and_refresh(settings)
 
 

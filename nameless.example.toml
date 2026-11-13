@@ -125,6 +125,8 @@ temperature = 0.7
 # :persona | str: system-prompt preset, one of gremlin | deadpan | dork
 persona = "gremlin"
 chime_in_chance = 0.05
+# :chime_max_chance | float: ceiling for the base chance plus chime-word points, 0.0-1.0
+chime_max_chance = 0.8
 cooldown_seconds = 45
 history_limit = 25
 # :persist_history | bool: store chat lines in the database so context survives restarts

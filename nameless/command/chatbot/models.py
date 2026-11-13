@@ -78,5 +78,6 @@ class GuildChatbotState:
     guild_id: int
     channel_id: int = 0
     trigger_names: list[str] = field(default_factory=list[str])
+    chime_words: dict[str, int] = field(default_factory=dict[str, int])
     is_enabled: bool = True
     require_opt_in: bool = False

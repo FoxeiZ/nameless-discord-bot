@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -54,6 +55,7 @@ async def test_chatbot_settings_lifecycle():
         settings = await chatbot_repo.get_or_create_settings(777)
         assert settings.GuildId == 777
         assert settings.ChannelId == 0
+        assert json.loads(settings.ChimeWords) == {}
 
         # test set_channel
         updated = await chatbot_repo.set_channel(777, 999111)
@@ -72,6 +74,10 @@ async def test_chatbot_settings_lifecycle():
         # test set_require_opt_in
         opt_in_set = await chatbot_repo.set_require_opt_in(777, True)
         assert opt_in_set.RequireOptIn is True
+
+        # chime words round-trip as a JSON object
+        chime = await chatbot_repo.set_chime_words(777, {"what": 5, "huh": 8})
+        assert json.loads(chime.ChimeWords) == {"what": 5, "huh": 8}
 
 
 @pytest.mark.asyncio
@@ -354,3 +360,39 @@ async def test_chatbot_history_preview_is_ephemeral_and_shows_context():
     assert "1 image(s) not cached" in payload
     assert embed.footer.text is not None
     assert "collapsed" in embed.footer.text
+
+
+@pytest.mark.asyncio
+async def test_chatbot_chime_commands_persist_words():
+    bot = MagicMock()
+    bot.config = NamelessConfig()
+    bot.is_owner = AsyncMock(return_value=True)
+    cog = ChatbotCog(bot)
+
+    interaction = MagicMock()
+    interaction.guild_id = 321
+    interaction.user = MagicMock(spec=discord.Member)
+    interaction.user.guild_permissions.manage_guild = True
+    interaction.response.send_message = AsyncMock()
+
+    await cog.chime_add.callback(cog, interaction, "What", 5)
+
+    interaction.response.send_message.assert_awaited_once()
+    assert cog._guild_cache[321].chime_words == {"what": 5}
+
+    async with db.get_session_context() as session:
+        repo = ChatbotSettingsRepository(session)
+        settings = await repo.get_by_guild_id(321)
+        assert settings is not None
+        assert json.loads(settings.ChimeWords) == {"what": 5}
+
+    interaction.response.send_message.reset_mock()
+    await cog.chime_remove.callback(cog, interaction, "what")
+
+    assert cog._guild_cache[321].chime_words == {}
+
+    async with db.get_session_context() as session:
+        repo = ChatbotSettingsRepository(session)
+        settings = await repo.get_by_guild_id(321)
+        assert settings is not None
+        assert json.loads(settings.ChimeWords) == {}

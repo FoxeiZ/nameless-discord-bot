@@ -19,6 +19,7 @@ class ChatbotSettings(BaseUUIDModel, table=True):
     TriggerNames: str = Field(default="nameless", nullable=False)
     IsEnabled: bool = Field(default=True, nullable=False)
     RequireOptIn: bool = Field(default=False, nullable=False)
+    ChimeWords: str = Field(default="{}", nullable=False)
 
     Guild: Optional["Guild"] = Relationship(back_populates="ChatbotSettings")
 

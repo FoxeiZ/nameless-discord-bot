@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import random
 import re
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, cast, override
 
 import discord
 from discord import app_commands
@@ -52,6 +53,11 @@ class ChatbotCog(commands.Cog):
     nickname_group = app_commands.Group(
         name="nickname",
         description="Chatbot trigger nickname configuration",
+        parent=chatbot_group,
+    )
+    chime_group = app_commands.Group(
+        name="chime",
+        description="Words that raise the chance to chime into ambient chatter",
         parent=chatbot_group,
     )
     privacy_group = app_commands.Group(
@@ -174,6 +180,7 @@ class ChatbotCog(commands.Cog):
                     guild_id=guild_id,
                     channel_id=settings.ChannelId,
                     trigger_names=names or list(self.config.chatbot.default_trigger_names),
+                    chime_words=_parse_chime_words(settings.ChimeWords),
                     is_enabled=settings.IsEnabled and settings.ChannelId > 0,
                     require_opt_in=settings.RequireOptIn,
                 )
@@ -299,6 +306,98 @@ class ChatbotCog(commands.Cog):
             await chatbot_repo.set_trigger_names(guild_id, state.trigger_names)
 
         await interaction.response.send_message(f"Removed '{clean_name}' from trigger nicknames.", ephemeral=False)
+
+    @chime_group.command(name="add", description="Add or update a word that raises the ambient chime chance")
+    @app_commands.describe(word="Word or short phrase to watch for", points="Weight from 1 to 100")
+    async def chime_add(self, interaction: discord.Interaction, word: str, points: int) -> None:
+        if not await self._is_admin_or_owner(interaction):
+            await interaction.response.send_message(_NO_PERMISSION_MSG, ephemeral=True)
+            return
+
+        assert interaction.guild_id is not None
+        guild_id = interaction.guild_id
+        clean_word = _normalize_chime_word(word)
+        if len(clean_word) < 2:
+            await interaction.response.send_message("Use a word of at least two characters.", ephemeral=True)
+            return
+        if not 1 <= points <= 100:
+            await interaction.response.send_message("Points must be between 1 and 100.", ephemeral=True)
+            return
+
+        state = await self._get_or_load_guild_state(guild_id)
+        updated = dict(state.chime_words)
+        updated[clean_word] = points
+
+        async with db.get_session_context() as session:
+            guild_repo = GuildRepository(session)
+            await guild_repo.get_or_create(guild_id)
+
+            chatbot_repo = ChatbotSettingsRepository(session)
+            await chatbot_repo.set_chime_words(guild_id, updated)
+
+        state.chime_words = updated
+        chance = self._chime_chance(clean_word, state)
+        await interaction.response.send_message(
+            f"Chime word `{clean_word}` set to {points} point(s); a message containing it now "
+            f"has a {chance:.0%} ambient chance.",
+            ephemeral=False,
+        )
+
+    @chime_group.command(name="remove", description="Remove a chime word")
+    @app_commands.describe(word="Word or short phrase to remove")
+    async def chime_remove(self, interaction: discord.Interaction, word: str) -> None:
+        if not await self._is_admin_or_owner(interaction):
+            await interaction.response.send_message(_NO_PERMISSION_MSG, ephemeral=True)
+            return
+
+        assert interaction.guild_id is not None
+        guild_id = interaction.guild_id
+        clean_word = _normalize_chime_word(word)
+
+        state = await self._get_or_load_guild_state(guild_id)
+        if clean_word not in state.chime_words:
+            await interaction.response.send_message(f"`{clean_word}` is not a chime word.", ephemeral=True)
+            return
+
+        updated = dict(state.chime_words)
+        del updated[clean_word]
+
+        async with db.get_session_context() as session:
+            guild_repo = GuildRepository(session)
+            await guild_repo.get_or_create(guild_id)
+
+            chatbot_repo = ChatbotSettingsRepository(session)
+            await chatbot_repo.set_chime_words(guild_id, updated)
+
+        state.chime_words = updated
+        await interaction.response.send_message(f"Removed `{clean_word}` from chime words.", ephemeral=False)
+
+    @chime_group.command(name="list", description="Show chime words and their ambient chance")
+    async def chime_list(self, interaction: discord.Interaction) -> None:
+        if not await self._is_admin_or_owner(interaction):
+            await interaction.response.send_message(_NO_PERMISSION_MSG, ephemeral=True)
+            return
+
+        assert interaction.guild_id is not None
+        state = await self._get_or_load_guild_state(interaction.guild_id)
+        base = self.config.chatbot.chime_in_chance
+        cap = self.config.chatbot.chime_max_chance
+
+        if not state.chime_words:
+            await interaction.response.send_message(
+                f"No chime words configured. Base chance {base:.0%}, cap {cap:.0%}.",
+                ephemeral=True,
+            )
+            return
+
+        lines = [
+            f"`{word}`: {points} pts -> {self._chime_chance(word, state):.0%}"
+            for word, points in sorted(state.chime_words.items())
+        ]
+        await interaction.response.send_message(
+            f"Base chance {base:.0%}, cap {cap:.0%}.\n" + "\n".join(lines),
+            ephemeral=True,
+        )
 
     @chatbot_group.command(name="status", description="Show current chatbot channel and trigger nicknames")
     async def status(self, interaction: discord.Interaction) -> None:
@@ -525,6 +624,20 @@ class ChatbotCog(commands.Cog):
             repo = ChatbotMessageRepository(session)
             return await repo.count_channel(channel_id)
 
+    def _chime_chance(self, content_lower: str, state: GuildChatbotState) -> float:
+        """Ambient chance: base plus matched chime words, capped by ``chime_max_chance``."""
+        base = min(1.0, max(0.0, self.config.chatbot.chime_in_chance))
+        if not state.chime_words:
+            return base
+
+        points = sum(
+            weight
+            for word, weight in state.chime_words.items()
+            if re.search(rf"\b{re.escape(word)}\b", content_lower)
+        )
+        ceiling = max(base, self.config.chatbot.chime_max_chance)
+        return min(ceiling, base + points / 100)
+
     def _should_respond(self, message: discord.Message, state: GuildChatbotState) -> bool:
         bot_user = self.bot.user
         if not bot_user:
@@ -581,7 +694,7 @@ class ChatbotCog(commands.Cog):
         if now - last_spoke < cooldown:
             return False
 
-        return random.random() < self.config.chatbot.chime_in_chance  # noqa: S311
+        return random.random() < self._chime_chance(content_lower, state)  # noqa: S311
 
     async def _send_chunked_reply(self, message: discord.Message, reply_text: str, is_direct: bool) -> int:
         chunks: list[str] = []
@@ -729,6 +842,35 @@ class ChatbotCog(commands.Cog):
             message.channel.id,
         )
         return cached
+
+
+def _normalize_chime_word(word: str) -> str:
+    """Lowercase and collapse whitespace so stored words match consistently."""
+    return " ".join(word.lower().split())
+
+
+def _parse_chime_words(raw: str) -> dict[str, int]:
+    """Parse the stored JSON word map, ignoring malformed entries."""
+    try:
+        parsed: object = json.loads(raw or "{}")
+    except json.JSONDecodeError:
+        logger.warning("Ignoring malformed chatbot chime words: %r", raw)
+        return {}
+
+    if not isinstance(parsed, dict):
+        logger.warning("Ignoring non-object chatbot chime words: %r", raw)
+        return {}
+
+    words: dict[str, int] = {}
+    for word, points in cast("dict[str, object]", parsed).items():
+        if not isinstance(word, str) or not isinstance(points, int) or isinstance(points, bool):
+            continue
+        if not 1 <= points <= 100:
+            continue
+        clean_word = _normalize_chime_word(word)
+        if len(clean_word) >= 2:
+            words[clean_word] = points
+    return words
 
 
 def _wake_names(bot_user: discord.ClientUser | None, guild: discord.Guild | None) -> set[str]:

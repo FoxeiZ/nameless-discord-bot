@@ -202,6 +202,7 @@ class NamelessChatbotConfig(NamelessCogConfig):
     persona: str = "gremlin"
     system_prompt: str = ""
     chime_in_chance: float = 0.05
+    chime_max_chance: float = Field(default=0.8, ge=0.0, le=1.0)
     cooldown_seconds: int = 45
     history_limit: int = 25
     persist_history: bool = True

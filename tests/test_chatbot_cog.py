@@ -9,7 +9,7 @@ import discord
 import pytest
 from nameless.command.chatbot.cog import ChatbotCog, _context_stats, _format_context_preview
 from nameless.command.chatbot.models import ChatTurn, GuildChatbotState
-from nameless.config import NamelessConfig
+from nameless.config import NamelessChatbotConfig, NamelessConfig
 
 
 @pytest.fixture(autouse=True)
@@ -459,6 +459,17 @@ def _build_cog() -> tuple[MagicMock, ChatbotCog]:
     return bot, cog
 
 
+def _build_chime_cog(*, base: float = 0.2, cap: float = 0.8) -> ChatbotCog:
+    bot = MagicMock()
+    bot.config = NamelessConfig(chatbot=NamelessChatbotConfig(chime_in_chance=base, chime_max_chance=cap))
+    bot_user = MagicMock(spec=discord.ClientUser)
+    bot_user.id = 1000
+    bot_user.name = "huahua"
+    bot_user.display_name = "huahua"
+    bot.user = bot_user
+    return ChatbotCog(bot)
+
+
 def _make_message(
     message_id: int,
     content: str,
@@ -796,4 +807,69 @@ def test_chatbot_cog_configured_trigger_still_rolls():
         assert cog._should_respond(message, state) is True
 
     with patch("nameless.command.chatbot.cog.random.random", return_value=0.9):
+        assert cog._should_respond(message, state) is False
+
+
+def test_chime_chance_sums_matched_words():
+    cog = _build_chime_cog(base=0.2, cap=0.8)
+    state = GuildChatbotState(
+        guild_id=123,
+        channel_id=555,
+        is_enabled=True,
+        chime_words={"what": 5, "huh": 8},
+    )
+
+    assert cog._chime_chance("what huh", state) == pytest.approx(0.33)
+    assert cog._chime_chance("what is this", state) == pytest.approx(0.25)
+    assert cog._chime_chance("something else", state) == pytest.approx(0.2)
+
+
+def test_chime_chance_is_capped_by_config():
+    cog = _build_chime_cog(base=0.2, cap=0.8)
+    sixty = GuildChatbotState(guild_id=123, channel_id=555, chime_words={"what": 60})
+    hundred = GuildChatbotState(guild_id=123, channel_id=555, chime_words={"what": 100})
+
+    assert cog._chime_chance("what", sixty) == pytest.approx(0.8)
+    assert cog._chime_chance("what", hundred) == pytest.approx(0.8)
+
+
+def test_chime_chance_never_suppresses_the_base():
+    cog = _build_chime_cog(base=0.9, cap=0.8)
+    state = GuildChatbotState(guild_id=123, channel_id=555, chime_words={"what": 10})
+
+    assert cog._chime_chance("what", state) == pytest.approx(0.9)
+
+
+def test_chime_word_matches_whole_words_only():
+    cog = _build_chime_cog(base=0.2, cap=0.8)
+    state = GuildChatbotState(guild_id=123, channel_id=555, chime_words={"what": 100})
+
+    assert cog._chime_chance("somewhat confused", state) == pytest.approx(0.2)
+
+
+def test_chime_word_still_respects_cooldown():
+    cog = _build_chime_cog(base=0.2, cap=0.8)
+    state = GuildChatbotState(guild_id=123, channel_id=555, chime_words={"what": 100})
+    message = _make_message(9300, "what is this")
+    cog._last_unsolicited_reply[555] = 1000.0
+
+    with patch("nameless.command.chatbot.cog.time.monotonic", return_value=1010.0):
+        assert cog._should_respond(message, state) is False
+
+
+def test_chime_word_raises_the_ambient_decision():
+    cog = _build_chime_cog(base=0.2, cap=0.8)
+    state = GuildChatbotState(guild_id=123, channel_id=555, chime_words={"what": 40})
+    message = _make_message(9301, "what is this")
+
+    with (
+        patch("nameless.command.chatbot.cog.time.monotonic", return_value=10_000.0),
+        patch("nameless.command.chatbot.cog.random.random", return_value=0.5),
+    ):
+        assert cog._should_respond(message, state) is True
+
+    with (
+        patch("nameless.command.chatbot.cog.time.monotonic", return_value=10_000.0),
+        patch("nameless.command.chatbot.cog.random.random", return_value=0.7),
+    ):
         assert cog._should_respond(message, state) is False
