@@ -507,11 +507,8 @@ class ChatbotCog(commands.Cog):
             now = time.monotonic()
             if now - last_time <= self.config.chatbot.session_timeout_seconds:
                 if message.author.id == active_user_id:
-                    if message.reference and message.reference.resolved:
-                        resolved = message.reference.resolved
-                        if isinstance(resolved, discord.Message) and resolved.author.id != bot_user.id:
-                            self._active_sessions.pop(message.channel.id, None)
-                            return False
+                    # a reply to a human is part of the same conversation and must not
+                    # end the session; only addressing another human does that
                     human_mentions = [m for m in message.mentions if not m.bot and m.id != bot_user.id]
                     if human_mentions:
                         self._active_sessions.pop(message.channel.id, None)

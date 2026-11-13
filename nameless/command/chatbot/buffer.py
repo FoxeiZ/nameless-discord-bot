@@ -1,3 +1,4 @@
+import logging
 from collections import deque
 from collections.abc import Iterable
 from datetime import UTC, datetime
@@ -7,6 +8,8 @@ import discord
 from nameless.command.chatbot.models import CachedMessage, ChatTurn, ContentPart
 
 __all__ = ["ChannelChatBuffer"]
+
+logger = logging.getLogger(__name__)
 
 
 class ChannelChatBuffer:
@@ -52,6 +55,15 @@ class ChannelChatBuffer:
             return None
         if raw_text and self.is_command_message(raw_text):
             return None
+
+        if attachments:
+            logger.debug(
+                "Collected %d image url(s) for message %s in channel %s: %s",
+                len(attachments),
+                message.id,
+                message.channel.id,
+                attachments,
+            )
 
         reply_name: str | None = None
         if message.reference and message.reference.resolved:
@@ -182,10 +194,40 @@ def _merge_content(
 
 
 def _image_urls(message: discord.Message) -> list[str]:
-    """Return the http(s) URLs of image attachments on a message."""
+    """Return direct image URLs from a message's attachments and link embeds.
+
+    Attachments are trusted by their ``image/`` content type. Embeds carry no content
+    type, so their image and thumbnail URLs are gated by file extension to avoid
+    picking up site logos or avatars from link previews.
+    """
     urls: list[str] = []
     for attachment in message.attachments:
         content_type = attachment.content_type or ""
         if content_type.startswith("image/"):
             urls.append(attachment.url)
-    return urls
+
+    for embed in message.embeds:
+        for media in (embed.image, embed.thumbnail):
+            candidate = media.url
+            if candidate and _looks_like_image_url(candidate):
+                urls.append(candidate)
+
+    return _dedupe(urls)
+
+
+_IMAGE_EXTENSIONS = (".gif", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".avif")
+
+
+def _looks_like_image_url(url: str) -> bool:
+    path = url.split("?", maxsplit=1)[0].lower()
+    return path.endswith(_IMAGE_EXTENSIONS)
+
+
+def _dedupe(urls: list[str]) -> list[str]:
+    seen: set[str] = set()
+    result: list[str] = []
+    for url in urls:
+        if url not in seen:
+            seen.add(url)
+            result.append(url)
+    return result

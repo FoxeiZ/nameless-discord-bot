@@ -27,6 +27,9 @@ def make_mock_message(
     is_bot: bool = False,
     reply_to: str | None = None,
     image_urls: list[str] | None = None,
+    embed_image: str | None = None,
+    embed_thumbnail: str | None = None,
+    embed_video: str | None = None,
 ) -> discord.Message:
     msg = MagicMock(spec=discord.Message)
     msg.id = message_id
@@ -46,6 +49,12 @@ def make_mock_message(
         attachment.content_type = "image/gif"
         attachments.append(attachment)
     msg.attachments = attachments
+
+    embed = MagicMock()
+    embed.image.url = embed_image
+    embed.thumbnail.url = embed_thumbnail
+    embed.video.url = embed_video
+    msg.embeds = [embed] if (embed_image or embed_thumbnail or embed_video) else []
 
     if reply_to:
         ref = MagicMock()
@@ -211,3 +220,72 @@ def test_buffer_vision_disabled_ignores_attachments():
     cached = buf.add_message(make_mock_message("text only", channel_id=10, image_urls=["https://cdn.example/a.png"]))
     assert cached is not None
     assert cached.attachment_urls == []
+
+
+def test_buffer_embed_image_becomes_multimodal_turn():
+    """A pasted link whose embed carries an image is seen like an upload."""
+    buf = ChannelChatBuffer(max_length=5)
+    cached = buf.add_message(
+        make_mock_message(
+            "are you able to see this image?",
+            channel_id=10,
+            embed_image="https://cdn.example/preview.png",
+        ),
+    )
+    assert cached is not None
+    assert cached.attachment_urls == ["https://cdn.example/preview.png"]
+
+
+def test_buffer_embed_thumbnail_is_collected():
+    buf = ChannelChatBuffer(max_length=5)
+    cached = buf.add_message(
+        make_mock_message(
+            "",
+            channel_id=10,
+            embed_thumbnail="https://cdn.example/thumb.jpg",
+        ),
+    )
+    assert cached is not None
+    assert cached.attachment_urls == ["https://cdn.example/thumb.jpg"]
+
+
+def test_buffer_embed_dedupes_against_attachment():
+    buf = ChannelChatBuffer(max_length=5)
+    cached = buf.add_message(
+        make_mock_message(
+            "look",
+            channel_id=10,
+            image_urls=["https://cdn.example/same.png"],
+            embed_image="https://cdn.example/same.png",
+        ),
+    )
+    assert cached is not None
+    assert cached.attachment_urls == ["https://cdn.example/same.png"]
+
+
+def test_buffer_ignores_non_image_embed_urls():
+    """A link preview logo or avatar without an image extension is not sent."""
+    buf = ChannelChatBuffer(max_length=5)
+    cached = buf.add_message(
+        make_mock_message(
+            "check this article",
+            channel_id=10,
+            embed_image="https://news.example/favicon",
+            embed_thumbnail="https://news.example/logo",
+        ),
+    )
+    assert cached is not None
+    assert cached.attachment_urls == []
+
+
+def test_buffer_embed_url_with_query_is_still_an_image():
+    buf = ChannelChatBuffer(max_length=5)
+    cached = buf.add_message(
+        make_mock_message(
+            "",
+            channel_id=10,
+            embed_image="https://cdn.example/a.png?format=webp&width=400",
+        ),
+    )
+    assert cached is not None
+    assert cached.attachment_urls == ["https://cdn.example/a.png?format=webp&width=400"]
