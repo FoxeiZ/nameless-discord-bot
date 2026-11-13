@@ -51,14 +51,14 @@ def test_buffer_message_capacity_and_eviction() -> None:
         assert cached is not None
         assert isinstance(cached, CachedMessage)
 
-    history = buffer.get_formatted_history(100)
-    lines = history.splitlines()
+    history = buffer.get_chat_messages(100)
+    lines = [line for turn in history for line in turn["content"].splitlines()]
     assert len(lines) == 3
     assert "message 2" in lines[0]
     assert "message 3" in lines[1]
     assert "message 4" in lines[2]
-    assert "message 0" not in history
-    assert "message 1" not in history
+    assert "message 0" not in "\n".join(lines)
+    assert "message 1" not in "\n".join(lines)
 
 
 def test_buffer_command_message_filtering() -> None:
@@ -77,9 +77,9 @@ def test_buffer_clear() -> None:
     buffer = ChannelChatBuffer(max_messages=5)
     msg = _make_mock_message(content="hello")
     buffer.add_message(msg)
-    assert buffer.get_formatted_history(100) != ""
+    assert buffer.get_chat_messages(100) != []
     buffer.clear(100)
-    assert buffer.get_formatted_history(100) == ""
+    assert buffer.get_chat_messages(100) == []
 
 
 @pytest.mark.asyncio
@@ -93,7 +93,7 @@ async def test_chatbot_service_generate_response_mock() -> None:
     service = ChatbotService(config=config)
 
     # empty history returns None immediately
-    empty_result = await service.generate_response("", "Nameless")
+    empty_result = await service.generate_response([], "Nameless")
     assert empty_result is None
 
     mock_choice = MagicMock()
@@ -101,20 +101,49 @@ async def test_chatbot_service_generate_response_mock() -> None:
     mock_completion = MagicMock()
     mock_completion.choices = [mock_choice]
 
+    history = [{"role": "user", "content": "User: Hi"}]
+
     with patch.object(service.client.chat.completions, "create", new_callable=AsyncMock) as mock_create:
         mock_create.return_value = mock_completion
-        result = await service.generate_response("User: Hi", "Nameless")
+        result = await service.generate_response(history, "Nameless")
         assert result == "Hello there!"
         mock_create.assert_awaited_once()
 
         # silence tokens return None
         mock_choice.message.content = "[SILENT] No comment"
-        silent_result = await service.generate_response("User: random background noise", "Nameless")
+        silent_result = await service.generate_response(history, "Nameless")
         assert silent_result is None
 
         mock_choice.message.content = "[PASS]"
-        pass_result = await service.generate_response("User: pass this", "Nameless")
+        pass_result = await service.generate_response(history, "Nameless")
         assert pass_result is None
+
+
+@pytest.mark.asyncio
+async def test_chatbot_service_suppresses_repeated_reply() -> None:
+    config = NamelessChatbotConfig(
+        base_url="https://fake-endpoint.local/v1",
+        api_key="secret",
+        model="test-model",
+        system_prompt="You are {bot_name}.",
+    )
+    service = ChatbotService(config=config)
+
+    history = [
+        {"role": "user", "content": "Alice: can you see the gif"},
+        {"role": "assistant", "content": "yeah i can read the link, it's just text to me"},
+        {"role": "user", "content": "Alice: really"},
+    ]
+
+    repeated = MagicMock()
+    repeated.choices = [MagicMock()]
+    repeated.choices[0].message.content = "yeah i can read the link, it's just text to me tho"
+
+    with patch.object(service.client.chat.completions, "create", new_callable=AsyncMock, return_value=repeated) as mock_create:
+        result = await service.generate_response(history, "Nameless")
+        # repeats on both the first try and the nudge retry, so nothing is sent
+        assert result is None
+        assert mock_create.await_count == 2
 
 
 @pytest.mark.asyncio

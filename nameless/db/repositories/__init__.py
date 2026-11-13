@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 from nameless.db.repositories.base import BaseRepository
-from nameless.db.repositories.chatbot import ChatbotSettingsRepository
+from nameless.db.repositories.chatbot import (
+    ChatbotMessageRepository,
+    ChatbotSettingsRepository,
+    ChatbotUserPrivacyRepository,
+)
 from nameless.db.repositories.guild import GuildRepository, UserRepository
 
 __all__ = [
     "BaseRepository",
+    "ChatbotMessageRepository",
     "ChatbotSettingsRepository",
+    "ChatbotUserPrivacyRepository",
     "GuildRepository",
     "UserRepository",
 ]

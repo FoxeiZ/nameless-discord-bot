@@ -25,3 +25,4 @@ class GuildChatbotState:
     channel_id: int = 0
     trigger_names: list[str] = field(default_factory=list[str])
     is_enabled: bool = True
+    require_opt_in: bool = False

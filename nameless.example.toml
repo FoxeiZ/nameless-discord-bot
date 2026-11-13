@@ -121,19 +121,22 @@ base_url = "https://logfare.ai/v1"
 api_key = "${CHATBOT_API_KEY}"
 model = "economy/deepseek-v4.1-flash"
 temperature = 0.7
+# :persona | str: system-prompt preset, one of gremlin | deadpan | dork
+persona = "gremlin"
 chime_in_chance = 0.05
 cooldown_seconds = 45
 history_limit = 25
-default_trigger_names = ["nameless", "name"]
+# :persist_history | bool: store chat lines in the database so context survives restarts
+persist_history = true
+# :history_store_limit | int: rows kept per channel in the database
+history_store_limit = 200
+# :session_timeout_seconds | float: how long a follow-up conversation stays active
+session_timeout_seconds = 30.0
+# :repeat_similarity_threshold | float: 0.0-1.0, at or above this ratio a reply is treated as a repeat
+repeat_similarity_threshold = 0.85
+default_trigger_names = ["nameless"]
+# :system_prompt | str: full override; when non-empty it replaces the persona preset
 system_prompt = """
-You are {bot_name}, hanging out in a Discord server with your friends.
-Style & tone:
-- Talk like a real, casual friend in group chat. Frequent lowercase, dry humor, sarcasm, light banter.
-- NEVER sound like a customer service rep or AI bot (never say "Certainly!", "I'm happy to help!", "As an AI...").
-- Output length rule:
-  * For casual banter or small talk: Keep it punchy (1 to 2 sentences max).
-  * For technical questions, advice, or explanations: Give clear, helpful explanations without becoming stiff or textbook-like.
-- If you are evaluating ambient chatter and you have nothing natural or funny to add, respond ONLY with: [SILENT].
 """
 
 # Honeypot channel moderation settings

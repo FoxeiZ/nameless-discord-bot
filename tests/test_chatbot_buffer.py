@@ -3,6 +3,7 @@ from unittest.mock import MagicMock
 
 import discord
 from nameless.command.chatbot.buffer import ChannelChatBuffer
+from nameless.command.chatbot.models import CachedMessage
 
 
 def make_mock_message(
@@ -56,9 +57,21 @@ def test_buffer_add_and_format():
     buf.add_message(msg1)
     buf.add_message(msg2)
 
-    history = buf.get_formatted_history(10)
-    assert "Alice: hey what is up" in history
-    assert "Bob (replying to Alice): not much, you?" in history
+    history = buf.get_chat_messages(10)
+    assert len(history) == 1
+    assert history[0]["role"] == "user"
+    assert "Alice: hey what is up" in history[0]["content"]
+    assert "Bob (replying to Alice): not much, you?" in history[0]["content"]
+
+
+def test_buffer_bot_message_becomes_assistant_turn():
+    buf = ChannelChatBuffer(max_length=5)
+    buf.add_message(make_mock_message("hello bot", channel_id=10, author_name="Alice"))
+    buf.add_bot_message(10, "Nameless", "hey, what's up")
+
+    history = buf.get_chat_messages(10)
+    assert [turn["role"] for turn in history] == ["user", "assistant"]
+    assert history[1]["content"] == "hey, what's up"
 
 
 def test_buffer_sliding_window():
@@ -71,10 +84,11 @@ def test_buffer_sliding_window():
     buf.add_message(m2)
     buf.add_message(m3)
 
-    history = buf.get_formatted_history(10)
-    assert "msg 1" not in history
-    assert "msg 2" in history
-    assert "msg 3" in history
+    history = buf.get_chat_messages(10)
+    content = "\n".join(turn["content"] for turn in history)
+    assert "msg 1" not in content
+    assert "msg 2" in content
+    assert "msg 3" in content
 
 
 def test_command_skipped_from_buffer():
@@ -87,4 +101,50 @@ def test_command_skipped_from_buffer():
 
     assert res1 is not None
     assert res2 is None
-    assert "?play song" not in buf.get_formatted_history(10)
+    content = "\n".join(turn["content"] for turn in buf.get_chat_messages(10))
+    assert "?play song" not in content
+
+
+def test_buffer_hydrate_seeds_history():
+    buf = ChannelChatBuffer(max_length=5)
+    buf.hydrate(
+        10,
+        [
+            CachedMessage(message_id=1, author_id=1, author_name="Alice", content="hi", timestamp=datetime.now(UTC)),
+            CachedMessage(
+                message_id=2, author_id=2, author_name="Nameless", content="yo", timestamp=datetime.now(UTC), is_bot=True
+            ),
+        ],
+    )
+
+    history = buf.get_chat_messages(10)
+    assert [turn["role"] for turn in history] == ["user", "assistant"]
+    assert "Alice: hi" in history[0]["content"]
+
+
+def test_buffer_hydrate_respects_max_length():
+    buf = ChannelChatBuffer(max_length=2)
+    buf.hydrate(
+        10,
+        [
+            CachedMessage(
+                message_id=i, author_id=1, author_name="A", content=f"m{i}", timestamp=datetime.now(UTC)
+            )
+            for i in range(5)
+        ],
+    )
+    content = "\n".join(turn["content"] for turn in buf.get_chat_messages(10))
+    assert "m3" in content
+    assert "m4" in content
+    assert "m0" not in content
+
+
+def test_buffer_remove_user():
+    buf = ChannelChatBuffer(max_length=5)
+    buf.add_message(make_mock_message("from alice", channel_id=10, author_id=1, author_name="Alice"))
+    buf.add_message(make_mock_message("from bob", channel_id=10, author_id=2, author_name="Bob"))
+
+    buf.remove_user(10, 1)
+    content = "\n".join(turn["content"] for turn in buf.get_chat_messages(10))
+    assert "from alice" not in content
+    assert "from bob" in content

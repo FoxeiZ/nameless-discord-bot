@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
-from sqlmodel import select
+import sqlalchemy as sa
+from sqlmodel import col, select
 
-from nameless.db.models.chatbot import ChatbotSettings
+from nameless.db.models.chatbot import ChatbotMessage, ChatbotSettings, ChatbotUserPrivacy
 from nameless.db.repositories.base import BaseRepository
 
 if TYPE_CHECKING:
@@ -51,3 +52,89 @@ class ChatbotSettingsRepository(BaseRepository[ChatbotSettings]):
         settings = await self.get_or_create_settings(guild_id)
         settings.TriggerNames = ",".join(trigger_names)
         return await self._commit_and_refresh(settings)
+
+    async def set_require_opt_in(self, guild_id: int, require_opt_in: bool) -> ChatbotSettings:
+        settings = await self.get_or_create_settings(guild_id)
+        settings.RequireOptIn = require_opt_in
+        return await self._commit_and_refresh(settings)
+
+
+class ChatbotUserPrivacyRepository(BaseRepository[ChatbotUserPrivacy]):
+    def __init__(self, session: AsyncSession) -> None:
+        super().__init__(session, ChatbotUserPrivacy)
+
+    async def get_by_user_id(self, user_id: int) -> ChatbotUserPrivacy | None:
+        return await self.get_by_id(user_id)
+
+    async def set_user_opt_in(self, user_id: int, is_opted_in: bool) -> ChatbotUserPrivacy:
+        privacy = await self.get_by_id(user_id)
+        if privacy is None:
+            privacy = ChatbotUserPrivacy(Id=user_id, IsOptedIn=is_opted_in)
+            await self.create(privacy)
+        else:
+            privacy.IsOptedIn = is_opted_in
+            self.session.add(privacy)
+            await self.session.commit()
+            await self.session.refresh(privacy)
+        return privacy
+
+    async def reset_user_privacy(self, user_id: int) -> bool:
+        return await self.delete(user_id)
+
+
+class ChatbotMessageRepository(BaseRepository[ChatbotMessage]):
+    """Persisted chat lines that survive a restart."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        super().__init__(session, ChatbotMessage)
+
+    async def add(self, message: ChatbotMessage) -> ChatbotMessage:
+        """Insert a message, skipping one whose id is already stored."""
+        existing = await self.get_by_id(message.Id)
+        if existing is not None:
+            return existing
+        return await self.create(message)
+
+    async def get_recent(self, channel_id: int, limit: int) -> list[ChatbotMessage]:
+        """Return the newest ``limit`` messages for a channel, oldest first."""
+        stmt = (
+            select(ChatbotMessage)
+            .where(col(ChatbotMessage.ChannelId) == channel_id)
+            .order_by(col(ChatbotMessage.Id).desc())
+            .limit(limit)
+        )
+        result = await self.session.execute(stmt)
+        rows = list(result.scalars().all())
+        rows.reverse()
+        return rows
+
+    async def prune(self, channel_id: int, keep: int) -> None:
+        """Delete all but the newest ``keep`` messages for a channel."""
+        keep_stmt = (
+            select(ChatbotMessage.Id)
+            .where(col(ChatbotMessage.ChannelId) == channel_id)
+            .order_by(col(ChatbotMessage.Id).desc())
+            .limit(keep)
+        )
+        keep_result = await self.session.execute(keep_stmt)
+        keep_ids = list(keep_result.scalars().all())
+
+        stmt = sa.delete(ChatbotMessage).where(col(ChatbotMessage.ChannelId) == channel_id)
+        if keep_ids:
+            stmt = stmt.where(col(ChatbotMessage.Id).not_in(keep_ids))
+        await self.session.execute(stmt)
+        await self.session.commit()
+
+    async def clear_channel(self, channel_id: int) -> int:
+        """Delete every stored message for a channel. Returns the rows removed."""
+        stmt = sa.delete(ChatbotMessage).where(col(ChatbotMessage.ChannelId) == channel_id)
+        result = await self.session.execute(stmt)
+        await self.session.commit()
+        return cast("sa.CursorResult[Any]", result).rowcount
+
+    async def clear_user(self, user_id: int) -> int:
+        """Delete every stored message authored by a user. Returns the rows removed."""
+        stmt = sa.delete(ChatbotMessage).where(col(ChatbotMessage.AuthorId) == user_id)
+        result = await self.session.execute(stmt)
+        await self.session.commit()
+        return cast("sa.CursorResult[Any]", result).rowcount
