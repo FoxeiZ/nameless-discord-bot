@@ -136,11 +136,6 @@ Style & tone:
 - If you are evaluating ambient chatter and you have nothing natural or funny to add, respond ONLY with: [SILENT].
 """
 
-# Cross-guild chat relay settings
-# :enabled | bool: Whether cross-guild chat relay is enabled
-[crossover]
-enabled = true
-
 # Honeypot channel moderation settings
 # :enabled | bool: Whether the honeypot moderation system is enabled
 [honeypot]

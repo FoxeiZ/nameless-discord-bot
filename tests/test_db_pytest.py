@@ -8,7 +8,7 @@ import pytest
 from nameless.db import db
 from nameless.db.crud import bulk_create, bulk_update, create, delete, get_by_pk, update
 from nameless.db.migrations import upgrade_to_head
-from nameless.db.models import CrossChatConnection, CrossChatMessage, CrossChatRoom, Guild, User
+from nameless.db.models import ChatbotSettings, Guild, User
 from sqlmodel import select
 
 if TYPE_CHECKING:
@@ -126,42 +126,32 @@ async def test_user_crud(session: AsyncSession) -> None:
 
 
 @pytest.mark.asyncio
-async def test_crosschat_relationships(session: AsyncSession) -> None:
+async def test_guild_relationship_resolution(session: AsyncSession) -> None:
+    """The guild relationship must still map after the crossover models were removed.
+
+    Relationship resolution is what breaks when a model declares ``back_populates``
+    against a type that no longer exists, so this exercises the surviving pair.
+    """
     guild = Guild(Id=999888777)
     await create(session, guild)
 
-    room = CrossChatRoom(GuildId=999888777, ChannelId=111111111, IsPublic=True)
-    created_room = await create(session, room)
-    room_uuid = created_room.UUID
-
-    connection = CrossChatConnection(
-        SourceGuildId=999888777,
-        SourceChannelId=222222222,
-        TargetGuildId=999888777,
-        TargetChannelId=111111111,
-        RoomId=room_uuid,
+    settings = ChatbotSettings(
+        GuildId=999888777,
+        ChannelId=111111111,
+        TriggerNames="nameless",
+        IsEnabled=True,
     )
-    created_connection = await create(session, connection)
-    connection_uuid = created_connection.UUID
-
-    message = CrossChatMessage(
-        ConnectionId=connection_uuid,
-        OriginMessageId=123456789,
-        ClonedMessageId=987654321,
-    )
-    created_message = await create(session, message)
+    created_settings = await create(session, settings)
 
     async with db.get_session_context() as verify_session:
-        stmt = select(CrossChatConnection).where(connection_uuid == CrossChatConnection.UUID)
+        stmt = select(ChatbotSettings).where(ChatbotSettings.UUID == created_settings.UUID)
         result = await verify_session.execute(stmt)
-        fetched_connection = result.scalars().one_or_none()
-        assert fetched_connection is not None
-        assert fetched_connection.RoomId == room_uuid
+        fetched = result.scalars().one_or_none()
+        assert fetched is not None
+        assert fetched.GuildId == 999888777
 
     async with db.get_session_context() as cleanup_session:
-        await delete(cleanup_session, CrossChatMessage, created_message.Id)
-        await delete(cleanup_session, CrossChatConnection, created_connection.Id)
-        await delete(cleanup_session, CrossChatRoom, created_room.Id)
+        await delete(cleanup_session, ChatbotSettings, created_settings.Id)
         await delete(cleanup_session, Guild, 999888777)
 
 

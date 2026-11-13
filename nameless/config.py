@@ -234,7 +234,6 @@ class NamelessConfig(NamelessBaseModel):
     music_downloader: NamelessMusicDownloaderConfig = Field(default_factory=NamelessMusicDownloaderConfig)
     chatbot: NamelessChatbotConfig = Field(default_factory=NamelessChatbotConfig)
     music: NamelessMusicConfig = Field(default_factory=NamelessMusicConfig)
-    crossover: NamelessToggleConfig = Field(default_factory=NamelessToggleConfig)
     honeypot: NamelessToggleConfig = Field(default_factory=NamelessToggleConfig)
     general: NamelessToggleConfig = Field(default_factory=NamelessToggleConfig)
     owner: NamelessToggleConfig = Field(default_factory=NamelessToggleConfig)

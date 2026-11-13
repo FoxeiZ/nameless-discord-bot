@@ -1,4 +1,3 @@
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
@@ -7,40 +6,7 @@ from discord import app_commands
 from discord.ext import commands
 from nameless.command.music.exceptions import MusicError
 from nameless.config import NamelessConfig
-from nameless.custom.cache import NamelessKeyCache
 from nameless.nameless import Nameless
-
-
-@pytest.mark.asyncio
-async def test_key_cache_async_lifecycle(tmp_path: Path) -> None:
-    cache_file = tmp_path / "test.cache"
-    cache = NamelessKeyCache(cache_path=cache_file)
-
-    # populate cold cache creates file
-    await cache.async_populate_from_persistence()
-    assert cache_file.exists()
-    assert cache.cache == {}
-
-    # add keys and yank to persistence
-    cache.set_key("key1")
-    cache.set_key("key2")
-    assert cache.get_key("key1") is True
-    assert cache.get_key("key3") is False
-
-    await cache.async_yank_to_persistence()
-
-    # read back in fresh instance
-    new_cache = NamelessKeyCache(cache_path=cache_file)
-    await new_cache.async_populate_from_persistence()
-    assert new_cache.get_key("key1") is True
-    assert new_cache.get_key("key2") is True
-    assert new_cache.get_key("key3") is False
-
-    # test invalidation
-    new_cache.invalidate_key("key1")
-    assert new_cache.get_key("key1") is False
-    # invalidating non-existent key should not raise
-    new_cache.invalidate_key("nonexistent")
 
 
 @pytest.mark.asyncio

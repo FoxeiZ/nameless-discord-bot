@@ -1,9 +1,10 @@
-"""repair existing database: add missing indexes, drop orphan table
+"""repair existing database: add missing indexes, drop orphan tables
 
 The baseline revision describes the full schema, so a fresh database is correct
-immediately. A database created before the baseline is missing the indexes that
-``create_all`` could not add to existing tables, and still carries a
-``usersettings`` table left over from the Prisma era.
+immediately. A database created before the baseline is missing the index that
+``create_all`` could not add to an existing table, and still carries tables that no
+model declares: ``usersettings`` from the Prisma era, and the three ``crosschat*``
+tables left behind when the crossover cog was removed.
 
 Revision ID: b3f1c2a94d07
 Revises: 8cc23889a4b4
@@ -28,17 +29,19 @@ depends_on: str | Sequence[str] | None = None
 
 # indexes declared on the models that pre-existing tables do not have
 MISSING_INDEXES: list[tuple[str, str, list[str]]] = [
-    ("crosschatmessage", "ix_crosschatmessage_ClonedMessageId", ["ClonedMessageId"]),
-    ("crosschatmessage", "ix_crosschatmessage_ConnectionId", ["ConnectionId"]),
-    ("crosschatmessage", "ix_crosschatmessage_OriginMessageId", ["OriginMessageId"]),
-    ("crosschatconnection", "ix_crosschatconnection_RoomId", ["RoomId"]),
-    ("crosschatconnection", "ix_crosschatconnection_SourceChannelId", ["SourceChannelId"]),
-    ("crosschatconnection", "ix_crosschatconnection_SourceGuildId", ["SourceGuildId"]),
     ("chatbotsettings", "ix_chatbotsettings_GuildId", ["GuildId"]),
 ]
 
-# tables that exist in older databases but have no model any more
-ORPHAN_TABLES: list[str] = ["usersettings"]
+# tables that exist in older databases but have no model any more.
+# children first: crosschatmessage references crosschatconnection, which references
+# crosschatroom. SQLite does not enforce foreign keys by default, so the order is not
+# required today, but a drop that depends on enforcement being off is a latent trap.
+ORPHAN_TABLES: list[str] = [
+    "crosschatmessage",
+    "crosschatconnection",
+    "crosschatroom",
+    "usersettings",
+]
 
 
 def _existing_indexes(table: str) -> set[str]:
@@ -70,9 +73,10 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Reverse the repair.
 
-    The dropped table is intentionally not recreated: its original shape came from
-    a Prisma schema that no longer exists in the repository, so inventing one here
-    would be fabricating a migration history that never happened.
+    The dropped tables are intentionally not recreated: ``usersettings`` came from a
+    Prisma schema that no longer exists, and the ``crosschat*`` tables belonged to a
+    removed cog. Inventing shapes for either would fabricate a migration history that
+    never happened.
     """
     for table, index_name, _ in reversed(MISSING_INDEXES):
         if index_name in _existing_indexes(table):

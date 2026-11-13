@@ -14,7 +14,6 @@ from discord.ext import commands
 import nameless.command
 from nameless.command.music.exceptions import MusicError
 from nameless.config import NamelessConfig, nameless_config
-from nameless.custom.cache import nameless_cache
 from nameless.db import db
 from nameless.db.migrations import upgrade_to_head
 
@@ -53,7 +52,6 @@ class Nameless(commands.Bot):
         db_url: str | None = self.config.database.url
         await db.init(database_url=db_url, echo=self.config.database.echo)
         await upgrade_to_head(db_url)
-        await nameless_cache.async_populate_from_persistence()
         await self._register_commands()
 
         logging.info("Syncing commands.")
@@ -199,11 +197,6 @@ class Nameless(commands.Bot):
             await db.dispose()
         except Exception:
             logging.exception("Error while disposing database engine")
-
-        try:
-            await nameless_cache.async_yank_to_persistence()
-        except Exception:
-            logging.exception("Error while saving cache to persistence")
 
         await super().close()
 

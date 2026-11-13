@@ -123,7 +123,6 @@ async def test_setup_hook_syncs_dev_guilds_when_dev_enabled() -> None:
     with (
         patch("nameless.nameless.db.init", new_callable=AsyncMock) as mock_db_init,
         patch("nameless.nameless.upgrade_to_head", new_callable=AsyncMock),
-        patch("nameless.nameless.nameless_cache.async_populate_from_persistence", new_callable=AsyncMock),
         patch.object(bot, "_register_commands", new_callable=AsyncMock),
     ):
         await bot.setup_hook()
@@ -145,7 +144,6 @@ async def test_setup_hook_skips_tree_sync_in_production() -> None:
     with (
         patch("nameless.nameless.db.init", new_callable=AsyncMock),
         patch("nameless.nameless.upgrade_to_head", new_callable=AsyncMock),
-        patch("nameless.nameless.nameless_cache.async_populate_from_persistence", new_callable=AsyncMock),
         patch.object(bot, "_register_commands", new_callable=AsyncMock),
     ):
         await bot.setup_hook()
@@ -160,12 +158,10 @@ async def test_nameless_close_sets_shutdown_flag() -> None:
 
     with (
         patch("nameless.nameless.db.dispose", new_callable=AsyncMock) as mock_dispose,
-        patch("nameless.nameless.nameless_cache.async_yank_to_persistence", new_callable=AsyncMock) as mock_cache,
         patch("discord.ext.commands.Bot.close", new_callable=AsyncMock) as mock_super_close,
     ):
         await bot.close()
 
         assert bot.is_shutting_down is True
         mock_dispose.assert_awaited_once()
-        mock_cache.assert_awaited_once()
         mock_super_close.assert_awaited_once()

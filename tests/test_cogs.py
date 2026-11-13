@@ -5,14 +5,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from nameless.command.chatbot.cog import ChatbotCog
-from nameless.command.crossover import CrossOverCommand
 from nameless.command.music import MusicCommands
 from nameless.command.music.service import LavalinkService
 from nameless.command.music_downloader import MusicDownloaderCommand
 from nameless.config import (
     LavalinkHostSettings,
     NamelessChatbotConfig,
-    NamelessCommands,
     NamelessConfig,
     NamelessDevConfig,
     NamelessMusicConfig,
@@ -63,7 +61,6 @@ async def test_register_commands_loads_jishaku_in_dev_mode() -> None:
         dev=NamelessDevConfig(enabled=True),
         music=NamelessMusicConfig(enabled=False),
         music_downloader=NamelessMusicDownloaderConfig(enabled=False),
-        crossover=NamelessToggleConfig(enabled=False),
         honeypot=NamelessToggleConfig(enabled=False),
     )
     bot = _create_mock_bot(cfg)
@@ -136,15 +133,6 @@ def test_music_downloader_cog_dependency_injection() -> None:
     cog = MusicDownloaderCommand(bot)
     assert cog.config.music_downloader.link_conversion is False
     assert cog.config.music_downloader.max_playlist_items == 12
-
-
-def test_crossover_cog_uses_injected_prefixes() -> None:
-    cmd_cfg = NamelessCommands(prefixes=["custom."])
-    cfg = NamelessConfig(command=cmd_cfg)
-    bot = _create_mock_bot(cfg)
-
-    cog = CrossOverCommand(bot)
-    assert cog.bot.config.command.prefixes == {"custom."}
 
 
 @pytest.mark.asyncio

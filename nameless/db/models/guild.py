@@ -8,7 +8,6 @@ from nameless.db.base import BaseModel
 
 if TYPE_CHECKING:
     from nameless.db.models.chatbot import ChatbotSettings
-    from nameless.db.models.crossover import CrossChatConnection, CrossChatRoom
     from nameless.db.models.music import PlayerSettings
 
 
@@ -17,8 +16,6 @@ class Guild(BaseModel, table=True):
 
     HoneypotChannelId: int = Field(default=0, nullable=False)
 
-    HostedChats: list["CrossChatRoom"] = Relationship(back_populates="Guild")
-    ConnectedChats: list["CrossChatConnection"] = Relationship(back_populates="Guild")
     PlayerSettings: Optional["PlayerSettings"] = Relationship(
         back_populates="Guild", sa_relationship_kwargs={"uselist": False}
     )

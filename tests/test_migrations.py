@@ -1,10 +1,12 @@
 """Schema drift guard.
 
 ``create_all`` could not add an index to a table that already existed, so the
-indexes declared in ``models.py`` were present on fresh databases and absent on
-the shipped one. These tests run the real migration chain and then compare the
-resulting schema against the models, which is the only check that catches that
-class of drift.
+indexes declared in the models were present on fresh databases and absent on the
+shipped one. These tests run the real migration chain and then compare the resulting
+schema against the models, which is the only check that catches that class of drift.
+
+Table, column and index parity are each derived from ``metadata.tables``, so adding or
+removing a model updates what they check without editing this file.
 """
 
 from __future__ import annotations
@@ -21,16 +23,6 @@ from nameless.db.migrations import build_config, upgrade_to_head
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
     from pathlib import Path
-
-# indexes declared on the models that the shipped database was missing
-REQUIRED_INDEXES: list[tuple[str, str]] = [
-    ("crosschatmessage", "ix_crosschatmessage_OriginMessageId"),
-    ("crosschatmessage", "ix_crosschatmessage_ClonedMessageId"),
-    ("crosschatmessage", "ix_crosschatmessage_ConnectionId"),
-    ("crosschatconnection", "ix_crosschatconnection_SourceGuildId"),
-    ("crosschatconnection", "ix_crosschatconnection_SourceChannelId"),
-    ("crosschatconnection", "ix_crosschatconnection_RoomId"),
-]
 
 
 @pytest.fixture(scope="module")
@@ -57,13 +49,6 @@ def _stamp_and_upgrade(url: str, revision: str) -> None:
     config = build_config(url)
     command.stamp(config, revision)
     command.upgrade(config, "head")
-
-
-def test_required_indexes_exist_after_migration(migrated_db_path: Path) -> None:
-    inspector = _inspect(migrated_db_path)
-    for table, index_name in REQUIRED_INDEXES:
-        existing = {index["name"] for index in inspector.get_indexes(table)}
-        assert index_name in existing, f"{table} is missing {index_name}"
 
 
 def test_orphan_usersettings_table_is_gone(migrated_db_path: Path) -> None:
@@ -97,7 +82,32 @@ def test_database_columns_match_models_exactly(migrated_db_path: Path) -> None:
     assert not mismatches, "\n".join(mismatches)
 
 
-# the pre-Alembic schema: no secondary indexes, plus the orphan usersettings table
+def test_database_indexes_match_models_exactly(migrated_db_path: Path) -> None:
+    """Derived index parity, so an index cannot exist in the models and not the database.
+
+    The previous form of this check was a hardcoded list of the indexes the shipped
+    database was missing. That list was the only index coverage there was, and it went
+    vacuous the moment those tables were removed, so it is expressed as an invariant
+    instead.
+    """
+    inspector = _inspect(migrated_db_path)
+    mismatches: list[str] = []
+
+    for table_name, table in metadata.tables.items():
+        live = {index["name"] for index in inspector.get_indexes(table_name)}
+        model = {index.name for index in table.indexes}
+        if live != model:
+            mismatches.append(
+                f"{table_name}: only in database {sorted(live - model)}, only in models {sorted(model - live)}"
+            )
+
+    assert not mismatches, "\n".join(mismatches)
+
+
+# the pre-Alembic schema: no secondary indexes, an orphan usersettings table, and the
+# three crosschat tables that the removed crossover cog used to declare. Frozen on
+# purpose: this is a snapshot of what a shipped database looked like, so it must not be
+# updated to match the current models.
 LEGACY_SCHEMA_STATEMENTS: list[str] = [
     "CREATE TABLE guild (Id INTEGER NOT NULL, HoneypotChannelId INTEGER NOT NULL, PRIMARY KEY (Id))",
     "CREATE TABLE user (Id INTEGER NOT NULL, MaimaiFriendCode INTEGER NOT NULL, PRIMARY KEY (Id))",
@@ -137,7 +147,12 @@ LEGACY_SCHEMA_STATEMENTS: list[str] = [
 
 
 def test_repair_migration_upgrades_a_legacy_database(tmp_path: Path) -> None:
-    """Reproduce the shipped-database state and prove the repair migration fixes it."""
+    """Reproduce the shipped-database state and prove the repair migration fixes it.
+
+    This is the only test that exercises the legacy-cleanup path. It asserts two
+    repairs at once: the missing index is added, and both generations of orphan table
+    are dropped, without touching the rows that belong to live models.
+    """
     legacy_path = tmp_path / "legacy.db"
 
     engine = sa.create_engine(f"sqlite:///{legacy_path}")
@@ -151,11 +166,15 @@ def test_repair_migration_upgrades_a_legacy_database(tmp_path: Path) -> None:
     _stamp_and_upgrade(f"sqlite+aiosqlite:///{legacy_path}", "8cc23889a4b4")
 
     inspector = _inspect(legacy_path)
-    for table, index_name in REQUIRED_INDEXES:
-        existing = {index["name"] for index in inspector.get_indexes(table)}
-        assert index_name in existing, f"repair migration did not add {index_name} to {table}"
+    live_tables = set(inspector.get_table_names())
 
-    assert "usersettings" not in set(inspector.get_table_names())
+    # the orphan tables are dropped: usersettings from the Prisma era, and the three
+    # tables the crossover cog left behind
+    for orphan in ("usersettings", "crosschatroom", "crosschatconnection", "crosschatmessage"):
+        assert orphan not in live_tables, f"repair migration did not drop {orphan}"
+
+    # the surviving index is what replaced the six hardcoded crossover entries
+    assert "ix_chatbotsettings_GuildId" in {index["name"] for index in inspector.get_indexes("chatbotsettings")}
 
     # data must survive the repair
     engine = sa.create_engine(f"sqlite:///{legacy_path}")
