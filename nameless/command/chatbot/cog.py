@@ -90,8 +90,8 @@ class ChatbotCog(commands.Cog):
 
     @override
     async def cog_unload(self) -> None:
-        if hasattr(self, "service") and hasattr(self.service, "client"):
-            await self.service.client.close()
+        if hasattr(self, "service"):
+            await self.service.close()
 
     async def _hydrate_channel(self, channel_id: int) -> None:
         """Load persisted history into the buffer once per process per channel."""
@@ -785,10 +785,14 @@ class ChatbotCog(commands.Cog):
         self._active_sessions[message.channel.id] = (message.author.id, time.monotonic())
 
         async with message.channel.typing():
-            reply_text = await self.service.generate_response(chat_history, bot_name)
-            if not reply_text:
+            reply = await self.service.generate_response(chat_history, bot_name)
+            if reply is None:
                 return
 
+            if reply.interim and self.config.chatbot.tools.announce_tools:
+                await message.channel.send(reply.interim)
+
+            reply_text = reply.text
             delay = min(max(len(reply_text) * 0.02, 0.6), 2.5)
             await asyncio.sleep(delay)
 

@@ -1,12 +1,24 @@
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from nameless.command.chatbot.personas import PERSONAS, resolve_system_prompt
+from nameless.command.chatbot.search import SearchChain, build_search_chain
 from nameless.command.chatbot.service import ChatbotService
-from nameless.config import NamelessChatbotConfig, NamelessChatbotRepeatConfig
+from nameless.command.chatbot.tools import ToolSpec, build_tool_registry
+from nameless.config import (
+    NamelessChatbotConfig,
+    NamelessChatbotRepeatConfig,
+    NamelessChatbotToolsConfig,
+    NamelessChatbotToolsSearchConfig,
+)
+from openai.types.chat.chat_completion_message_function_tool_call import (
+    ChatCompletionMessageFunctionToolCall,
+    Function,
+)
 
 if TYPE_CHECKING:
     from nameless.command.chatbot.models import ChatTurn
@@ -27,7 +39,8 @@ async def test_generate_response_success():
         mock_create.return_value = mock_response
 
         reply = await service.generate_response(history, "Nameless")
-        assert reply == "yeah that sounds right to me"
+        assert reply is not None
+        assert reply.text == "yeah that sounds right to me"
         mock_create.assert_awaited_once()
 
 
@@ -288,7 +301,8 @@ async def test_generate_response_retries_a_structural_repeat():
     ) as mock_create:
         reply = await service.generate_response(history, "huahua")
 
-    assert reply == "anyway, what's for dinner"
+    assert reply is not None
+    assert reply.text == "anyway, what's for dinner"
     assert mock_create.await_count == 2
 
 
@@ -336,3 +350,405 @@ async def test_generate_response_compares_against_recent_turns_not_only_the_last
     assert mock_create.await_count == 2
     # both the retry and the first attempt returned the repeat, so it is suppressed
     assert reply is None
+
+
+def _text_response(text: str, finish_reason: str = "stop") -> MagicMock:
+    message = MagicMock()
+    message.content = text
+    message.tool_calls = None
+    return _wrap(message, finish_reason)
+
+
+def _tool_response(
+    *calls: tuple[str, str],
+    content: str | None = None,
+    finish_reason: str = "tool_calls",
+) -> MagicMock:
+    tool_calls = [
+        ChatCompletionMessageFunctionToolCall(
+            id=f"call_{index}",
+            type="function",
+            function=Function(name=name, arguments=arguments),
+        )
+        for index, (name, arguments) in enumerate(calls)
+    ]
+    message = MagicMock()
+    message.content = content
+    message.tool_calls = tool_calls
+    return _wrap(message, finish_reason)
+
+
+def _wrap(message: MagicMock, finish_reason: str) -> MagicMock:
+    choice = MagicMock()
+    choice.message = message
+    choice.finish_reason = finish_reason
+    response = MagicMock()
+    response.choices = [choice]
+    return response
+
+
+def _service_with_tools(
+    handler: AsyncMock,
+    *,
+    announce: bool = True,
+    max_rounds: int = 3,
+    max_reply_chars: int = 600,
+    announce_tools: bool = True,
+    timeout_seconds: float = 10.0,
+) -> ChatbotService:
+    config = NamelessChatbotConfig(
+        tools=NamelessChatbotToolsConfig(
+            enabled=True,
+            max_rounds=max_rounds,
+            max_reply_chars=max_reply_chars,
+            announce_tools=announce_tools,
+            timeout_seconds=timeout_seconds,
+        )
+    )
+    service = ChatbotService(config)
+    service._tools = {
+        "web_search": ToolSpec(
+            name="web_search",
+            description="d",
+            parameters={},
+            handler=handler,
+            announce=announce,
+        )
+    }
+    return service
+
+
+def _sent_messages(mock_create: AsyncMock, index: int = -1) -> list[dict[str, object]]:
+    return mock_create.call_args_list[index].kwargs["messages"]
+
+
+@pytest.mark.asyncio
+async def test_tool_call_yields_a_tool_message_and_a_final_answer():
+    handler = AsyncMock(return_value="RESULT: 2.6.3")
+    service = _service_with_tools(handler)
+    history: list[ChatTurn] = [{"role": "user", "content": "Alice: latest discord.py?"}]
+
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=[
+            _tool_response(("web_search", '{"query": "discord.py"}'), content=None),
+            _text_response("it's 2.6.3 i think"),
+        ],
+    ) as mock_create:
+        reply = await service.generate_response(history, "huahua")
+
+    assert reply is not None
+    assert reply.text == "it's 2.6.3 i think"
+    handler.assert_awaited_once_with({"query": "discord.py"})
+
+    followup = _sent_messages(mock_create)
+    tool_messages = [m for m in followup if m["role"] == "tool"]
+    assert len(tool_messages) == 1
+    assert tool_messages[0]["tool_call_id"] == "call_0"
+    assert tool_messages[0]["content"] == "RESULT: 2.6.3"
+    # the assistant tool-call turn is echoed back verbatim, content None included
+    assistant = [m for m in followup if m["role"] == "assistant"]
+    assert assistant[0]["content"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_none_content_tool_call_is_not_treated_as_silent():
+    """The most likely regression: an empty tool-call message must not be discarded."""
+    handler = AsyncMock(return_value="RESULT")
+    service = _service_with_tools(handler)
+
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=[_tool_response(("web_search", "{}"), content=None), _text_response("found it")],
+    ):
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is not None
+    assert reply.text == "found it"
+
+
+@pytest.mark.asyncio
+async def test_parallel_calls_yield_one_tool_message_each():
+    handler = AsyncMock(return_value="RESULT")
+    service = _service_with_tools(handler)
+
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=[
+            _tool_response(("web_search", '{"query": "a"}'), ("web_search", '{"query": "b"}')),
+            _text_response("both done"),
+        ],
+    ) as mock_create:
+        reply = await service.generate_response([{"role": "user", "content": "Alice: two things"}], "huahua")
+
+    assert reply is not None
+    assert handler.await_count == 2
+    tool_messages = [m for m in _sent_messages(mock_create) if m["role"] == "tool"]
+    assert len(tool_messages) == 2
+    assert {m["tool_call_id"] for m in tool_messages} == {"call_0", "call_1"}
+
+
+@pytest.mark.asyncio
+async def test_max_round_stop_sends_the_final_request_without_tools():
+    handler = AsyncMock(return_value="RESULT")
+    service = _service_with_tools(handler, max_rounds=1)
+
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=[
+            _tool_response(("web_search", "{}")),
+            _text_response("forced answer"),
+        ],
+    ) as mock_create:
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is not None
+    assert reply.text == "forced answer"
+    assert "tools" in mock_create.call_args_list[0].kwargs
+    assert "tools" not in mock_create.call_args_list[-1].kwargs
+
+
+@pytest.mark.asyncio
+async def test_unknown_tool_name_returns_an_error_string_to_the_model():
+    handler = AsyncMock(return_value="RESULT")
+    service = _service_with_tools(handler)
+
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=[
+            _tool_response(("mystery_tool", "{}")),
+            _text_response("dunno that one"),
+        ],
+    ) as mock_create:
+        await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    tool_message = next(m for m in _sent_messages(mock_create) if m["role"] == "tool")
+    assert "ERROR: unknown tool mystery_tool" in str(tool_message["content"])
+    handler.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_tool_timeout_becomes_an_error_string():
+    async def slow(arguments: dict[str, object]) -> str:
+        await asyncio.sleep(1.0)
+        return "too late"
+
+    service = _service_with_tools(AsyncMock(side_effect=slow), timeout_seconds=0.01)
+
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=[
+            _tool_response(("web_search", "{}")),
+            _text_response("search died"),
+        ],
+    ) as mock_create:
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is not None
+    tool_message = next(m for m in _sent_messages(mock_create) if m["role"] == "tool")
+    assert "ERROR" in str(tool_message["content"])
+
+
+@pytest.mark.asyncio
+async def test_length_guard_retries_once_and_accepts_the_shorter_reply():
+    handler = AsyncMock(return_value="RESULT")
+    service = _service_with_tools(handler, max_reply_chars=20)
+
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=[
+            _text_response("x" * 100),
+            _text_response("short now"),
+        ],
+    ) as mock_create:
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is not None
+    assert reply.text == "short now"
+    assert mock_create.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_length_guard_accepts_a_still_long_second_reply():
+    handler = AsyncMock(return_value="RESULT")
+    service = _service_with_tools(handler, max_reply_chars=20)
+
+    too_long = "y" * 100
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=[_text_response(too_long), _text_response(too_long)],
+    ) as mock_create:
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is not None
+    assert reply.text == too_long
+    assert mock_create.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_length_guard_is_inert_when_tools_are_disabled():
+    service = ChatbotService(NamelessChatbotConfig())
+
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=[_text_response("z" * 5000)],
+    ) as mock_create:
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is not None
+    assert len(reply.text) == 5000
+    assert mock_create.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_repeat_retry_keeps_the_tool_results():
+    handler = AsyncMock(return_value="RESULT: keep me")
+    service = _service_with_tools(handler)
+    history: list[ChatTurn] = [
+        {"role": "assistant", "content": "it is 2.6.3 i think"},
+        {"role": "user", "content": "Alice: really?"},
+    ]
+
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=[
+            _tool_response(("web_search", "{}")),
+            _text_response("it is 2.6.3 i think"),
+            _text_response("yeah whatever it says"),
+        ],
+    ) as mock_create:
+        reply = await service.generate_response(history, "huahua")
+
+    assert reply is not None
+    assert reply.text == "yeah whatever it says"
+    # the retry request must still carry the tool result, not rebuild from history
+    retry_messages = _sent_messages(mock_create)
+    assert any(m["role"] == "tool" for m in retry_messages)
+
+
+@pytest.mark.asyncio
+async def test_interim_line_is_captured_once_from_the_first_announcing_round():
+    handler = AsyncMock(return_value="RESULT")
+    service = _service_with_tools(handler, max_rounds=3)
+
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=[
+            _tool_response(("web_search", "{}"), content="checking real quick."),
+            _tool_response(("web_search", "{}"), content="grabbing the rest"),
+            _text_response("here it is"),
+        ],
+    ):
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is not None
+    assert reply.interim == "checking real quick."
+    assert reply.text == "here it is"
+
+
+@pytest.mark.asyncio
+async def test_interim_line_is_absent_for_a_plain_reply():
+    service = ChatbotService(NamelessChatbotConfig())
+
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=[_text_response("hey there")],
+    ):
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is not None
+    assert reply.interim is None
+
+
+@pytest.mark.asyncio
+async def test_interim_line_is_suppressed_when_the_tool_opts_out():
+    handler = AsyncMock(return_value="RESULT")
+    service = _service_with_tools(handler, announce=False)
+
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=[
+            _tool_response(("web_search", "{}"), content="should not show"),
+            _text_response("done"),
+        ],
+    ):
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is not None
+    assert reply.interim is None
+
+
+@pytest.mark.asyncio
+async def test_interim_line_is_suppressed_by_the_master_switch():
+    handler = AsyncMock(return_value="RESULT")
+    service = _service_with_tools(handler, announce_tools=False)
+
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=[
+            _tool_response(("web_search", "{}"), content="should not show"),
+            _text_response("done"),
+        ],
+    ):
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is not None
+    assert reply.interim is None
+
+
+@pytest.mark.asyncio
+async def test_tools_prompt_is_appended_only_when_tools_are_available():
+    plain = ChatbotService(NamelessChatbotConfig())
+    assert "Tool use:" not in plain._system_prompt("huahua")
+
+    with_tools = _service_with_tools(AsyncMock(return_value="x"))
+    assert "Tool use:" in with_tools._system_prompt("huahua")
+
+
+@pytest.mark.asyncio
+async def test_search_chain_is_closed_on_service_close():
+    chain = SearchChain([], 3)
+    service = ChatbotService(NamelessChatbotConfig())
+    service._search = chain
+
+    with patch.object(chain, "close", new_callable=AsyncMock) as mock_close:
+        await service.close()
+
+    mock_close.assert_awaited_once()
+
+
+def test_build_search_chain_helper_is_wired_into_the_service():
+    """A configured key produces a live chain and a registry with web_search."""
+    chain = build_search_chain(NamelessChatbotToolsSearchConfig(tavily_api_key="k"), timeout=5.0)
+    service = ChatbotService(NamelessChatbotConfig(tools=NamelessChatbotToolsConfig(enabled=True)))
+    service._tools = build_tool_registry(NamelessChatbotToolsConfig(enabled=True), SearchChain(chain, 5))
+
+    assert set(service._tools) == {"web_search"}

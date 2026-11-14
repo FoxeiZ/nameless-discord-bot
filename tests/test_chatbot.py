@@ -114,7 +114,8 @@ async def test_chatbot_service_generate_response_mock() -> None:
     with patch.object(service.client.chat.completions, "create", new_callable=AsyncMock) as mock_create:
         mock_create.return_value = mock_completion
         result = await service.generate_response(history, "Nameless")
-        assert result == "Hello there!"
+        assert result is not None
+        assert result.text == "Hello there!"
         mock_create.assert_awaited_once()
 
         # silence tokens return None

@@ -9,7 +9,13 @@ import discord
 import pytest
 from nameless.command.chatbot.cog import ChatbotCog, _context_stats, _format_context_preview
 from nameless.command.chatbot.models import ChatTurn, GuildChatbotState
-from nameless.config import NamelessChatbotChimeConfig, NamelessChatbotConfig, NamelessConfig
+from nameless.command.chatbot.service import ChatbotReply
+from nameless.config import (
+    NamelessChatbotChimeConfig,
+    NamelessChatbotConfig,
+    NamelessChatbotToolsConfig,
+    NamelessConfig,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -99,7 +105,7 @@ async def test_chatbot_cog_direct_mention_responds():
 
     with (
         patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
-        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value="hey! how is it going?"),
+        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="hey! how is it going?")),
         patch("asyncio.sleep", new_callable=AsyncMock),
     ):
         await cog.on_message(message)
@@ -142,7 +148,7 @@ async def test_chatbot_cog_active_session_followup_responds():
     with (
         patch("time.monotonic", return_value=100010.0),
         patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
-        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value="just chilling"),
+        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="just chilling")),
         patch("asyncio.sleep", new_callable=AsyncMock),
     ):
         await cog.on_message(message)
@@ -307,9 +313,9 @@ async def test_chatbot_cog_session_stamp_uses_message_time():
     message = _make_message(9100, "<@1000> hi", mentions=[bot.user])
     clock = {"now": 1020.0}
 
-    async def slow_generate(history: list[ChatTurn], bot_name: str) -> str:
+    async def slow_generate(history: list[ChatTurn], bot_name: str) -> ChatbotReply:
         clock["now"] = 1100.0
-        return "hey"
+        return ChatbotReply(text="hey")
 
     with (
         patch("nameless.command.chatbot.cog.time.monotonic", side_effect=lambda: clock["now"]),
@@ -441,7 +447,7 @@ async def test_chatbot_cog_privacy_strict_mode_allows_opted_in_users():
 
     with (
         patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
-        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value="hello!"),
+        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="hello!")),
         patch("asyncio.sleep", new_callable=AsyncMock),
     ):
         await cog.on_message(message)
@@ -546,7 +552,7 @@ async def test_chatbot_cog_fetches_and_embeds_out_of_buffer_image():
     state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
     with (
         patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
-        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value="nice pic") as mock_gen,
+        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="nice pic")) as mock_gen,
         patch("asyncio.sleep", new_callable=AsyncMock),
     ):
         await cog.on_message(message)
@@ -570,7 +576,7 @@ async def test_chatbot_cog_skips_fetch_when_referenced_message_is_buffered():
     state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
     with (
         patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
-        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value="i see it"),
+        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="i see it")),
         patch("asyncio.sleep", new_callable=AsyncMock),
     ):
         await cog.on_message(message)
@@ -590,7 +596,7 @@ async def test_chatbot_cog_skips_fetch_without_reference_id():
     state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
     with (
         patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
-        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value="hi") as mock_gen,
+        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="hi")) as mock_gen,
         patch("asyncio.sleep", new_callable=AsyncMock),
     ):
         await cog.on_message(message)
@@ -613,7 +619,7 @@ async def test_chatbot_cog_uses_resolved_reference_without_a_fetch():
     state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
     with (
         patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
-        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value="ok") as mock_gen,
+        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="ok")) as mock_gen,
         patch("asyncio.sleep", new_callable=AsyncMock),
     ):
         await cog.on_message(message)
@@ -635,7 +641,7 @@ async def test_chatbot_cog_fetches_when_resolved_reference_has_no_image():
     state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
     with (
         patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
-        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value="ok") as mock_gen,
+        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="ok")) as mock_gen,
         patch("asyncio.sleep", new_callable=AsyncMock),
     ):
         await cog.on_message(message)
@@ -655,10 +661,10 @@ async def test_chatbot_cog_serializes_generation_per_channel():
     started = asyncio.Event()
     release = asyncio.Event()
 
-    async def slow_generate(history: list[ChatTurn], bot_name: str) -> str:
+    async def slow_generate(history: list[ChatTurn], bot_name: str) -> ChatbotReply:
         started.set()
         await release.wait()
-        return "a reply"
+        return ChatbotReply(text="a reply")
 
     real_sleep = asyncio.sleep
 
@@ -875,3 +881,70 @@ def test_chime_word_raises_the_ambient_decision():
         patch("nameless.command.chatbot.cog.random.random", return_value=0.7),
     ):
         assert cog._should_respond(message, state) is False
+
+
+@pytest.mark.asyncio
+async def test_chatbot_cog_sends_the_interim_line_before_the_final_reply():
+    bot, cog = _build_cog()
+    cog._user_privacy_cache[2000] = True
+
+    message = _make_message(9400, "<@1000> whats the latest version", mentions=[bot.user])
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+    reply = ChatbotReply(text="it's 2.6.3", interim="checking real quick.")
+
+    with (
+        patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
+        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=reply),
+        patch.object(cog, "_send_chunked_reply", new_callable=AsyncMock, return_value=9999) as mock_send,
+        patch("asyncio.sleep", new_callable=AsyncMock),
+    ):
+        await cog.on_message(message)
+
+    message.channel.send.assert_awaited_once_with("checking real quick.")
+    assert mock_send.await_args is not None
+
+
+@pytest.mark.asyncio
+async def test_chatbot_cog_sends_nothing_without_an_interim_line():
+    bot, cog = _build_cog()
+    cog._user_privacy_cache[2000] = True
+
+    message = _make_message(9401, "<@1000> hi", mentions=[bot.user])
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+    reply = ChatbotReply(text="hey", interim=None)
+
+    with (
+        patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
+        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=reply),
+        patch.object(cog, "_send_chunked_reply", new_callable=AsyncMock, return_value=9999),
+        patch("asyncio.sleep", new_callable=AsyncMock),
+    ):
+        await cog.on_message(message)
+
+    message.channel.send.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_chatbot_cog_interim_is_suppressed_when_the_master_switch_is_off():
+    bot = MagicMock()
+    bot.config = NamelessConfig(chatbot=NamelessChatbotConfig(tools=NamelessChatbotToolsConfig(announce_tools=False)))
+    bot_user = MagicMock(spec=discord.ClientUser)
+    bot_user.id = 1000
+    bot_user.display_name = "Nameless"
+    bot.user = bot_user
+    cog = ChatbotCog(bot)
+    cog._user_privacy_cache[2000] = True
+
+    message = _make_message(9402, "<@1000> hi", mentions=[bot_user])
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+    reply = ChatbotReply(text="hey", interim="should not show")
+
+    with (
+        patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
+        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=reply),
+        patch.object(cog, "_send_chunked_reply", new_callable=AsyncMock, return_value=9999),
+        patch("asyncio.sleep", new_callable=AsyncMock),
+    ):
+        await cog.on_message(message)
+
+    message.channel.send.assert_not_awaited()

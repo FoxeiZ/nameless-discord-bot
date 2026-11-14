@@ -19,6 +19,8 @@ __all__ = [
     "NamelessChatbotConfig",
     "NamelessChatbotHistoryConfig",
     "NamelessChatbotRepeatConfig",
+    "NamelessChatbotToolsConfig",
+    "NamelessChatbotToolsSearchConfig",
     "NamelessChatbotVisionConfig",
     "NamelessCogConfig",
     "NamelessCommands",
@@ -231,13 +233,20 @@ class NamelessMusicDownloaderConfig(NamelessCogConfig):
 
 
 class NamelessChatbotApiConfig(NamelessBaseModel):
-    """Endpoint and generation settings for the chatbot model."""
+    """Endpoint and generation settings for the chatbot model.
+
+    ``max_tokens`` must cover reasoning plus the response. The model spends reasoning
+    before emitting a tool call, and at a very low budget the reasoning consumes the
+    whole allowance and no tool call is produced at all; 512 is the documented floor
+    below which tools silently stop working. A larger budget does not lengthen replies,
+    which stay governed by the prompt's short-reply rule.
+    """
 
     base_url: str = ""
     api_key: str = ""
     model: str = ""
     temperature: float = 0.7
-    max_tokens: int = 1024
+    max_tokens: int = 2048
 
 
 class NamelessChatbotHistoryConfig(NamelessBaseModel):
@@ -274,6 +283,34 @@ class NamelessChatbotVisionConfig(NamelessBaseModel):
     image_fetch_timeout: float = 10.0
 
 
+class NamelessChatbotToolsSearchConfig(NamelessBaseModel):
+    """Web search provider chain, ordering, and credentials."""
+
+    provider_order: list[str] = Field(default_factory=lambda: ["tavily", "brave"])
+    max_results: int = Field(default=5, ge=1, le=20)
+    tavily_api_key: str = ""
+    brave_api_key: str = ""
+
+    @model_validator(mode="after")
+    def _resolve_search_keys(self) -> Self:
+        if not self.tavily_api_key:
+            self.tavily_api_key = os.getenv("TAVILY_API_KEY") or ""
+        if not self.brave_api_key:
+            self.brave_api_key = os.getenv("BRAVE_API_KEY") or ""
+        return self
+
+
+class NamelessChatbotToolsConfig(NamelessBaseModel):
+    """Function-calling tools, the bounded loop, and the reply-length guard."""
+
+    enabled: bool = False
+    max_rounds: int = Field(default=3, ge=1, le=10)
+    timeout_seconds: float = 10.0
+    max_reply_chars: int = Field(default=600, ge=1)
+    announce_tools: bool = True
+    search: NamelessChatbotToolsSearchConfig = Field(default_factory=NamelessChatbotToolsSearchConfig)
+
+
 class NamelessChatbotConfig(NamelessCogConfig):
     """AI chatbot integration parameters."""
 
@@ -287,6 +324,7 @@ class NamelessChatbotConfig(NamelessCogConfig):
     repeat: NamelessChatbotRepeatConfig = Field(default_factory=NamelessChatbotRepeatConfig)
     chime: NamelessChatbotChimeConfig = Field(default_factory=NamelessChatbotChimeConfig)
     vision: NamelessChatbotVisionConfig = Field(default_factory=NamelessChatbotVisionConfig)
+    tools: NamelessChatbotToolsConfig = Field(default_factory=NamelessChatbotToolsConfig)
 
     @model_validator(mode="after")
     def _resolve_api_key(self) -> Self:

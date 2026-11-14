@@ -156,3 +156,43 @@ def test_nested_chatbot_section_is_accepted() -> None:
 def test_unknown_key_in_a_nested_section_is_rejected() -> None:
     with pytest.raises(ValidationError):
         NamelessConfig.model_validate({"music_downloader": {"links": {"link_conversions": True}}})
+
+
+def test_chatbot_tools_config_defaults() -> None:
+    cfg = NamelessConfig().chatbot.tools
+
+    assert cfg.enabled is False
+    assert cfg.max_rounds == 3
+    assert cfg.timeout_seconds == 10.0
+    assert cfg.max_reply_chars == 600
+    assert cfg.announce_tools is True
+    assert cfg.search.provider_order == ["tavily", "brave"]
+    assert cfg.search.max_results == 5
+
+
+def test_chatbot_max_tokens_default_covers_a_reasoning_tool_call() -> None:
+    assert NamelessChatbotConfig().api.max_tokens == 2048
+
+
+def test_chatbot_search_keys_fall_back_to_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TAVILY_API_KEY", "env-tavily")
+    monkeypatch.setenv("BRAVE_API_KEY", "env-brave")
+
+    cfg = NamelessChatbotConfig()
+
+    assert cfg.tools.search.tavily_api_key == "env-tavily"
+    assert cfg.tools.search.brave_api_key == "env-brave"
+
+
+def test_chatbot_tools_accepts_a_nested_override() -> None:
+    cfg = NamelessConfig.model_validate(
+        {"chatbot": {"tools": {"enabled": True, "search": {"max_results": 9}}}}
+    )
+
+    assert cfg.chatbot.tools.enabled is True
+    assert cfg.chatbot.tools.search.max_results == 9
+
+
+def test_unknown_key_in_the_tools_section_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        NamelessConfig.model_validate({"chatbot": {"tools": {"max_round": 3}}})

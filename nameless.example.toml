@@ -138,13 +138,14 @@ system_prompt = """
 # :api_key | str: api key; falls back to CHATBOT_API_KEY or OPENAI_API_KEY
 # :model | str: must be a vision-capable model that accepts base64 image data
 # :temperature | float: sampling temperature
-# :max_tokens | int: reply budget; too low starves a reasoning model and returns nothing
+# :max_tokens | int: reply budget; a reasoning model spends tokens before emitting a tool call,
+#             so too low a value silently disables tool calls. 512 is the documented floor.
 [chatbot.api]
 base_url = "https://logfare.ai/v1"
 api_key = "${CHATBOT_API_KEY}"
 model = "qwen-3.8-27b"
 temperature = 0.7
-max_tokens = 1024
+max_tokens = 2048
 
 # :history_limit | int: messages kept in the in-memory buffer
 # :persist_history | bool: store chat lines in the database so context survives restarts
@@ -181,6 +182,29 @@ cooldown_seconds = 45
 vision = true
 image_max_bytes = 8000000
 image_fetch_timeout = 10.0
+
+# :enabled | bool: offer function-calling tools to the model; off leaves behaviour unchanged
+# :max_rounds | int: tool-call rounds allowed per reply before the loop forces a text answer
+# :timeout_seconds | float: hard deadline for one tool call
+# :max_reply_chars | int: soft cap on the final reply; over it the bot retries once, never truncates
+# :announce_tools | bool: master switch for the short in-voice line before a tool call; a tool can
+#             still opt out in code
+[chatbot.tools]
+enabled = false
+max_rounds = 3
+timeout_seconds = 10.0
+max_reply_chars = 600
+announce_tools = true
+
+# :provider_order | list[str]: search providers tried in order, each falls through to the next
+# :max_results | int: results requested per search
+# :tavily_api_key | str: falls back to TAVILY_API_KEY
+# :brave_api_key | str: falls back to BRAVE_API_KEY
+[chatbot.tools.search]
+provider_order = ["tavily", "brave"]
+max_results = 5
+tavily_api_key = ""
+brave_api_key = ""
 
 # Honeypot channel moderation settings
 # :enabled | bool: Whether the honeypot moderation system is enabled
