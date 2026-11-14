@@ -80,36 +80,44 @@ auto_disconnect_timeout = 300
 # :enabled | bool: whether the download command is registered
 # :download_root | str: base directory, a per-user folder is created inside it
 # :audio_format | str: opus | m4a | mp3 | flac
+[music_downloader]
+enabled = true
+download_root = "Downloads"
+audio_format = "opus"
+
 # :max_playlist_items | int: hard cap for playlist and album expansion
+# :max_duration_seconds | int: reject tracks longer than this (0 disables the check)
+# :max_file_size_mb | int: reject downloads larger than this (0 disables the check)
+[music_downloader.limits]
+max_playlist_items = 100
+max_duration_seconds = 3600
+max_file_size_mb = 500
+
 # :js_runtime | str: empty to autodetect, or one of node, deno, bun
 # :cookies_file | str: optional Netscape cookies file for age or region locked content
 # :proxy | str: optional proxy URL
 # :socket_timeout | int: network timeout in seconds
 # :concurrent_fragments | int: fragment download concurrency
-# :max_duration_seconds | int: reject tracks longer than this (0 disables the check)
-# :max_file_size_mb | int: reject downloads larger than this (0 disables the check)
-# :enrich_metadata | bool: third party metadata lookup (musixmatch, itunes)
-# :enrich_timeout | int: total seconds allowed for metadata enrichment
-# :write_lrc_sidecar | bool: also keep a .lrc file next to the audio
-# :link_conversion | bool: allow Spotify, Deezer, Tidal and Apple Music links
-# :link_match_threshold | float: minimum score to accept a converted track
-# :link_candidate_limit | int: how many search results to rank when converting
-# :link_pick_margin | float: top candidate must beat the runner-up by this to auto-select
-[music_downloader]
-enabled = true
-download_root = "Downloads"
-audio_format = "opus"
-max_playlist_items = 100
+[music_downloader.network]
 js_runtime = ""
 cookies_file = ""
 proxy = ""
 socket_timeout = 20
 concurrent_fragments = 4
-max_duration_seconds = 3600
-max_file_size_mb = 500
+
+# :enrich_metadata | bool: third party metadata lookup (musixmatch, itunes)
+# :enrich_timeout | int: total seconds allowed for metadata enrichment
+# :write_lrc_sidecar | bool: also keep a .lrc file next to the audio
+[music_downloader.metadata]
 enrich_metadata = false
 enrich_timeout = 5
 write_lrc_sidecar = false
+
+# :link_conversion | bool: allow Spotify, Deezer, Tidal and Apple Music links
+# :link_match_threshold | float: minimum score to accept a converted track
+# :link_candidate_limit | int: how many search results to rank when converting
+# :link_pick_margin | float: top candidate must beat the runner-up by this to auto-select
+[music_downloader.links]
 link_conversion = true
 link_match_threshold = 0.75
 link_candidate_limit = 5
@@ -117,38 +125,62 @@ link_pick_margin = 0.10
 
 [chatbot]
 enabled = false
-base_url = "https://logfare.ai/v1"
-api_key = "${CHATBOT_API_KEY}"
-# :model | str: must be a vision-capable model that accepts base64 image data
-model = "qwen-3.8-27b"
-temperature = 0.7
 # :persona | str: system-prompt preset, one of gremlin | deadpan | dork
 persona = "gremlin"
-chime_in_chance = 0.05
-# :chime_max_chance | float: ceiling for the base chance plus chime-word points, 0.0-1.0
-chime_max_chance = 0.8
-cooldown_seconds = 45
-history_limit = 25
-# :persist_history | bool: store chat lines in the database so context survives restarts
-persist_history = true
-# :history_store_limit | int: rows kept per channel in the database
-history_store_limit = 200
 # :session_timeout_seconds | float: how long a follow-up conversation stays active
 session_timeout_seconds = 30.0
-# :repeat_similarity_threshold | float: 0.0-1.0, at or above this ratio a reply is treated as a repeat
-repeat_similarity_threshold = 0.85
-# :vision | bool: fetch image attachments and embeds and send them as base64 image parts
-vision = true
-# :max_tokens | int: reply budget; too low starves a reasoning model and returns nothing
-max_tokens = 1024
-# :image_max_bytes | int: largest image to fetch and encode
-image_max_bytes = 8000000
-# :image_fetch_timeout | float: seconds allowed to fetch one image
-image_fetch_timeout = 10.0
 default_trigger_names = ["nameless"]
 # :system_prompt | str: full override; when non-empty it replaces the persona preset
 system_prompt = """
 """
+
+# :base_url | str: OpenAI-compatible endpoint base url
+# :api_key | str: api key; falls back to CHATBOT_API_KEY or OPENAI_API_KEY
+# :model | str: must be a vision-capable model that accepts base64 image data
+# :temperature | float: sampling temperature
+# :max_tokens | int: reply budget; too low starves a reasoning model and returns nothing
+[chatbot.api]
+base_url = "https://logfare.ai/v1"
+api_key = "${CHATBOT_API_KEY}"
+model = "qwen-3.8-27b"
+temperature = 0.7
+max_tokens = 1024
+
+# :history_limit | int: messages kept in the in-memory buffer
+# :persist_history | bool: store chat lines in the database so context survives restarts
+# :history_store_limit | int: rows kept per channel in the database
+[chatbot.history]
+history_limit = 25
+persist_history = true
+history_store_limit = 200
+
+# :repeat_similarity_threshold | float: 0.0-1.0, at or above this ratio a reply is treated as a repeat
+# :repeat_context_turns | int: how many recent assistant turns the repeat check compares
+# :structural_repeat_jaccard | float: 0.0-1.0, content-word overlap that counts as a reused template
+# :frequency_penalty | float: -2.0-2.0, discourages repeated tokens
+# :presence_penalty | float: -2.0-2.0, discourages repeated topics
+[chatbot.repeat]
+repeat_similarity_threshold = 0.85
+repeat_context_turns = 3
+structural_repeat_jaccard = 0.3
+frequency_penalty = 0.3
+presence_penalty = 0.3
+
+# :chime_in_chance | float: 0.0-1.0, base chance to join ambient chatter
+# :chime_max_chance | float: 0.0-1.0, ceiling for the base chance plus chime-word points
+# :cooldown_seconds | int: seconds to stay quiet after an unsolicited reply
+[chatbot.chime]
+chime_in_chance = 0.05
+chime_max_chance = 0.8
+cooldown_seconds = 45
+
+# :vision | bool: fetch image attachments and embeds and send them as base64 image parts
+# :image_max_bytes | int: largest image to fetch and encode
+# :image_fetch_timeout | float: seconds allowed to fetch one image
+[chatbot.vision]
+vision = true
+image_max_bytes = 8000000
+image_fetch_timeout = 10.0
 
 # Honeypot channel moderation settings
 # :enabled | bool: Whether the honeypot moderation system is enabled

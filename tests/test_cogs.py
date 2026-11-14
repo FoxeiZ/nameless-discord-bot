@@ -10,9 +10,13 @@ from nameless.command.music.service import LavalinkService
 from nameless.command.music_downloader import MusicDownloaderCommand
 from nameless.config import (
     LavalinkHostSettings,
+    NamelessChatbotChimeConfig,
     NamelessChatbotConfig,
+    NamelessChatbotHistoryConfig,
     NamelessConfig,
     NamelessDevConfig,
+    NamelessDownloaderLimitsConfig,
+    NamelessDownloaderLinksConfig,
     NamelessMusicConfig,
     NamelessMusicDownloaderConfig,
     NamelessTelegramConfig,
@@ -117,29 +121,31 @@ async def test_lavalink_service_noop_when_autostart_disabled() -> None:
 
 def test_chatbot_cog_dependency_injection() -> None:
     custom_cfg = NamelessChatbotConfig(
-        history_limit=42,
-        cooldown_seconds=15,
-        chime_in_chance=0.33,
+        history=NamelessChatbotHistoryConfig(history_limit=42),
+        chime=NamelessChatbotChimeConfig(cooldown_seconds=15, chime_in_chance=0.33),
     )
     cfg = NamelessConfig(chatbot=custom_cfg)
     bot = _create_mock_bot(cfg)
 
     cog = ChatbotCog(bot)
-    assert cog.config.chatbot.history_limit == 42
-    assert cog.config.chatbot.cooldown_seconds == 15
-    assert cog.config.chatbot.chime_in_chance == 0.33
+    assert cog.config.chatbot.history.history_limit == 42
+    assert cog.config.chatbot.chime.cooldown_seconds == 15
+    assert cog.config.chatbot.chime.chime_in_chance == 0.33
     assert cog.buffer._max_length == 42
 
 
 def test_music_downloader_cog_dependency_injection() -> None:
-    dl_cfg = NamelessMusicDownloaderConfig(link_conversion=False, max_playlist_items=12)
+    dl_cfg = NamelessMusicDownloaderConfig(
+        links=NamelessDownloaderLinksConfig(link_conversion=False),
+        limits=NamelessDownloaderLimitsConfig(max_playlist_items=12),
+    )
     tg_cfg = NamelessTelegramConfig(enabled=False)
     cfg = NamelessConfig(music_downloader=dl_cfg, telegram=tg_cfg)
     bot = _create_mock_bot(cfg)
 
     cog = MusicDownloaderCommand(bot)
-    assert cog.config.music_downloader.link_conversion is False
-    assert cog.config.music_downloader.max_playlist_items == 12
+    assert cog.config.music_downloader.links.link_conversion is False
+    assert cog.config.music_downloader.limits.max_playlist_items == 12
 
 
 @pytest.mark.asyncio

@@ -9,7 +9,7 @@ from nameless.command.chatbot.buffer import ChannelChatBuffer
 from nameless.command.chatbot.cog import ChatbotCog
 from nameless.command.chatbot.models import CachedMessage, ChatTurn, GuildChatbotState
 from nameless.command.chatbot.service import ChatbotService
-from nameless.config import NamelessChatbotConfig, NamelessConfig
+from nameless.config import NamelessChatbotApiConfig, NamelessChatbotConfig, NamelessConfig
 
 
 def _make_mock_message(
@@ -91,9 +91,11 @@ def test_buffer_clear() -> None:
 @pytest.mark.asyncio
 async def test_chatbot_service_generate_response_mock() -> None:
     config = NamelessChatbotConfig(
-        base_url="https://fake-endpoint.local/v1",
-        api_key="secret",
-        model="test-model",
+        api=NamelessChatbotApiConfig(
+            base_url="https://fake-endpoint.local/v1",
+            api_key="secret",
+            model="test-model",
+        ),
         system_prompt="You are {bot_name}.",
     )
     service = ChatbotService(config=config)
@@ -128,9 +130,11 @@ async def test_chatbot_service_generate_response_mock() -> None:
 @pytest.mark.asyncio
 async def test_chatbot_service_suppresses_repeated_reply() -> None:
     config = NamelessChatbotConfig(
-        base_url="https://fake-endpoint.local/v1",
-        api_key="secret",
-        model="test-model",
+        api=NamelessChatbotApiConfig(
+            base_url="https://fake-endpoint.local/v1",
+            api_key="secret",
+            model="test-model",
+        ),
         system_prompt="You are {bot_name}.",
     )
     service = ChatbotService(config=config)

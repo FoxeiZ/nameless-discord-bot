@@ -14,12 +14,21 @@ __all__ = [
     "LavalinkNode",
     "NamelessBaseModel",
     "NamelessBlacklist",
+    "NamelessChatbotApiConfig",
+    "NamelessChatbotChimeConfig",
     "NamelessChatbotConfig",
+    "NamelessChatbotHistoryConfig",
+    "NamelessChatbotRepeatConfig",
+    "NamelessChatbotVisionConfig",
     "NamelessCogConfig",
     "NamelessCommands",
     "NamelessConfig",
     "NamelessDatabaseConfig",
     "NamelessDevConfig",
+    "NamelessDownloaderLimitsConfig",
+    "NamelessDownloaderLinksConfig",
+    "NamelessDownloaderMetadataConfig",
+    "NamelessDownloaderNetworkConfig",
     "NamelessMetadata",
     "NamelessMusicConfig",
     "NamelessMusicDownloaderConfig",
@@ -64,9 +73,15 @@ def _interpolate_data(data: Any) -> Any:
 
 
 class NamelessBaseModel(BaseModel):
-    """Base model for all configuration containers with env variable interpolation."""
+    """Base model for all configuration containers with env variable interpolation.
 
-    model_config = ConfigDict(extra="ignore")
+    Unknown keys are rejected rather than ignored. With ``extra="ignore"`` a moved or
+    misspelled key was dropped silently, so a stale ``base_url`` fell back to the default
+    and quietly pointed the API client at the wrong endpoint. Failing the load is the
+    intended behaviour.
+    """
+
+    model_config = ConfigDict(extra="forbid")
 
     @model_validator(mode="before")
     @classmethod
@@ -169,60 +184,114 @@ class NamelessTelegramConfig(NamelessBaseModel):
     chat_id: int | str = 0
 
 
-class NamelessMusicDownloaderConfig(NamelessCogConfig):
-    """Settings for the music downloader subsystem."""
+class NamelessDownloaderLimitsConfig(NamelessBaseModel):
+    """Caps on what a single download command may fetch."""
 
-    download_root: str = "Downloads"
-    audio_format: str = "opus"
     max_playlist_items: int = 100
+    max_duration_seconds: int = 3600
+    max_file_size_mb: int = 500
+
+
+class NamelessDownloaderNetworkConfig(NamelessBaseModel):
+    """Transport, runtime, and fetch behaviour for yt-dlp."""
+
     js_runtime: str = ""
     cookies_file: str = ""
     proxy: str = ""
     socket_timeout: int = 20
     concurrent_fragments: int = 4
-    max_duration_seconds: int = 3600
-    max_file_size_mb: int = 500
+
+
+class NamelessDownloaderMetadataConfig(NamelessBaseModel):
+    """Third-party metadata enrichment and sidecar output."""
+
     enrich_metadata: bool = False
     enrich_timeout: int = 5
     write_lrc_sidecar: bool = False
+
+
+class NamelessDownloaderLinksConfig(NamelessBaseModel):
+    """Third-party link conversion scoring."""
+
     link_conversion: bool = True
     link_match_threshold: float = 0.75
     link_candidate_limit: int = 5
     link_pick_margin: float = 0.10
 
 
-class NamelessChatbotConfig(NamelessCogConfig):
-    """AI chatbot integration parameters."""
+class NamelessMusicDownloaderConfig(NamelessCogConfig):
+    """Settings for the music downloader subsystem."""
 
-    enabled: bool = False
+    download_root: str = "Downloads"
+    audio_format: str = "opus"
+    limits: NamelessDownloaderLimitsConfig = Field(default_factory=NamelessDownloaderLimitsConfig)
+    network: NamelessDownloaderNetworkConfig = Field(default_factory=NamelessDownloaderNetworkConfig)
+    metadata: NamelessDownloaderMetadataConfig = Field(default_factory=NamelessDownloaderMetadataConfig)
+    links: NamelessDownloaderLinksConfig = Field(default_factory=NamelessDownloaderLinksConfig)
+
+
+class NamelessChatbotApiConfig(NamelessBaseModel):
+    """Endpoint and generation settings for the chatbot model."""
+
     base_url: str = ""
     api_key: str = ""
     model: str = ""
     temperature: float = 0.7
-    persona: str = "gremlin"
-    system_prompt: str = ""
-    chime_in_chance: float = 0.05
-    chime_max_chance: float = Field(default=0.8, ge=0.0, le=1.0)
-    cooldown_seconds: int = 45
+    max_tokens: int = 1024
+
+
+class NamelessChatbotHistoryConfig(NamelessBaseModel):
+    """Conversation memory limits and persistence."""
+
     history_limit: int = 25
     persist_history: bool = True
     history_store_limit: int = 200
-    session_timeout_seconds: float = 30.0
+
+
+class NamelessChatbotRepeatConfig(NamelessBaseModel):
+    """Anti-repetition thresholds and sampling penalties."""
+
     repeat_similarity_threshold: float = 0.85
     repeat_context_turns: int = 3
     structural_repeat_jaccard: float = Field(default=0.3, ge=0.0, le=1.0)
     frequency_penalty: float = Field(default=0.3, ge=-2.0, le=2.0)
     presence_penalty: float = Field(default=0.3, ge=-2.0, le=2.0)
+
+
+class NamelessChatbotChimeConfig(NamelessBaseModel):
+    """Ambient chime-in probability and cooldown."""
+
+    chime_in_chance: float = 0.05
+    chime_max_chance: float = Field(default=0.8, ge=0.0, le=1.0)
+    cooldown_seconds: int = 45
+
+
+class NamelessChatbotVisionConfig(NamelessBaseModel):
+    """Image attachment fetching and encoding limits."""
+
     vision: bool = True
-    max_tokens: int = 1024
     image_max_bytes: int = 8_000_000
     image_fetch_timeout: float = 10.0
+
+
+class NamelessChatbotConfig(NamelessCogConfig):
+    """AI chatbot integration parameters."""
+
+    enabled: bool = False
+    persona: str = "gremlin"
+    system_prompt: str = ""
     default_trigger_names: list[str] = Field(default_factory=lambda: ["nameless"])
+    session_timeout_seconds: float = 30.0
+    api: NamelessChatbotApiConfig = Field(default_factory=NamelessChatbotApiConfig)
+    history: NamelessChatbotHistoryConfig = Field(default_factory=NamelessChatbotHistoryConfig)
+    repeat: NamelessChatbotRepeatConfig = Field(default_factory=NamelessChatbotRepeatConfig)
+    chime: NamelessChatbotChimeConfig = Field(default_factory=NamelessChatbotChimeConfig)
+    vision: NamelessChatbotVisionConfig = Field(default_factory=NamelessChatbotVisionConfig)
 
     @model_validator(mode="after")
     def _resolve_api_key(self) -> Self:
-        if not self.api_key:
-            self.api_key = os.getenv("CHATBOT_API_KEY") or os.getenv("OPENAI_API_KEY") or ""
+        if not self.api.api_key:
+            self.api.api_key = os.getenv("CHATBOT_API_KEY") or os.getenv("OPENAI_API_KEY") or ""
         return self
 
 

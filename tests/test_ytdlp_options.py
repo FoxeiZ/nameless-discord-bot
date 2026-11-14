@@ -9,7 +9,11 @@ from nameless.command.music_downloader.ytdlp.options import (
     build_download_options,
     build_extract_options,
 )
-from nameless.config import NamelessMusicDownloaderConfig
+from nameless.config import (
+    NamelessDownloaderLimitsConfig,
+    NamelessDownloaderNetworkConfig,
+    NamelessMusicDownloaderConfig,
+)
 
 _LOGGER = logging.getLogger("test-ytdlp-options")
 _FORBIDDEN_KEYS = ("verbose", "ignoreerrors", "overwrites", "allowed_extractors", "cookiesfrombrowser")
@@ -77,9 +81,11 @@ def test_download_options_omit_optional_keys_when_unconfigured() -> None:
 
 def test_download_options_include_configured_optional_keys() -> None:
     config = NamelessMusicDownloaderConfig(
-        cookies_file=" ~/cookies.txt ",
-        proxy="http://127.0.0.1:8080",
-        js_runtime="Node",
+        network=NamelessDownloaderNetworkConfig(
+            cookies_file=" ~/cookies.txt ",
+            proxy="http://127.0.0.1:8080",
+            js_runtime="Node",
+        )
     )
 
     options = _build(config)
@@ -106,7 +112,12 @@ def test_download_options_reject_unknown_audio_format() -> None:
 
 
 def test_download_options_clamp_numeric_limits() -> None:
-    options = _build(NamelessMusicDownloaderConfig(max_playlist_items=0, concurrent_fragments=0))
+    options = _build(
+        NamelessMusicDownloaderConfig(
+            limits=NamelessDownloaderLimitsConfig(max_playlist_items=0),
+            network=NamelessDownloaderNetworkConfig(concurrent_fragments=0),
+        )
+    )
 
     assert options["playlistend"] == 1
     assert options["concurrent_fragment_downloads"] == 1
@@ -114,7 +125,9 @@ def test_download_options_clamp_numeric_limits() -> None:
 
 def test_extract_options_are_flat_and_playlist_aware() -> None:
     options = build_extract_options(
-        NamelessMusicDownloaderConfig(max_playlist_items=10),
+        NamelessMusicDownloaderConfig(
+            limits=NamelessDownloaderLimitsConfig(max_playlist_items=10),
+        ),
         flat=True,
         noplaylist=False,
         logger=_LOGGER,
@@ -143,7 +156,7 @@ def test_js_runtime_autodetects_first_available(monkeypatch: pytest.MonkeyPatch)
 
     monkeypatch.setattr(options_module.shutil, "which", _which_node)
 
-    options = _build(NamelessMusicDownloaderConfig(js_runtime=""))
+    options = _build(NamelessMusicDownloaderConfig(network=NamelessDownloaderNetworkConfig(js_runtime="")))
 
     assert options["js_runtimes"] == {"node": {}}
 
@@ -154,17 +167,17 @@ def test_js_runtime_autodetect_prefers_deno(monkeypatch: pytest.MonkeyPatch) -> 
 
     monkeypatch.setattr(options_module.shutil, "which", _which_any)
 
-    options = _build(NamelessMusicDownloaderConfig(js_runtime=""))
+    options = _build(NamelessMusicDownloaderConfig(network=NamelessDownloaderNetworkConfig(js_runtime="")))
 
     assert options["js_runtimes"] == {"deno": {}}
 
 
 def test_js_runtime_autodetect_omits_when_none_available() -> None:
-    options = _build(NamelessMusicDownloaderConfig(js_runtime=""))
+    options = _build(NamelessMusicDownloaderConfig(network=NamelessDownloaderNetworkConfig(js_runtime="")))
 
     assert "js_runtimes" not in options
 
 
 def test_js_runtime_rejects_unknown_runtime() -> None:
     with pytest.raises(ValueError, match="unsupported js runtime"):
-        _build(NamelessMusicDownloaderConfig(js_runtime="quickjs"))
+        _build(NamelessMusicDownloaderConfig(network=NamelessDownloaderNetworkConfig(js_runtime="quickjs")))

@@ -51,9 +51,9 @@ async def convert(
 ) -> ConversionResult:
     """Convert third-party streaming metadata into a ranked YouTube target track."""
 
-    min_threshold = threshold if threshold is not None else config.link_match_threshold
-    limit = candidate_limit if candidate_limit is not None else config.link_candidate_limit
-    margin = pick_margin if pick_margin is not None else config.link_pick_margin
+    min_threshold = threshold if threshold is not None else config.links.link_match_threshold
+    limit = candidate_limit if candidate_limit is not None else config.links.link_candidate_limit
+    margin = pick_margin if pick_margin is not None else config.links.link_pick_margin
     track_matcher = matcher or TrackMatcher()
 
     primary_artist = metadata.artists[0] if metadata.artists else ""

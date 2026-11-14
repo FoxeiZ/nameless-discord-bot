@@ -162,7 +162,7 @@ async def test_resolve_metadata_fails_when_link_conversion_disabled(
 ) -> None:
     url = "https://open.spotify.com/track/123"
 
-    with patch.object(nameless_config.music_downloader, "link_conversion", False), pytest.raises(UnsupportedUrlError):
+    with patch.object(nameless_config.music_downloader.links, "link_conversion", False), pytest.raises(UnsupportedUrlError):
         await cog._resolve_metadata(mock_controller, url)
 
 

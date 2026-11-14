@@ -58,19 +58,19 @@ def _build_common_options(config: NamelessMusicDownloaderConfig, logger: Logger)
         "no_warnings": True,
         "noprogress": True,
         "logger": logger,
-        "socket_timeout": config.socket_timeout,
+        "socket_timeout": config.network.socket_timeout,
     }
 
-    cookies_file = config.cookies_file.strip()
+    cookies_file = config.network.cookies_file.strip()
     if cookies_file:
         # yt-dlp expands neither ~ nor $HOME, so resolve it here
         options["cookiefile"] = str(Path(cookies_file).expanduser())
 
-    proxy = config.proxy.strip()
+    proxy = config.network.proxy.strip()
     if proxy:
         options["proxy"] = proxy
 
-    js_runtime = _resolve_js_runtime(config.js_runtime)
+    js_runtime = _resolve_js_runtime(config.network.js_runtime)
     if js_runtime:
         options["js_runtimes"] = {js_runtime: {}}
 
@@ -94,20 +94,20 @@ def build_download_options(
             "format": _FORMAT_SELECTOR,
             "outtmpl": output_template,
             "noplaylist": True,
-            "playlistend": max(1, config.max_playlist_items),
-            "concurrent_fragment_downloads": max(1, config.concurrent_fragments),
+            "playlistend": max(1, config.limits.max_playlist_items),
+            "concurrent_fragment_downloads": max(1, config.network.concurrent_fragments),
             "progress_hooks": [progress_hook],
             "postprocessor_hooks": [postprocessor_hook],
             "postprocessors": _build_postprocessors(codec),
         }
     )
 
-    if config.max_file_size_mb > 0:
+    if config.limits.max_file_size_mb > 0:
         # refuse oversized media before it is written to disk
-        options["max_filesize"] = config.max_file_size_mb * 1024 * 1024
+        options["max_filesize"] = config.limits.max_file_size_mb * 1024 * 1024
 
-    if config.max_duration_seconds > 0:
-        options["match_filter"] = _max_duration_filter(config.max_duration_seconds)
+    if config.limits.max_duration_seconds > 0:
+        options["match_filter"] = _max_duration_filter(config.limits.max_duration_seconds)
 
     return options
 

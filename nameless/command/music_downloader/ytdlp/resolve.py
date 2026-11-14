@@ -57,6 +57,6 @@ async def search_tracks(
     if not normalized:
         raise DownloadCommandError("Search query is empty.")
 
-    candidates = await search(client, normalized, max(1, config.link_candidate_limit))
+    candidates = await search(client, normalized, max(1, config.links.link_candidate_limit))
     logger.debug("Search for %r returned %d candidate(s)", normalized, len(candidates))
     return [candidate.to_track_metadata() for candidate in candidates]

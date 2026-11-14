@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 from nameless.command.chatbot.images import ImageFetcher
-from nameless.config import NamelessChatbotConfig
+from nameless.config import NamelessChatbotConfig, NamelessChatbotVisionConfig
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"fake-image-body"
 
@@ -55,7 +55,7 @@ async def test_image_fetcher_rejects_non_image_content_type():
 
 @pytest.mark.asyncio
 async def test_image_fetcher_rejects_oversized_image():
-    fetcher = ImageFetcher(NamelessChatbotConfig(image_max_bytes=4))
+    fetcher = ImageFetcher(NamelessChatbotConfig(vision=NamelessChatbotVisionConfig(image_max_bytes=4)))
     client = MagicMock()
     client.get = AsyncMock(return_value=_response(PNG_BYTES, "image/png"))
     client.aclose = AsyncMock()

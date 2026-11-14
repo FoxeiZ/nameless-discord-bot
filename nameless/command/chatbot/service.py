@@ -45,11 +45,11 @@ class ChatbotService:
         cfg = config if config is not None else NamelessChatbotConfig()
 
         self._client = AsyncOpenAI(
-            base_url=cfg.base_url,
-            api_key=cfg.api_key or "none",
+            base_url=cfg.api.base_url,
+            api_key=cfg.api.api_key or "none",
         )
-        self._model = cfg.model
-        self._temperature = cfg.temperature
+        self._model = cfg.api.model
+        self._temperature = cfg.api.temperature
         self._config = cfg
         self._images = ImageFetcher(cfg)
 
@@ -118,9 +118,9 @@ class ChatbotService:
             model=self._model,
             messages=messages,  # pyright: ignore[reportArgumentType]
             temperature=self._temperature,
-            max_tokens=self._config.max_tokens,
-            frequency_penalty=self._config.frequency_penalty,
-            presence_penalty=self._config.presence_penalty,
+            max_tokens=self._config.api.max_tokens,
+            frequency_penalty=self._config.repeat.frequency_penalty,
+            presence_penalty=self._config.repeat.presence_penalty,
         )
         first_choice = response.choices[0]
         raw_content = first_choice.message.content
@@ -176,11 +176,11 @@ class ChatbotService:
             turn["content"]
             for turn in history
             if turn["role"] == "assistant" and isinstance(turn["content"], str) and turn["content"].strip()
-        ][-self._config.repeat_context_turns :]
+        ][-self._config.repeat.repeat_context_turns :]
 
         return any(
-            self._is_repeat(reply, previous, self._config.repeat_similarity_threshold)
-            or self._is_structural_repeat(reply, previous, self._config.structural_repeat_jaccard)
+            self._is_repeat(reply, previous, self._config.repeat.repeat_similarity_threshold)
+            or self._is_structural_repeat(reply, previous, self._config.repeat.structural_repeat_jaccard)
             for previous in assistant_turns
         )
 

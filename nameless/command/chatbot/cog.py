@@ -76,9 +76,9 @@ class ChatbotCog(commands.Cog):
         self.config: NamelessConfig = bot.config
         chatbot_cfg = bot.config.chatbot
         self.buffer = ChannelChatBuffer(
-            max_messages=chatbot_cfg.history_limit,
+            max_messages=chatbot_cfg.history.history_limit,
             prefixes=bot.config.command.prefixes,
-            collect_attachments=chatbot_cfg.vision,
+            collect_attachments=chatbot_cfg.vision.vision,
         )
         self.service = ChatbotService(config=chatbot_cfg)
         self._guild_cache: dict[int, GuildChatbotState] = {}
@@ -95,13 +95,13 @@ class ChatbotCog(commands.Cog):
 
     async def _hydrate_channel(self, channel_id: int) -> None:
         """Load persisted history into the buffer once per process per channel."""
-        if channel_id in self._hydrated_channels or not self.config.chatbot.persist_history:
+        if channel_id in self._hydrated_channels or not self.config.chatbot.history.persist_history:
             return
         self._hydrated_channels.add(channel_id)
 
         async with db.get_session_context() as session:
             repo = ChatbotMessageRepository(session)
-            rows = await repo.get_recent(channel_id, self.config.chatbot.history_limit)
+            rows = await repo.get_recent(channel_id, self.config.chatbot.history.history_limit)
 
         if rows:
             self.buffer.hydrate(channel_id, [self._row_to_cached(row) for row in rows])
@@ -139,13 +139,13 @@ class ChatbotCog(commands.Cog):
 
     async def _persist_message(self, cached: CachedMessage, channel_id: int, guild_id: int) -> None:
         """Write a buffered line to the database and bound the per-channel store."""
-        if not self.config.chatbot.persist_history or cached.message_id == 0:
+        if not self.config.chatbot.history.persist_history or cached.message_id == 0:
             return
 
         async with db.get_session_context() as session:
             repo = ChatbotMessageRepository(session)
             await repo.add(self._cached_to_row(cached, channel_id, guild_id))
-            await repo.prune(channel_id, self.config.chatbot.history_store_limit)
+            await repo.prune(channel_id, self.config.chatbot.history.history_store_limit)
 
     async def _is_admin_or_owner(self, interaction: discord.Interaction) -> bool:
         if await self.bot.is_owner(interaction.user):
@@ -380,8 +380,8 @@ class ChatbotCog(commands.Cog):
 
         assert interaction.guild_id is not None
         state = await self._get_or_load_guild_state(interaction.guild_id)
-        base = self.config.chatbot.chime_in_chance
-        cap = self.config.chatbot.chime_max_chance
+        base = self.config.chatbot.chime.chime_in_chance
+        cap = self.config.chatbot.chime.chime_max_chance
 
         if not state.chime_words:
             await interaction.response.send_message(
@@ -626,7 +626,7 @@ class ChatbotCog(commands.Cog):
 
     def _chime_chance(self, content_lower: str, state: GuildChatbotState) -> float:
         """Ambient chance: base plus matched chime words, capped by ``chime_max_chance``."""
-        base = min(1.0, max(0.0, self.config.chatbot.chime_in_chance))
+        base = min(1.0, max(0.0, self.config.chatbot.chime.chime_in_chance))
         if not state.chime_words:
             return base
 
@@ -635,7 +635,7 @@ class ChatbotCog(commands.Cog):
             for word, weight in state.chime_words.items()
             if re.search(rf"\b{re.escape(word)}\b", content_lower)
         )
-        ceiling = max(base, self.config.chatbot.chime_max_chance)
+        ceiling = max(base, self.config.chatbot.chime.chime_max_chance)
         return min(ceiling, base + points / 100)
 
     def _should_respond(self, message: discord.Message, state: GuildChatbotState) -> bool:
@@ -690,7 +690,7 @@ class ChatbotCog(commands.Cog):
         # 5. ambient chime in
         now = time.monotonic()
         last_spoke = self._last_unsolicited_reply.get(message.channel.id, 0.0)
-        cooldown = self.config.chatbot.cooldown_seconds
+        cooldown = self.config.chatbot.chime.cooldown_seconds
         if now - last_spoke < cooldown:
             return False
 

@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from nameless.command.chatbot.personas import PERSONAS, resolve_system_prompt
 from nameless.command.chatbot.service import ChatbotService
-from nameless.config import NamelessChatbotConfig
+from nameless.config import NamelessChatbotConfig, NamelessChatbotRepeatConfig
 
 if TYPE_CHECKING:
     from nameless.command.chatbot.models import ChatTurn
@@ -294,7 +294,11 @@ async def test_generate_response_retries_a_structural_repeat():
 
 @pytest.mark.asyncio
 async def test_generate_response_forwards_repetition_penalties():
-    service = ChatbotService(NamelessChatbotConfig(frequency_penalty=0.4, presence_penalty=0.2))
+    service = ChatbotService(
+        NamelessChatbotConfig(
+            repeat=NamelessChatbotRepeatConfig(frequency_penalty=0.4, presence_penalty=0.2)
+        )
+    )
 
     choice = MagicMock()
     choice.message.content = "hello there"
@@ -311,7 +315,7 @@ async def test_generate_response_forwards_repetition_penalties():
 
 @pytest.mark.asyncio
 async def test_generate_response_compares_against_recent_turns_not_only_the_last():
-    service = ChatbotService(NamelessChatbotConfig(repeat_context_turns=3))
+    service = ChatbotService(NamelessChatbotConfig(repeat=NamelessChatbotRepeatConfig(repeat_context_turns=3)))
     history: list[ChatTurn] = [
         {"role": "assistant", "content": _TEMPLATE_A},
         {"role": "user", "content": "Alex: unrelated"},

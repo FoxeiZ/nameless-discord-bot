@@ -13,7 +13,11 @@ from nameless.command.music_downloader.ytdlp.resolve import (
     validate_duration,
     validate_file_size,
 )
-from nameless.config import NamelessMusicDownloaderConfig, nameless_config
+from nameless.config import (
+    NamelessDownloaderLimitsConfig,
+    NamelessMusicDownloaderConfig,
+    nameless_config,
+)
 from nameless.nameless import Nameless
 
 if TYPE_CHECKING:
@@ -198,7 +202,9 @@ class TestRunDownload:
         controller: MagicMock,
         tmp_path: Path,
     ) -> None:
-        config = NamelessMusicDownloaderConfig(max_duration_seconds=1)
+        config = NamelessMusicDownloaderConfig(
+            limits=NamelessDownloaderLimitsConfig(max_duration_seconds=1)
+        )
         original = cog.config.music_downloader
         cog.config.music_downloader = config
 

@@ -3,17 +3,20 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import pytest
 from nameless.config import (
     LavalinkNode,
     NamelessChatbotConfig,
     NamelessCommands,
     NamelessConfig,
     NamelessDatabaseConfig,
+    NamelessDownloaderLinksConfig,
     NamelessMusicDownloaderConfig,
     interpolate_env_vars,
     load_config,
     nameless_config,
 )
+from pydantic import ValidationError
 
 
 def test_music_downloader_config_defaults() -> None:
@@ -22,19 +25,19 @@ def test_music_downloader_config_defaults() -> None:
     assert config.enabled is True
     assert config.download_root == "Downloads"
     assert config.audio_format == "opus"
-    assert config.max_playlist_items == 100
-    assert config.js_runtime == ""
-    assert config.cookies_file == ""
-    assert config.proxy == ""
-    assert config.socket_timeout == 20
-    assert config.concurrent_fragments == 4
-    assert config.enrich_metadata is False
-    assert config.enrich_timeout == 5
-    assert config.write_lrc_sidecar is False
-    assert config.link_conversion is True
-    assert config.link_match_threshold == 0.75
-    assert config.link_candidate_limit == 5
-    assert config.link_pick_margin == 0.10
+    assert config.limits.max_playlist_items == 100
+    assert config.network.js_runtime == ""
+    assert config.network.cookies_file == ""
+    assert config.network.proxy == ""
+    assert config.network.socket_timeout == 20
+    assert config.network.concurrent_fragments == 4
+    assert config.metadata.enrich_metadata is False
+    assert config.metadata.enrich_timeout == 5
+    assert config.metadata.write_lrc_sidecar is False
+    assert config.links.link_conversion is True
+    assert config.links.link_match_threshold == 0.75
+    assert config.links.link_candidate_limit == 5
+    assert config.links.link_pick_margin == 0.10
 
 
 def test_music_downloader_config_registered_on_singleton() -> None:
@@ -42,11 +45,11 @@ def test_music_downloader_config_registered_on_singleton() -> None:
 
 
 def test_music_downloader_config_accepts_partial_override() -> None:
-    config = NamelessMusicDownloaderConfig(audio_format="flac", link_match_threshold=0.9)
+    config = NamelessMusicDownloaderConfig(audio_format="flac", links=NamelessDownloaderLinksConfig(link_match_threshold=0.9))
 
     assert config.audio_format == "flac"
-    assert config.link_match_threshold == 0.9
-    assert config.max_playlist_items == 100
+    assert config.links.link_match_threshold == 0.9
+    assert config.limits.max_playlist_items == 100
 
 
 def test_env_var_interpolation() -> None:
@@ -93,7 +96,7 @@ def test_chatbot_config_api_key_env_fallback() -> None:
     os.environ["CHATBOT_API_KEY"] = "test-chatbot-key"
     try:
         cfg = NamelessChatbotConfig()
-        assert cfg.api_key == "test-chatbot-key"
+        assert cfg.api.api_key == "test-chatbot-key"
     finally:
         os.environ.pop("CHATBOT_API_KEY", None)
 
@@ -128,3 +131,28 @@ def test_load_config_from_example(tmp_path: Path) -> None:
     assert loaded.nameless.version == "2026.06.13"
     assert loaded.database.url.startswith("sqlite+aiosqlite:///")
     assert loaded.dev.enabled is True
+
+
+def test_unknown_key_is_rejected() -> None:
+    """A stale or misspelled key must fail the load, not be silently dropped."""
+    with pytest.raises(ValidationError):
+        NamelessConfig.model_validate({"chatbot": {"history_limit": 42}})
+
+
+def test_old_flat_chatbot_key_is_rejected_after_the_split() -> None:
+    with pytest.raises(ValidationError):
+        NamelessChatbotConfig.model_validate({"base_url": "https://example.invalid/v1"})
+
+
+def test_nested_chatbot_section_is_accepted() -> None:
+    cfg = NamelessConfig.model_validate(
+        {"chatbot": {"api": {"model": "some-model"}, "history": {"history_limit": 42}}}
+    )
+
+    assert cfg.chatbot.api.model == "some-model"
+    assert cfg.chatbot.history.history_limit == 42
+
+
+def test_unknown_key_in_a_nested_section_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        NamelessConfig.model_validate({"music_downloader": {"links": {"link_conversions": True}}})

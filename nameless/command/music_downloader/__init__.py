@@ -455,7 +455,7 @@ class MusicDownloaderCommand(commands.Cog):
             # third-party link conversion (spotify, deezer, tidal, apple music)
             resolver = get_resolver(query)
             if resolver is not None:
-                if not self.config.music_downloader.link_conversion:
+                if not self.config.music_downloader.links.link_conversion:
                     raise UnsupportedUrlError("Link conversion is currently disabled.")
 
                 service_name = getattr(resolver, "source", None) or "streaming"
@@ -472,7 +472,7 @@ class MusicDownloaderCommand(commands.Cog):
 
                 if resolved.is_collection:
                     collection_name = resolved.collection_title or "Collection"
-                    max_items = self.config.music_downloader.max_playlist_items
+                    max_items = self.config.music_downloader.limits.max_playlist_items
                     items_to_convert = resolved.tracks[:max_items]
                     tracks_meta: list[TrackMetadata] = []
 
@@ -531,7 +531,7 @@ class MusicDownloaderCommand(commands.Cog):
                     collection = await resolve_url(
                         ytdlp_client,
                         query,
-                        max_items=max(1, self.config.music_downloader.max_playlist_items),
+                        max_items=max(1, self.config.music_downloader.limits.max_playlist_items),
                     )
                     tracks = [candidate.to_track_metadata() for candidate in collection.tracks]
                     collection_name = collection.title
@@ -612,7 +612,7 @@ class MusicDownloaderCommand(commands.Cog):
                 status.current_service = "ytdlp"
 
             try:
-                validate_duration(track, self.config.music_downloader.max_duration_seconds)
+                validate_duration(track, self.config.music_downloader.limits.max_duration_seconds)
 
                 url = track.get("external_links", {}).get("webpage") or track.get("id") or ""
                 if not url.startswith("http"):
@@ -624,7 +624,7 @@ class MusicDownloaderCommand(commands.Cog):
                 self.logger.info("Downloading track '%s' via yt-dlp", track["title"])
                 downloaded_path = await ytdlp_client.download(url, output_dir, on_progress=_on_progress)
 
-                await validate_file_size(downloaded_path, self.config.music_downloader.max_file_size_mb)
+                await validate_file_size(downloaded_path, self.config.music_downloader.limits.max_file_size_mb)
 
                 if fetch_lyrics:
                     await self._attach_lyrics(track)

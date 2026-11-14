@@ -9,7 +9,7 @@ import discord
 import pytest
 from nameless.command.chatbot.cog import ChatbotCog, _context_stats, _format_context_preview
 from nameless.command.chatbot.models import ChatTurn, GuildChatbotState
-from nameless.config import NamelessChatbotConfig, NamelessConfig
+from nameless.config import NamelessChatbotChimeConfig, NamelessChatbotConfig, NamelessConfig
 
 
 @pytest.fixture(autouse=True)
@@ -461,7 +461,9 @@ def _build_cog() -> tuple[MagicMock, ChatbotCog]:
 
 def _build_chime_cog(*, base: float = 0.2, cap: float = 0.8) -> ChatbotCog:
     bot = MagicMock()
-    bot.config = NamelessConfig(chatbot=NamelessChatbotConfig(chime_in_chance=base, chime_max_chance=cap))
+    bot.config = NamelessConfig(
+        chatbot=NamelessChatbotConfig(chime=NamelessChatbotChimeConfig(chime_in_chance=base, chime_max_chance=cap))
+    )
     bot_user = MagicMock(spec=discord.ClientUser)
     bot_user.id = 1000
     bot_user.name = "huahua"

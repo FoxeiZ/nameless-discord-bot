@@ -50,7 +50,7 @@ class ImageFetcher:
     def client(self) -> httpx.AsyncClient:
         if self._client is None:
             self._client = httpx.AsyncClient(
-                timeout=self._config.image_fetch_timeout,
+                timeout=self._config.vision.image_fetch_timeout,
                 follow_redirects=True,
             )
         return self._client
@@ -105,12 +105,12 @@ class ImageFetcher:
             return None
 
         body = response.content
-        if len(body) > self._config.image_max_bytes:
+        if len(body) > self._config.vision.image_max_bytes:
             logger.warning(
                 "Image %s is %d bytes, above the %d byte cap; skipping",
                 url,
                 len(body),
-                self._config.image_max_bytes,
+                self._config.vision.image_max_bytes,
             )
             return None
 
