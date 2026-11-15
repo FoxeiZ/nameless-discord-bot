@@ -190,7 +190,7 @@ image_fetch_timeout = 10.0
 # :ping_when_crowded | bool: ping the addressed person when quoting in a crowded channel
 [chatbot.pacing]
 split_replies = true
-reply_debounce_seconds = 1.0
+reply_debounce_seconds = 4.0
 max_reply_messages = 3
 density_window_seconds = 60.0
 ping_when_crowded = false

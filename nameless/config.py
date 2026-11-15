@@ -289,10 +289,13 @@ class NamelessChatbotPacingConfig(NamelessBaseModel):
 
     ``max_reply_messages`` counts the interim announcement, so a tool reply with an
     interim line and the default of three sends at most two reply parts.
+
+    ``reply_debounce_seconds`` defaults to four seconds, which live testing showed is
+    enough to fold a typed burst into one reply.
     """
 
     split_replies: bool = True
-    reply_debounce_seconds: float = Field(default=1.0, ge=0.0)
+    reply_debounce_seconds: float = Field(default=4.0, ge=0.0)
     max_reply_messages: int = Field(default=3, ge=1)
     density_window_seconds: float = Field(default=60.0, gt=0.0)
     ping_when_crowded: bool = False

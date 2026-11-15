@@ -197,7 +197,7 @@ def test_chatbot_pacing_config_defaults() -> None:
     cfg = NamelessConfig().chatbot.pacing
 
     assert cfg.split_replies is True
-    assert cfg.reply_debounce_seconds == 1.0
+    assert cfg.reply_debounce_seconds == 4.0
     assert cfg.max_reply_messages == 3
     assert cfg.density_window_seconds == 60.0
     assert cfg.ping_when_crowded is False
