@@ -1056,6 +1056,41 @@ async def test_chatbot_cog_gives_one_follow_up_batch_for_messages_during_generat
 
 
 @pytest.mark.asyncio
+async def test_chatbot_cog_worker_survives_a_failed_reply():
+    """A failed generation must not orphan a queued follow-up batch."""
+    bot, cog = _build_cog()
+    cog._user_privacy_cache[2000] = True
+
+    first = _make_message(6110, "<@1000> first", mentions=[bot.user])
+    second = _make_message(6111, "<@1000> second", mentions=[bot.user])
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+    handled: list[discord.Message] = []
+
+    async def flaky_respond(message: discord.Message, guild_id: int) -> None:
+        handled.append(message)
+        if len(handled) == 1:
+            started.set()
+            await release.wait()
+            raise RuntimeError("send failed")
+
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+    with (
+        patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
+        patch.object(cog, "_respond", side_effect=flaky_respond),
+    ):
+        await cog.on_message(first)
+        await asyncio.wait_for(started.wait(), timeout=2)
+
+        await cog.on_message(second)
+        release.set()
+        await asyncio.wait_for(cog._reply_workers[555], timeout=2)
+
+    assert handled == [first, second]
+
+
+@pytest.mark.asyncio
 async def test_chatbot_cog_unload_cancels_a_pending_reply():
     bot, cog = _build_cog()
     cog.config.chatbot.pacing.reply_debounce_seconds = 30.0

@@ -866,7 +866,12 @@ class ChatbotCog(commands.Cog):
                 self._pending_replies.pop(channel_id, None)
                 lock = self._channel_locks.setdefault(channel_id, asyncio.Lock())
                 async with lock:
-                    await self._respond(pending.message, pending.guild_id)
+                    try:
+                        await self._respond(pending.message, pending.guild_id)
+                    except Exception:
+                        # keep the worker alive for any follow-up batch instead of
+                        # orphaning a queued trigger when one reply fails
+                        logger.error("Chatbot reply failed in channel %s", channel_id, exc_info=True)
         finally:
             self._reply_workers.pop(channel_id, None)
 
