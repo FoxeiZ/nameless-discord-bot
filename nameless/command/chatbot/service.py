@@ -59,9 +59,9 @@ _TOOLS_PROMPT = """Tool use:
 
 # style rules for a reply the cog splits into several short chat messages
 _BURST_PROMPT = """Reply style:
-- Send one to three short messages, one thought per line, with no blank lines.
-- Each line is sent as its own message, so do not use lists, headings, or markdown.
-- Keep every line short. Use more than one line only when the thought really needs it."""
+Write one short message; that is the normal reply. Only when you truly have two separate
+thoughts may you put the second on its own line, and never more than two lines. Lines are
+sent as separate messages, so do not use lists, headings, or markdown."""
 
 # filler words dropped before a structural comparison; the content words are what carry the bit
 _STOPWORDS = frozenset(

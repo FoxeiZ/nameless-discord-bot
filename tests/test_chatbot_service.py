@@ -228,6 +228,19 @@ def test_shared_rules_cover_a_fresh_greeting(persona: str):
     assert "holds only a greeting" in prompt
 
 
+@pytest.mark.parametrize("persona", sorted(PERSONAS))
+def test_shared_rules_handle_a_bare_ping_without_a_void_line(persona: str):
+    prompt = resolve_system_prompt(NamelessChatbotConfig(persona=persona), "huahua")
+    assert "bare ping" in prompt
+    assert "Do not claim the channel is empty" in prompt
+
+
+@pytest.mark.parametrize("persona", sorted(PERSONAS))
+def test_shared_rules_forbid_extending_the_same_bit(persona: str):
+    prompt = resolve_system_prompt(NamelessChatbotConfig(persona=persona), "huahua")
+    assert "Do not extend a joke or a comparison twice" in prompt
+
+
 def test_custom_system_prompt_bypasses_preset_rules():
     service = ChatbotService(NamelessChatbotConfig(system_prompt="be {bot_name} exactly"))
     prompt = service._system_prompt("huahua")
@@ -1021,13 +1034,13 @@ async def test_generate_response_returns_burst_parts():
 def test_burst_prompt_is_appended_when_splitting_is_on():
     service = ChatbotService(NamelessChatbotConfig())
 
-    assert "one thought per line" in service._system_prompt("huahua")
+    assert "Write one short message" in service._system_prompt("huahua")
 
 
 def test_burst_prompt_is_absent_when_splitting_is_off():
     service = _pacing_service(split_replies=False)
 
-    assert "one thought per line" not in service._system_prompt("huahua")
+    assert "Write one short message" not in service._system_prompt("huahua")
 
 
 def _status_error(status_code: int, headers: dict[str, str] | None = None) -> APIStatusError:
