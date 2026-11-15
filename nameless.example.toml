@@ -188,12 +188,18 @@ image_fetch_timeout = 10.0
 # :max_reply_messages | int: hard cap on messages per reply, counting the interim tool line
 # :density_window_seconds | float: how far back to look when deciding the channel is crowded
 # :ping_when_crowded | bool: ping the addressed person when quoting in a crowded channel
+# :typing_extend_seconds | float: how much one typing event adds to the reply wait; 0 disables
+# :typing_wait_multiplier | float: wait cap as a multiple of the debounce
+# :typing_max_wait_seconds | float: absolute cap on the wait, even while someone keeps typing
 [chatbot.pacing]
 split_replies = true
 reply_debounce_seconds = 4.0
 max_reply_messages = 3
 density_window_seconds = 60.0
 ping_when_crowded = false
+typing_extend_seconds = 8.0
+typing_wait_multiplier = 3.0
+typing_max_wait_seconds = 30.0
 
 # :enabled | bool: offer function-calling tools to the model; off leaves behaviour unchanged
 # :max_rounds | int: tool-call rounds allowed per reply before the loop forces a text answer

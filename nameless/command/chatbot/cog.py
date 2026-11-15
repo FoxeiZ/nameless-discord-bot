@@ -27,6 +27,7 @@ from nameless.db.repositories import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from datetime import datetime
 
     from nameless.command.chatbot.models import ChatTurn, ContentPart
     from nameless.config import NamelessConfig
@@ -49,6 +50,7 @@ class _PendingReply:
     message: discord.Message
     guild_id: int
     deadline: float
+    expires_at: float
 
 
 class ChatbotCog(commands.Cog):
@@ -840,15 +842,54 @@ class ChatbotCog(commands.Cog):
     def _schedule_reply(self, message: discord.Message, guild_id: int) -> None:
         """Queue a reply and restart this channel's debounce window."""
         channel_id = message.channel.id
+        pacing = self.config.chatbot.pacing
+        now = time.monotonic()
+        wait_cap = max(
+            pacing.reply_debounce_seconds,
+            min(
+                pacing.reply_debounce_seconds * pacing.typing_wait_multiplier,
+                pacing.typing_max_wait_seconds,
+            ),
+        )
         self._pending_replies[channel_id] = _PendingReply(
             message=message,
             guild_id=guild_id,
-            deadline=time.monotonic() + self.config.chatbot.pacing.reply_debounce_seconds,
+            deadline=now + pacing.reply_debounce_seconds,
+            expires_at=now + wait_cap,
         )
 
         worker = self._reply_workers.get(channel_id)
         if worker is None or worker.done():
             self._reply_workers[channel_id] = asyncio.create_task(self._reply_worker(channel_id))
+
+    def _extend_pending_reply(self, pending: _PendingReply) -> None:
+        """Push a queued reply's deadline out, never past the burst's hard cap."""
+        extend = self.config.chatbot.pacing.typing_extend_seconds
+        if extend <= 0:
+            return
+        extended = min(time.monotonic() + extend, pending.expires_at)
+        pending.deadline = max(pending.deadline, extended)
+
+    @commands.Cog.listener()
+    async def on_typing(
+        self,
+        channel: discord.abc.Messageable,
+        user: discord.User | discord.Member,
+        when: datetime,
+    ) -> None:
+        """Hold a queued reply while the person it answers is still typing.
+
+        Only the trigger's author extends the window, so another person's typing cannot
+        stall someone else's answer. Discord repeats the event roughly every ten seconds
+        and never reports when typing stopped, so this can only lengthen the wait, up to
+        the configured cap.
+        """
+        if user.bot or not isinstance(channel, discord.abc.GuildChannel):
+            return
+        pending = self._pending_replies.get(channel.id)
+        if pending is None or pending.message.author.id != user.id:
+            return
+        self._extend_pending_reply(pending)
 
     async def _reply_worker(self, channel_id: int) -> None:
         """Wait for quiet, then reply once per burst.

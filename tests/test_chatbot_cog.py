@@ -533,6 +533,7 @@ def _make_message(
     message.author.display_name = "Alice"
     message.guild = MagicMock()
     message.guild.id = 123
+    message.channel = MagicMock(spec=discord.TextChannel)
     message.channel.id = channel_id
     message.channel.send = AsyncMock()
     message.clean_content = content
@@ -1304,6 +1305,218 @@ async def test_chatbot_cog_sends_each_burst_part_as_its_own_message():
 
     assert [call.args[0] for call in message.channel.send.await_args_list] == ["one", "two", "three"]
     message.reply.assert_not_awaited()
+
+
+def _configure_typing(
+    cog: ChatbotCog,
+    *,
+    debounce: float = 4.0,
+    extend: float = 8.0,
+    multiplier: float = 3.0,
+    max_wait: float = 30.0,
+) -> None:
+    pacing = cog.config.chatbot.pacing
+    pacing.reply_debounce_seconds = debounce
+    pacing.typing_extend_seconds = extend
+    pacing.typing_wait_multiplier = multiplier
+    pacing.typing_max_wait_seconds = max_wait
+
+
+async def _stop_worker(cog: ChatbotCog, channel_id: int = 555) -> None:
+    """Cancel a queued reply worker and wait for the cancellation to land."""
+    worker = cog._reply_workers.get(channel_id)
+    cog._pending_replies.pop(channel_id, None)
+    if worker is None:
+        return
+    if not worker.done():
+        worker.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await worker
+
+
+@pytest.mark.asyncio
+async def test_typing_extends_a_pending_reply():
+    bot, cog = _build_cog()
+    _configure_typing(cog)
+    cog._user_privacy_cache[2000] = True
+
+    message = _make_message(9600, "<@1000> hi", mentions=[bot.user])
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+
+    with (
+        patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
+        patch.object(cog, "_respond", new_callable=AsyncMock),
+    ):
+        await cog.on_message(message)
+        pending = cog._pending_replies[555]
+        before = pending.deadline
+
+        await cog.on_typing(message.channel, message.author, datetime.now(UTC))
+
+        assert pending.deadline > before
+        assert pending.deadline <= pending.expires_at
+        await _stop_worker(cog)
+
+
+@pytest.mark.asyncio
+async def test_another_author_typing_does_not_hold_the_reply():
+    bot, cog = _build_cog()
+    _configure_typing(cog)
+    cog._user_privacy_cache[2000] = True
+
+    message = _make_message(9610, "<@1000> hi", mentions=[bot.user])
+    other = _make_message(9611, "unrelated")
+    other.author.id = 3000
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+
+    with (
+        patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
+        patch.object(cog, "_respond", new_callable=AsyncMock),
+    ):
+        await cog.on_message(message)
+        pending = cog._pending_replies[555]
+        before = pending.deadline
+
+        await cog.on_typing(message.channel, other.author, datetime.now(UTC))
+
+        assert pending.deadline == before
+        await _stop_worker(cog)
+
+
+@pytest.mark.asyncio
+async def test_the_bot_typing_does_not_hold_the_reply():
+    bot, cog = _build_cog()
+    _configure_typing(cog)
+    cog._user_privacy_cache[2000] = True
+
+    message = _make_message(9620, "<@1000> hi", mentions=[bot.user])
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+
+    with (
+        patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
+        patch.object(cog, "_respond", new_callable=AsyncMock),
+    ):
+        await cog.on_message(message)
+        pending = cog._pending_replies[555]
+        before = pending.deadline
+
+        await cog.on_typing(message.channel, bot.user, datetime.now(UTC))
+
+        assert pending.deadline == before
+        await _stop_worker(cog)
+
+
+@pytest.mark.asyncio
+async def test_typing_without_a_queued_reply_does_nothing():
+    _bot, cog = _build_cog()
+    _configure_typing(cog)
+
+    message = _make_message(9630, "just chatting")
+
+    await cog.on_typing(message.channel, message.author, datetime.now(UTC))
+
+    assert 555 not in cog._pending_replies
+    assert 555 not in cog._reply_workers
+
+
+@pytest.mark.asyncio
+async def test_typing_never_extends_past_the_burst_cap():
+    bot, cog = _build_cog()
+    _configure_typing(cog, extend=1000.0, multiplier=3.0, max_wait=30.0)
+    cog._user_privacy_cache[2000] = True
+
+    message = _make_message(9640, "<@1000> hi", mentions=[bot.user])
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+
+    with (
+        patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
+        patch.object(cog, "_respond", new_callable=AsyncMock),
+    ):
+        await cog.on_message(message)
+        pending = cog._pending_replies[555]
+
+        for _ in range(3):
+            await cog.on_typing(message.channel, message.author, datetime.now(UTC))
+
+        assert pending.deadline == pending.expires_at
+        await _stop_worker(cog)
+
+
+@pytest.mark.asyncio
+async def test_a_new_message_resets_the_extended_window():
+    bot, cog = _build_cog()
+    _configure_typing(cog)
+    cog._user_privacy_cache[2000] = True
+
+    first = _make_message(9650, "<@1000> one", mentions=[bot.user])
+    second = _make_message(9651, "<@1000> two", mentions=[bot.user])
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+
+    with (
+        patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
+        patch.object(cog, "_respond", new_callable=AsyncMock),
+    ):
+        await cog.on_message(first)
+        await cog.on_typing(first.channel, first.author, datetime.now(UTC))
+
+        await cog.on_message(second)
+        pending = cog._pending_replies[555]
+        now = time.monotonic()
+
+        assert pending.message is second
+        assert pending.deadline - now <= 4.2
+        assert pending.expires_at - pending.deadline <= 8.2
+        await _stop_worker(cog)
+
+
+@pytest.mark.asyncio
+async def test_typing_extension_can_be_disabled():
+    bot, cog = _build_cog()
+    _configure_typing(cog, extend=0.0)
+    cog._user_privacy_cache[2000] = True
+
+    message = _make_message(9660, "<@1000> hi", mentions=[bot.user])
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+
+    with (
+        patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
+        patch.object(cog, "_respond", new_callable=AsyncMock),
+    ):
+        await cog.on_message(message)
+        pending = cog._pending_replies[555]
+        before = pending.deadline
+
+        await cog.on_typing(message.channel, message.author, datetime.now(UTC))
+
+        assert pending.deadline == before
+        await _stop_worker(cog)
+
+
+@pytest.mark.asyncio
+async def test_a_typing_event_postpones_the_worker():
+    bot, cog = _build_cog()
+    _configure_typing(cog, debounce=0.1, extend=0.3)
+    cog._user_privacy_cache[2000] = True
+
+    message = _make_message(9670, "<@1000> hi", mentions=[bot.user])
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+    handled_at: list[float] = []
+
+    async def record(message: discord.Message, guild_id: int) -> None:
+        handled_at.append(time.monotonic())
+
+    with (
+        patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
+        patch.object(cog, "_respond", side_effect=record),
+    ):
+        started = time.monotonic()
+        await cog.on_message(message)
+        await asyncio.sleep(0.05)
+        await cog.on_typing(message.channel, message.author, datetime.now(UTC))
+        await asyncio.wait_for(cog._reply_workers[555], timeout=5)
+
+    assert handled_at
+    assert handled_at[0] - started >= 0.3
 
 
 @pytest.mark.asyncio

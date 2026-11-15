@@ -292,6 +292,12 @@ class NamelessChatbotPacingConfig(NamelessBaseModel):
 
     ``reply_debounce_seconds`` defaults to four seconds, which live testing showed is
     enough to fold a typed burst into one reply.
+
+    Typing events extend a queued reply so a burst still being typed is not cut off.
+    Discord repeats the event about every ten seconds and never reports when typing
+    stopped, so the wait is bounded: ``typing_wait_multiplier`` times the debounce, and
+    never beyond ``typing_max_wait_seconds``. ``typing_extend_seconds`` of zero disables
+    the extension entirely.
     """
 
     split_replies: bool = True
@@ -299,6 +305,9 @@ class NamelessChatbotPacingConfig(NamelessBaseModel):
     max_reply_messages: int = Field(default=3, ge=1)
     density_window_seconds: float = Field(default=60.0, gt=0.0)
     ping_when_crowded: bool = False
+    typing_extend_seconds: float = Field(default=8.0, ge=0.0)
+    typing_wait_multiplier: float = Field(default=3.0, ge=1.0)
+    typing_max_wait_seconds: float = Field(default=30.0, gt=0.0)
 
 
 class NamelessChatbotToolsSearchConfig(NamelessBaseModel):

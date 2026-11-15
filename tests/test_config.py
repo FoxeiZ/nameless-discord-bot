@@ -201,6 +201,19 @@ def test_chatbot_pacing_config_defaults() -> None:
     assert cfg.max_reply_messages == 3
     assert cfg.density_window_seconds == 60.0
     assert cfg.ping_when_crowded is False
+    assert cfg.typing_extend_seconds == 8.0
+    assert cfg.typing_wait_multiplier == 3.0
+    assert cfg.typing_max_wait_seconds == 30.0
+
+
+def test_chatbot_pacing_rejects_a_negative_typing_extension() -> None:
+    with pytest.raises(ValidationError):
+        NamelessConfig.model_validate({"chatbot": {"pacing": {"typing_extend_seconds": -1}}})
+
+
+def test_chatbot_pacing_rejects_a_multiplier_below_one() -> None:
+    with pytest.raises(ValidationError):
+        NamelessConfig.model_validate({"chatbot": {"pacing": {"typing_wait_multiplier": 0.5}}})
 
 
 def test_chatbot_pacing_accepts_a_nested_override() -> None:
