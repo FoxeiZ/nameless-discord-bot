@@ -13,7 +13,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from nameless.command.chatbot.search.base import SearchProvider, SearchResponse, SearchResult
-from nameless.command.chatbot.search.brave import BraveProvider
+from nameless.command.chatbot.search.langsearch import LangSearchProvider
 from nameless.command.chatbot.search.tavily import TavilyProvider
 
 if TYPE_CHECKING:
@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 # default priority; config may reorder or drop entries
 PROVIDERS: dict[str, type[SearchProvider]] = {
     TavilyProvider.name: TavilyProvider,
-    BraveProvider.name: BraveProvider,
+    LangSearchProvider.name: LangSearchProvider,
 }
 
 SEARCH_FAILURE_MESSAGE = "ERROR: web search is unavailable right now."
@@ -64,8 +64,8 @@ def build_search_chain(config: NamelessChatbotToolsSearchConfig, *, timeout: flo
 def _key_for(name: str, config: NamelessChatbotToolsSearchConfig) -> str:
     if name == TavilyProvider.name:
         return config.tavily_api_key
-    if name == BraveProvider.name:
-        return config.brave_api_key
+    if name == LangSearchProvider.name:
+        return config.langsearch_api_key
     return ""
 
 

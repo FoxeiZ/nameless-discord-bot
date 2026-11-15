@@ -34,6 +34,15 @@ _SIMILARITY_RETRY_NUDGE = (
 
 _LENGTH_RETRY_NUDGE = "That was too long for a group chat. Cut it to one or two sentences."
 
+# appended whenever a request omits ``tools``: the model otherwise sometimes writes a
+# call in its text format, because the conversation shows tool turns but no schema
+_NO_TOOLS_INSTRUCTION = (
+    "Tools are disabled for this reply. Answer from what you already know; do not emit a tool call."
+)
+
+# markers of a tool call the model wrote as plain text instead of a structured call
+_TEXT_TOOL_MARKERS = ("<tool_call>", "<function=", "<parameter=")
+
 # generic to any tool: the registry, not this text, decides which tools stay silent
 _TOOLS_PROMPT = """Tool use:
 - Use a tool when a question needs current or verifiable facts; do not guess.
@@ -59,6 +68,14 @@ _STOPWORDS = frozenset(
 _MIN_CONTENT_WORDS = 4
 _TEMPLATE_OPENING_WORDS = 3
 _MIN_QUOTE_WORDS = 2
+
+# a tool call the model wrote as text: either the wrapped form or a bare function block
+_TEXT_TOOL_CALL_RE = re.compile(
+    r"<tool_call>.*?</tool_call>"
+    r"|<function=.*?</function>"
+    r"|<parameter=.*?</parameter>",
+    re.DOTALL | re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,7 +215,12 @@ class ChatbotService:
             )
             return None
 
-        cleaned = raw_content.strip()
+        cleaned = _strip_text_tool_call(raw_content.strip())
+        if not cleaned:
+            # the whole message was a text-form tool call; silence beats posting markup
+            logger.warning("Chatbot reply was only a text-form tool call; suppressing it")
+            return None
+
         if cleaned.upper().startswith("[SILENT]") or cleaned.upper().startswith("[PASS]"):
             logger.debug("Chatbot elected to remain silent")
             return None
@@ -237,8 +259,19 @@ class ChatbotService:
                 conversation.append({"role": "tool", "tool_call_id": call.id, "content": content})
 
         # rounds exhausted: force a text answer with no tools offered
-        message, finish = await self._request(conversation, with_tools=False)
+        message, finish = await self._request(self._without_tools(conversation), with_tools=False)
         return self._final_text(message, finish), interim, conversation
+
+    def _without_tools(self, messages: list[dict[str, object]]) -> list[dict[str, object]]:
+        """Messages plus a note that tools are gone, so the model answers in text.
+
+        Only meaningful when tools exist; without them the note would be noise. The
+        note targets the text-form tool call the model otherwise writes when a request
+        omits ``tools`` but the conversation still shows tool turns.
+        """
+        if not self._tools:
+            return messages
+        return [*messages, {"role": "user", "content": _NO_TOOLS_INSTRUCTION}]
 
     def _capture_interim(
         self,
@@ -279,7 +312,7 @@ class ChatbotService:
 
     async def _text_only(self, messages: list[dict[str, object]]) -> str | None:
         """One tool-free request, used by the retries so the model must answer in text."""
-        message, finish = await self._request(messages, with_tools=False)
+        message, finish = await self._request(self._without_tools(messages), with_tools=False)
         if list(message.tool_calls or []):
             return None
         return self._final_text(message, finish)
@@ -384,6 +417,25 @@ class ChatbotService:
 def _function_calls(message: ChatCompletionMessage) -> list[ChatCompletionMessageFunctionToolCall]:
     """The message's function tool calls, dropping the custom-tool variant this bot never offers."""
     return [call for call in (message.tool_calls or []) if isinstance(call, ChatCompletionMessageFunctionToolCall)]
+
+
+def _strip_text_tool_call(text: str) -> str:
+    """Remove a tool call the model wrote as plain text instead of a structured call.
+
+    The endpoint occasionally emits ``<tool_call>`` blocks in ``content`` when a request
+    omits ``tools``, because the conversation shows tool turns but offers no schema. Left
+    alone, that markup reaches the channel. Surrounding prose is kept so a reply that
+    merely mentions a tool survives.
+    """
+    stripped = _TEXT_TOOL_CALL_RE.sub("", text).strip()
+    # a bare marker with no closing tag: drop from the marker to the end
+    lowered = stripped.lower()
+    for marker in _TEXT_TOOL_MARKERS:
+        index = lowered.find(marker)
+        if index != -1:
+            stripped = stripped[:index].strip()
+            break
+    return stripped
 
 
 def _parse_arguments(raw: str | None) -> dict[str, object] | None:

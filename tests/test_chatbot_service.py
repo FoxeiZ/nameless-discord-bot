@@ -752,3 +752,101 @@ def test_build_search_chain_helper_is_wired_into_the_service():
     service._tools = build_tool_registry(NamelessChatbotToolsConfig(enabled=True), SearchChain(chain, 5))
 
     assert set(service._tools) == {"web_search"}
+
+
+# --- text-form tool-call leak guard (Part 2) ---
+
+_LEAKED_CALL = (
+    "<tool_call>\n<function=web_search>\n<parameter=query>\n"
+    '"Worlds 2026" champion winner BLG Gen.G grand final score\n'
+    "</parameter>\n</function>\n</tool_call>"
+)
+
+
+@pytest.mark.asyncio
+async def test_final_text_strips_a_text_form_tool_call_and_keeps_the_prose():
+    service = _service_with_tools(AsyncMock(return_value="RESULT"))
+    message = MagicMock()
+    message.content = f"let me try one more time for the actual winner\n\n{_LEAKED_CALL}"
+
+    text = service._final_text(message, "stop")
+
+    assert text is not None
+    assert "<tool_call>" not in text
+    assert "<function=" not in text
+    assert text == "let me try one more time for the actual winner"
+
+
+@pytest.mark.asyncio
+async def test_final_text_returns_none_when_only_a_tool_call_remains():
+    service = _service_with_tools(AsyncMock(return_value="RESULT"))
+    message = MagicMock()
+    message.content = _LEAKED_CALL
+
+    assert service._final_text(message, "stop") is None
+
+
+@pytest.mark.asyncio
+async def test_final_text_strips_a_bare_function_block():
+    service = _service_with_tools(AsyncMock(return_value="RESULT"))
+    message = MagicMock()
+    message.content = "lemme check that\n\n<function=web_search>\n<parameter=query>\nx\n</parameter>"
+
+    text = service._final_text(message, "stop")
+
+    assert text == "lemme check that"
+
+
+@pytest.mark.asyncio
+async def test_final_text_leaves_a_normal_reply_untouched():
+    service = _service_with_tools(AsyncMock(return_value="RESULT"))
+    message = MagicMock()
+    message.content = "i could web_search that but i already know it, trust me"
+
+    assert service._final_text(message, "stop") == "i could web_search that but i already know it, trust me"
+
+
+@pytest.mark.asyncio
+async def test_final_text_still_handles_the_silent_token():
+    service = _service_with_tools(AsyncMock(return_value="RESULT"))
+    message = MagicMock()
+    message.content = "[SILENT]"
+
+    assert service._final_text(message, "stop") is None
+
+
+@pytest.mark.asyncio
+async def test_forced_final_request_tells_the_model_that_tools_are_disabled():
+    handler = AsyncMock(return_value="RESULT")
+    service = _service_with_tools(handler, max_rounds=1)
+
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=[
+            _tool_response(("web_search", "{}")),
+            _text_response("forced answer"),
+        ],
+    ) as mock_create:
+        await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    forced = mock_create.call_args_list[-1].kwargs["messages"]
+    assert "tools" not in mock_create.call_args_list[-1].kwargs
+    assert any("Tools are disabled" in str(m.get("content", "")) for m in forced)
+
+
+@pytest.mark.asyncio
+async def test_no_tools_note_is_not_added_when_tools_are_off():
+    service = ChatbotService(NamelessChatbotConfig())
+
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=[_text_response("plain reply")],
+    ) as mock_create:
+        await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    sent = mock_create.call_args_list[-1].kwargs["messages"]
+    assert not any("Tools are disabled" in str(m.get("content", "")) for m in sent)

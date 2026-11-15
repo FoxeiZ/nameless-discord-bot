@@ -199,12 +199,12 @@ announce_tools = true
 # :provider_order | list[str]: search providers tried in order, each falls through to the next
 # :max_results | int: results requested per search
 # :tavily_api_key | str: falls back to TAVILY_API_KEY
-# :brave_api_key | str: falls back to BRAVE_API_KEY
+# :langsearch_api_key | str: falls back to LANGSEARCH_API_KEY
 [chatbot.tools.search]
-provider_order = ["tavily", "brave"]
+provider_order = ["tavily", "langsearch"]
 max_results = 5
 tavily_api_key = ""
-brave_api_key = ""
+langsearch_api_key = ""
 
 # Honeypot channel moderation settings
 # :enabled | bool: Whether the honeypot moderation system is enabled

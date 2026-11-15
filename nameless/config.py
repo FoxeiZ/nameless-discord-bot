@@ -286,17 +286,17 @@ class NamelessChatbotVisionConfig(NamelessBaseModel):
 class NamelessChatbotToolsSearchConfig(NamelessBaseModel):
     """Web search provider chain, ordering, and credentials."""
 
-    provider_order: list[str] = Field(default_factory=lambda: ["tavily", "brave"])
+    provider_order: list[str] = Field(default_factory=lambda: ["tavily", "langsearch"])
     max_results: int = Field(default=5, ge=1, le=20)
     tavily_api_key: str = ""
-    brave_api_key: str = ""
+    langsearch_api_key: str = ""
 
     @model_validator(mode="after")
     def _resolve_search_keys(self) -> Self:
         if not self.tavily_api_key:
             self.tavily_api_key = os.getenv("TAVILY_API_KEY") or ""
-        if not self.brave_api_key:
-            self.brave_api_key = os.getenv("BRAVE_API_KEY") or ""
+        if not self.langsearch_api_key:
+            self.langsearch_api_key = os.getenv("LANGSEARCH_API_KEY") or ""
         return self
 
 

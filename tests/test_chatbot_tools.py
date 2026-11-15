@@ -81,10 +81,10 @@ async def test_web_search_handler_renders_results():
 def test_search_config_defaults():
     cfg = NamelessChatbotToolsSearchConfig()
 
-    assert cfg.provider_order == ["tavily", "brave"]
+    assert cfg.provider_order == ["tavily", "langsearch"]
     assert cfg.max_results == 5
     assert cfg.tavily_api_key == ""
-    assert cfg.brave_api_key == ""
+    assert cfg.langsearch_api_key == ""
 
 
 def test_tools_config_defaults():

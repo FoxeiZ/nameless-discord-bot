@@ -166,7 +166,7 @@ def test_chatbot_tools_config_defaults() -> None:
     assert cfg.timeout_seconds == 10.0
     assert cfg.max_reply_chars == 600
     assert cfg.announce_tools is True
-    assert cfg.search.provider_order == ["tavily", "brave"]
+    assert cfg.search.provider_order == ["tavily", "langsearch"]
     assert cfg.search.max_results == 5
 
 
@@ -176,12 +176,12 @@ def test_chatbot_max_tokens_default_covers_a_reasoning_tool_call() -> None:
 
 def test_chatbot_search_keys_fall_back_to_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TAVILY_API_KEY", "env-tavily")
-    monkeypatch.setenv("BRAVE_API_KEY", "env-brave")
+    monkeypatch.setenv("LANGSEARCH_API_KEY", "env-langsearch")
 
     cfg = NamelessChatbotConfig()
 
     assert cfg.tools.search.tavily_api_key == "env-tavily"
-    assert cfg.tools.search.brave_api_key == "env-brave"
+    assert cfg.tools.search.langsearch_api_key == "env-langsearch"
 
 
 def test_chatbot_tools_accepts_a_nested_override() -> None:

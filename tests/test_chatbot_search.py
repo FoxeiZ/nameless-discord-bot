@@ -10,7 +10,7 @@ from nameless.command.chatbot.search import (
     build_search_chain,
 )
 from nameless.command.chatbot.search.base import SearchProvider, SearchResponse, SearchResult
-from nameless.command.chatbot.search.brave import BraveProvider
+from nameless.command.chatbot.search.langsearch import LangSearchProvider
 from nameless.command.chatbot.search.tavily import TavilyProvider
 from nameless.config import NamelessChatbotToolsSearchConfig
 
@@ -37,10 +37,10 @@ def _tavily(payload: object, *, key: str = "k") -> tuple[TavilyProvider, MagicMo
     return provider, client
 
 
-def _brave(payload: object, *, key: str = "k") -> tuple[BraveProvider, MagicMock]:
-    provider = BraveProvider(api_key=key, timeout=5.0)
+def _langsearch(payload: object, *, key: str = "k") -> tuple[LangSearchProvider, MagicMock]:
+    provider = LangSearchProvider(api_key=key, timeout=5.0)
     client = MagicMock()
-    client.get = AsyncMock(return_value=_json_response(payload))
+    client.post = AsyncMock(return_value=_json_response(payload))
     client.aclose = AsyncMock()
     provider._client = client
     return provider, client
@@ -105,33 +105,70 @@ async def test_tavily_ignores_blank_answer():
 
 
 @pytest.mark.asyncio
-async def test_brave_parses_and_strips_html():
-    provider, client = _brave(
+async def test_langsearch_parses_results_and_strips_html():
+    provider, client = _langsearch(
         {
-            "web": {
-                "results": [
-                    {
-                        "title": "Tom &amp; Jerry",
-                        "url": "https://a.example",
-                        "description": "a <b>bold</b> snippet",
-                    }
-                ]
-            }
+            "code": 200,
+            "data": {
+                "webPages": {
+                    "value": [
+                        {
+                            "name": "Tom &amp; Jerry",
+                            "url": "https://a.example",
+                            "snippet": "a <b>bold</b> snippet",
+                        }
+                    ]
+                }
+            },
         }
     )
 
     response = await provider.search("query", 3)
 
     assert response.results[0].title == "Tom & Jerry"
+    assert response.results[0].url == "https://a.example"
     assert response.results[0].snippet == "a bold snippet"
-    assert client.get.call_args.kwargs["params"] == {"q": "query", "count": 3}
-    assert client.get.call_args.kwargs["headers"]["X-Subscription-Token"] == "k"
+    assert response.answer is None
+    assert client.post.call_args.kwargs["json"] == {"query": "query", "count": 3}
+    assert client.post.call_args.kwargs["headers"]["Authorization"] == "Bearer k"
     await provider.close()
 
 
 @pytest.mark.asyncio
-async def test_brave_handles_a_missing_web_block():
-    provider, _ = _brave({"query": "x"})
+async def test_langsearch_prefers_text_over_snippet():
+    provider, _ = _langsearch(
+        {
+            "data": {
+                "webPages": {
+                    "value": [
+                        {"name": "T", "url": "https://a.example", "text": "full text", "snippet": "short"}
+                    ]
+                }
+            }
+        }
+    )
+
+    response = await provider.search("query", 3)
+
+    assert response.results[0].snippet == "full text"
+    await provider.close()
+
+
+@pytest.mark.asyncio
+async def test_langsearch_skips_entries_without_a_url():
+    provider, _ = _langsearch(
+        {"data": {"webPages": {"value": [{"name": "no url"}, {"url": "https://ok.example"}]}}}
+    )
+
+    response = await provider.search("query", 3)
+
+    assert [r.url for r in response.results] == ["https://ok.example"]
+    await provider.close()
+
+
+@pytest.mark.asyncio
+async def test_langsearch_handles_a_missing_envelope():
+    provider, _ = _langsearch({"code": 200, "msg": None})
 
     response = await provider.search("query", 3)
 
@@ -140,7 +177,7 @@ async def test_brave_handles_a_missing_web_block():
 
 
 def test_build_search_chain_skips_unkeyed_providers():
-    cfg = SEARCH_CFG(tavily_api_key="has", brave_api_key="")
+    cfg = SEARCH_CFG(tavily_api_key="has", langsearch_api_key="")
 
     chain = build_search_chain(cfg, timeout=5.0)
 
@@ -149,14 +186,14 @@ def test_build_search_chain_skips_unkeyed_providers():
 
 def test_build_search_chain_follows_configured_order():
     cfg = SEARCH_CFG(
-        provider_order=["brave", "tavily"],
+        provider_order=["langsearch", "tavily"],
         tavily_api_key="t",
-        brave_api_key="b",
+        langsearch_api_key="l",
     )
 
     chain = build_search_chain(cfg, timeout=5.0)
 
-    assert [p.name for p in chain] == ["brave", "tavily"]
+    assert [p.name for p in chain] == ["langsearch", "tavily"]
 
 
 def test_build_search_chain_ignores_unknown_names():
@@ -169,12 +206,12 @@ def test_build_search_chain_ignores_unknown_names():
 
 def test_search_keys_fall_back_to_environment(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("TAVILY_API_KEY", "env-tavily")
-    monkeypatch.setenv("BRAVE_API_KEY", "env-brave")
+    monkeypatch.setenv("LANGSEARCH_API_KEY", "env-langsearch")
 
     cfg = SEARCH_CFG()
 
     assert cfg.tavily_api_key == "env-tavily"
-    assert cfg.brave_api_key == "env-brave"
+    assert cfg.langsearch_api_key == "env-langsearch"
 
 
 @pytest.mark.asyncio
