@@ -280,11 +280,17 @@ class NamelessChatbotHistoryConfig(NamelessBaseModel):
 
 
 class NamelessChatbotRepeatConfig(NamelessBaseModel):
-    """Anti-repetition thresholds and sampling penalties."""
+    """Anti-repetition thresholds and sampling penalties.
+
+    ``loop_shared_words`` is how many content words two consecutive assistant turns must
+    share, including at least one distinctive word the bot itself introduced, before the
+    next request is told to change direction. Set it to 0 to disable the loop-break check.
+    """
 
     repeat_similarity_threshold: float = 0.85
     repeat_context_turns: int = 3
     structural_repeat_jaccard: float = Field(default=0.3, ge=0.0, le=1.0)
+    loop_shared_words: int = Field(default=2, ge=0)
     frequency_penalty: float = Field(default=0.3, ge=-2.0, le=2.0)
     presence_penalty: float = Field(default=0.3, ge=-2.0, le=2.0)
 

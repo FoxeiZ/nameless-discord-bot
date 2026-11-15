@@ -174,12 +174,15 @@ history_store_limit = 200
 # :repeat_similarity_threshold | float: 0.0-1.0, at or above this ratio a reply is treated as a repeat
 # :repeat_context_turns | int: how many recent assistant turns the repeat check compares
 # :structural_repeat_jaccard | float: 0.0-1.0, content-word overlap that counts as a reused template
+# :loop_shared_words | int: content words two replies must share, including a distinctive
+#             bot-invented one, before the next reply is told to change direction; 0 disables
 # :frequency_penalty | float: -2.0-2.0, discourages repeated tokens
 # :presence_penalty | float: -2.0-2.0, discourages repeated topics
 [chatbot.repeat]
 repeat_similarity_threshold = 0.85
 repeat_context_turns = 3
 structural_repeat_jaccard = 0.3
+loop_shared_words = 2
 frequency_penalty = 0.3
 presence_penalty = 0.3
 

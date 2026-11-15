@@ -297,6 +297,116 @@ def test_structural_repeat_ignores_short_replies():
     assert service._is_structural_repeat("yeah same", _TEMPLATE_A, 0.3) is False
 
 
+_LOOP_A = (
+    "the office kettle is the most ancient artifact we own, obviously\n"
+    "you're like a laminated safety poster in a break room\n"
+    "i fear you now"
+)
+_LOOP_B = (
+    "laminated is the final boss of workplace decor, you just unlocked the true ending\n"
+    "i will go stare at the poster out of respect"
+)
+
+
+def _loop_history(*, user_line: str = "Alex: thats true") -> list[ChatTurn]:
+    return [
+        {"role": "user", "content": "Alex: everything about me just screams ordinary"},
+        {"role": "assistant", "content": _LOOP_A},
+        {"role": "user", "content": user_line},
+        {"role": "assistant", "content": _LOOP_B},
+        {"role": "user", "content": user_line},
+    ]
+
+
+def test_a_loop_is_two_assistant_turns_on_the_same_bot_invented_bit():
+    service = ChatbotService()
+
+    assert service._find_loop(_loop_history()) is True
+
+
+def test_a_shared_word_the_user_introduced_is_not_a_loop():
+    service = ChatbotService()
+
+    history = _loop_history(user_line="Alex: the laminated poster is fine actually")
+
+    assert service._find_loop(history) is False
+
+
+def test_unrelated_assistant_turns_are_not_a_loop():
+    service = ChatbotService()
+
+    history: list[ChatTurn] = [
+        {"role": "user", "content": "Alex: hi"},
+        {"role": "assistant", "content": "the office kettle is ancient, obviously"},
+        {"role": "user", "content": "Alex: ok"},
+        {"role": "assistant", "content": "anyway the bus was late again this morning"},
+        {"role": "user", "content": "Alex: sure"},
+    ]
+
+    assert service._find_loop(history) is False
+
+
+def test_short_assistant_turns_cannot_be_a_loop():
+    service = ChatbotService()
+
+    history: list[ChatTurn] = [
+        {"role": "assistant", "content": "yep"},
+        {"role": "user", "content": "Alex: sure"},
+        {"role": "assistant", "content": "yep"},
+    ]
+
+    assert service._find_loop(history) is False
+
+
+def test_the_loop_check_can_be_disabled():
+    service = ChatbotService(
+        NamelessChatbotConfig(repeat=NamelessChatbotRepeatConfig(loop_shared_words=0))
+    )
+
+    assert service._find_loop(_loop_history()) is False
+
+
+@pytest.mark.asyncio
+async def test_a_loop_adds_one_request_only_check_to_the_conversation():
+    service = ChatbotService()
+
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=[_text_response("anyway, what's for dinner")],
+    ) as mock_create:
+        await service.generate_response(_loop_history(), "huahua")
+
+    messages = mock_create.call_args.kwargs["messages"]
+    assert messages[-1]["role"] == "user"
+    assert "Conversation check" in messages[-1]["content"]
+    assert "Conversation check" not in messages[0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_a_normal_conversation_gets_no_loop_check():
+    service = ChatbotService()
+
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=[_text_response("yeah")],
+    ) as mock_create:
+        await service.generate_response(
+            [
+                {"role": "user", "content": "Alex: hi"},
+                {"role": "assistant", "content": "hey"},
+                {"role": "user", "content": "Alex: whats up"},
+            ],
+            "huahua",
+        )
+
+    messages = mock_create.call_args.kwargs["messages"]
+    assert not any("Conversation check" in str(message.get("content", "")) for message in messages)
+
+
 @pytest.mark.asyncio
 async def test_generate_response_retries_a_structural_repeat():
     service = ChatbotService()

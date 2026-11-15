@@ -37,6 +37,13 @@ _SIMILARITY_RETRY_NUDGE = (
 
 _LENGTH_RETRY_NUDGE = "That was too long for a group chat. Cut it to one or two sentences."
 
+# added to the system prompt for one request when the last two replies ran the same bit
+_LOOP_BREAK_NUDGE = (
+    "Conversation check: your last two replies ran the same joke, comparison, or bit. "
+    "Do not reuse or escalate it again. React to something new, ask a short question, "
+    "or change the subject."
+)
+
 # appended whenever a request omits ``tools``: the model otherwise sometimes writes a
 # call in its text format, because the conversation shows tool turns but no schema
 _NO_TOOLS_INSTRUCTION = (
@@ -77,6 +84,9 @@ _STOPWORDS = frozenset(
 _MIN_CONTENT_WORDS = 4
 _TEMPLATE_OPENING_WORDS = 3
 _MIN_QUOTE_WORDS = 2
+# a loop is two consecutive assistant turns sharing a bot-invented distinctive word
+_DISTINCTIVE_WORD_LENGTH = 5
+_LOOP_USER_TURNS = 4
 
 # a tool call the model wrote as text: either the wrapped form or a bare function block
 _TEXT_TOOL_CALL_RE = re.compile(
@@ -158,14 +168,17 @@ class ChatbotService:
         self,
         history: list[ChatTurn],
         bot_name: str,
-        extra_user: str | None = None,
+        *,
+        loop_break: bool = False,
     ) -> list[dict[str, object]]:
         messages: list[dict[str, object]] = [{"role": "system", "content": self._system_prompt(bot_name)}]
         messages.extend(
             [{"role": turn["role"], "content": await self._resolve_content(turn["content"])} for turn in history]
         )
-        if extra_user:
-            messages.append({"role": "user", "content": extra_user})
+        if loop_break:
+            # a final user turn carries more weight than a system aside on a small model,
+            # and it is request-only, never persisted
+            messages.append({"role": "user", "content": _LOOP_BREAK_NUDGE})
         return messages
 
     async def _resolve_content(self, content: str | list[ContentPart]) -> object:
@@ -472,6 +485,49 @@ class ChatbotService:
 
         return _quotes_overlap(candidate, previous)
 
+    def _find_loop(self, history: list[ChatTurn]) -> bool:
+        """Whether the last two assistant turns are running the same bit.
+
+        A continuing metaphor is not a literal repeat, so the similarity guards miss it:
+        the beige-wall pair shared two content words out of eighteen. Two consecutive
+        assistant turns that share enough content words, one of them a distinctive word
+        the bot itself introduced, are treated as a loop; the next request asks for a
+        different direction.
+        """
+        minimum_shared = self._config.repeat.loop_shared_words
+        if minimum_shared <= 0:
+            return False
+
+        assistant_turns = [
+            turn["content"]
+            for turn in history
+            if turn["role"] == "assistant" and isinstance(turn["content"], str) and turn["content"].strip()
+        ]
+        if len(assistant_turns) < 2:
+            return False
+
+        previous_words = _content_words(assistant_turns[-2])
+        latest_words = _content_words(assistant_turns[-1])
+        if len(previous_words) < _MIN_CONTENT_WORDS or len(latest_words) < _MIN_CONTENT_WORDS:
+            return False
+
+        shared = set(previous_words) & set(latest_words)
+        if len(shared) < minimum_shared:
+            return False
+
+        # a word the user used is their topic, not the bot's invented bit
+        user_words: set[str] = set()
+        recent_user_turns = [
+            turn["content"]
+            for turn in history
+            if turn["role"] == "user" and isinstance(turn["content"], str)
+        ][-_LOOP_USER_TURNS:]
+        for turn in recent_user_turns:
+            user_words.update(_content_words(turn))
+
+        distinctive = {word for word in shared if len(word) >= _DISTINCTIVE_WORD_LENGTH}
+        return bool(distinctive) and distinctive.isdisjoint(user_words)
+
     def _find_repeat(self, reply: str, history: list[ChatTurn]) -> bool:
         """Whether ``reply`` repeats any of the recent assistant turns."""
         assistant_turns = [
@@ -503,7 +559,11 @@ class ChatbotService:
             return None
 
         try:
-            base_messages = await self._build_messages(history, bot_name)
+            base_messages = await self._build_messages(
+                history,
+                bot_name,
+                loop_break=self._find_loop(history),
+            )
             reply, interim, conversation = await self._run_tool_loop(base_messages, on_interim)
             if reply is None:
                 return None

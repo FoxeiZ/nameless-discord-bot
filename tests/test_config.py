@@ -225,6 +225,14 @@ def test_chatbot_pacing_accepts_a_nested_override() -> None:
     assert cfg.chatbot.pacing.ping_when_crowded is True
 
 
+def test_chatbot_repeat_config_defaults() -> None:
+    cfg = NamelessConfig().chatbot.repeat
+
+    assert cfg.repeat_similarity_threshold == 0.85
+    assert cfg.structural_repeat_jaccard == 0.3
+    assert cfg.loop_shared_words == 2
+
+
 def test_chatbot_retry_config_defaults() -> None:
     cfg = NamelessConfig().chatbot.api.retry
 
