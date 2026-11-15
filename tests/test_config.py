@@ -193,6 +193,35 @@ def test_chatbot_tools_accepts_a_nested_override() -> None:
     assert cfg.chatbot.tools.search.max_results == 9
 
 
+def test_chatbot_pacing_config_defaults() -> None:
+    cfg = NamelessConfig().chatbot.pacing
+
+    assert cfg.split_replies is True
+    assert cfg.reply_debounce_seconds == 1.0
+    assert cfg.max_reply_messages == 3
+    assert cfg.density_window_seconds == 60.0
+    assert cfg.ping_when_crowded is False
+
+
+def test_chatbot_pacing_accepts_a_nested_override() -> None:
+    cfg = NamelessConfig.model_validate(
+        {"chatbot": {"pacing": {"reply_debounce_seconds": 0.5, "ping_when_crowded": True}}}
+    )
+
+    assert cfg.chatbot.pacing.reply_debounce_seconds == 0.5
+    assert cfg.chatbot.pacing.ping_when_crowded is True
+
+
+def test_unknown_key_in_the_pacing_section_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        NamelessConfig.model_validate({"chatbot": {"pacing": {"reply_debounce": 2.0}}})
+
+
+def test_chatbot_pacing_rejects_a_non_positive_density_window() -> None:
+    with pytest.raises(ValidationError):
+        NamelessConfig.model_validate({"chatbot": {"pacing": {"density_window_seconds": 0}}})
+
+
 def test_unknown_key_in_the_tools_section_is_rejected() -> None:
     with pytest.raises(ValidationError):
         NamelessConfig.model_validate({"chatbot": {"tools": {"max_round": 3}}})

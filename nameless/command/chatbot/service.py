@@ -54,6 +54,12 @@ _TOOLS_PROMPT = """Tool use:
   to do (under six words, varied wording each time). If a tool tells you not to announce it,
   stay silent for that one."""
 
+# style rules for a reply the cog splits into several short chat messages
+_BURST_PROMPT = """Reply style:
+- Send one to three short messages, one thought per line, with no blank lines.
+- Each line is sent as its own message, so do not use lists, headings, or markdown.
+- Keep every line short. Use more than one line only when the thought really needs it."""
+
 # filler words dropped before a structural comparison; the content words are what carry the bit
 _STOPWORDS = frozenset(
     [
@@ -84,10 +90,15 @@ class ChatbotReply:
 
     ``interim`` is the short in-voice line the model produced alongside a tool call.
     It is transient chat, never persisted, and the caller decides how to send it.
+
+    ``parts`` is the reply split into the separate short messages the burst style asks
+    for. It is empty when splitting is off or the reply has no line breaks, so a caller
+    falls back to sending ``text`` as one message.
     """
 
     text: str
     interim: str | None = None
+    parts: tuple[str, ...] = ()
 
 
 class ChatbotService:
@@ -131,6 +142,8 @@ class ChatbotService:
             "topic. You only see messages when they arrive, so never accuse anyone of ignoring "
             "or ghosting you because of a gap."
         )
+        if self._config.pacing.split_replies:
+            text = f"{text}\n\n{_BURST_PROMPT}"
         if self._config.tools.enabled and self._tools:
             text = f"{text}\n\n{_TOOLS_PROMPT}"
         return text
@@ -338,6 +351,26 @@ class ChatbotService:
             logger.debug("Length retry still over the cap (%d chars); accepting", len(retry))
         return retry
 
+    def _split_burst(self, text: str, *, has_interim: bool) -> tuple[str, ...]:
+        """Split a reply into the short messages the burst style asks for.
+
+        A reply with no line break, or with a code block, stays in one piece so a
+        thought is never cut mid-sentence and a fence is never broken apart. Overflow
+        lines are merged into the last part rather than dropped.
+        """
+        if not text:
+            return ()
+        if not self._config.pacing.split_replies or "```" in text:
+            return (text,)
+
+        budget = max(1, self._config.pacing.max_reply_messages - (1 if has_interim else 0))
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if len(lines) <= 1:
+            return (text,)
+        if len(lines) > budget:
+            lines = [*lines[: budget - 1], " ".join(lines[budget - 1 :])]
+        return tuple(lines)
+
     @staticmethod
     def _is_repeat(candidate: str, previous: str, threshold: float) -> bool:
         if not previous.strip():
@@ -407,7 +440,11 @@ class ChatbotService:
                 reply = retry
 
             reply = await self._guard_length(reply, conversation)
-            return ChatbotReply(text=reply, interim=interim)
+            return ChatbotReply(
+                text=reply,
+                interim=interim,
+                parts=self._split_burst(reply, has_interim=interim is not None),
+            )
 
         except Exception:
             logger.error("Failed to generate chatbot response from endpoint", exc_info=True)

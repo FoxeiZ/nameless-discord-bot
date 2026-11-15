@@ -183,6 +183,18 @@ vision = true
 image_max_bytes = 8000000
 image_fetch_timeout = 10.0
 
+# :split_replies | bool: let the model send a few short lines and post each as its own message
+# :reply_debounce_seconds | float: quiet time before replying, so a burst gets one answer
+# :max_reply_messages | int: hard cap on messages per reply, counting the interim tool line
+# :density_window_seconds | float: how far back to look when deciding the channel is crowded
+# :ping_when_crowded | bool: ping the addressed person when quoting in a crowded channel
+[chatbot.pacing]
+split_replies = true
+reply_debounce_seconds = 1.0
+max_reply_messages = 3
+density_window_seconds = 60.0
+ping_when_crowded = false
+
 # :enabled | bool: offer function-calling tools to the model; off leaves behaviour unchanged
 # :max_rounds | int: tool-call rounds allowed per reply before the loop forces a text answer
 # :timeout_seconds | float: hard deadline for one tool call

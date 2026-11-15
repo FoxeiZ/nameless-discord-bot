@@ -11,6 +11,7 @@ from nameless.command.chatbot.service import ChatbotService
 from nameless.command.chatbot.tools import ToolSpec, build_tool_registry
 from nameless.config import (
     NamelessChatbotConfig,
+    NamelessChatbotPacingConfig,
     NamelessChatbotRepeatConfig,
     NamelessChatbotToolsConfig,
     NamelessChatbotToolsSearchConfig,
@@ -850,3 +851,83 @@ async def test_no_tools_note_is_not_added_when_tools_are_off():
 
     sent = mock_create.call_args_list[-1].kwargs["messages"]
     assert not any("Tools are disabled" in str(m.get("content", "")) for m in sent)
+
+
+def _pacing_service(*, split_replies: bool = True, max_reply_messages: int = 3) -> ChatbotService:
+    pacing = NamelessChatbotPacingConfig(
+        split_replies=split_replies,
+        max_reply_messages=max_reply_messages,
+    )
+    return ChatbotService(NamelessChatbotConfig(pacing=pacing))
+
+
+def test_split_burst_keeps_a_single_line_whole():
+    service = _pacing_service()
+
+    assert service._split_burst("just one thought", has_interim=False) == ("just one thought",)
+
+
+def test_split_burst_splits_on_newlines():
+    service = _pacing_service()
+
+    assert service._split_burst("one\ntwo\nthree", has_interim=False) == ("one", "two", "three")
+
+
+def test_split_burst_drops_blank_lines():
+    service = _pacing_service()
+
+    assert service._split_burst("one\n\ntwo\n   \n", has_interim=False) == ("one", "two")
+
+
+def test_split_burst_merges_overflow_into_the_last_part():
+    service = _pacing_service()
+
+    assert service._split_burst("one\ntwo\nthree\nfour", has_interim=False) == ("one", "two", "three four")
+
+
+def test_split_burst_counts_the_interim_against_the_cap():
+    service = _pacing_service()
+
+    assert service._split_burst("one\ntwo\nthree", has_interim=True) == ("one", "two three")
+
+
+def test_split_burst_never_splits_a_code_block():
+    service = _pacing_service()
+    text = "look:\n```py\nprint(1)\n```"
+
+    assert service._split_burst(text, has_interim=False) == (text,)
+
+
+def test_split_burst_is_inert_when_splitting_is_off():
+    service = _pacing_service(split_replies=False)
+
+    assert service._split_burst("one\ntwo", has_interim=False) == ("one\ntwo",)
+
+
+@pytest.mark.asyncio
+async def test_generate_response_returns_burst_parts():
+    service = ChatbotService()
+
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=[_text_response("one thought\nsecond thought")],
+    ):
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is not None
+    assert reply.text == "one thought\nsecond thought"
+    assert reply.parts == ("one thought", "second thought")
+
+
+def test_burst_prompt_is_appended_when_splitting_is_on():
+    service = ChatbotService(NamelessChatbotConfig())
+
+    assert "one thought per line" in service._system_prompt("huahua")
+
+
+def test_burst_prompt_is_absent_when_splitting_is_off():
+    service = _pacing_service(split_replies=False)
+
+    assert "one thought per line" not in service._system_prompt("huahua")

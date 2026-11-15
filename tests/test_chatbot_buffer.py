@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
 import discord
@@ -413,6 +413,55 @@ def test_buffer_holds_message():
     assert buf.holds_message(10, 42) is True
     assert buf.holds_message(10, 43) is False
     assert buf.holds_message(999, 42) is False
+
+
+def test_recent_authors_counts_distinct_humans_only():
+    buf = ChannelChatBuffer(max_length=10)
+    buf.add_message(make_mock_message("one", author_id=1, message_id=1))
+    buf.add_message(make_mock_message("two", author_id=2, message_id=2))
+    buf.add_message(make_mock_message("again", author_id=1, message_id=3))
+    buf.add_message(make_mock_message("bot line", author_id=9, message_id=4, is_bot=True))
+
+    assert buf.recent_authors(100, 60.0) == {1, 2}
+    assert buf.recent_authors(999, 60.0) == set()
+
+
+def test_recent_authors_ignores_lines_outside_the_window():
+    buf = ChannelChatBuffer(max_length=10)
+    now = datetime.now(UTC)
+    buf.hydrate(
+        100,
+        [
+            CachedMessage(
+                message_id=1,
+                author_id=1,
+                author_name="Alice",
+                content="old",
+                timestamp=now - timedelta(seconds=120),
+            ),
+            CachedMessage(
+                message_id=2,
+                author_id=2,
+                author_name="Bob",
+                content="new",
+                timestamp=now,
+            ),
+        ],
+    )
+
+    assert buf.recent_authors(100, 60.0) == {2}
+
+
+def test_last_message_id_from_returns_the_newest_match():
+    buf = ChannelChatBuffer(max_length=10)
+    buf.add_message(make_mock_message("one", author_id=1, message_id=11))
+    buf.add_message(make_mock_message("two", author_id=2, message_id=12))
+    buf.add_message(make_mock_message("three", author_id=1, message_id=13))
+
+    assert buf.last_message_id_from(100, 1) == 13
+    assert buf.last_message_id_from(100, 2) == 12
+    assert buf.last_message_id_from(100, 3) is None
+    assert buf.last_message_id_from(999, 1) is None
 
 
 def test_with_referenced_turn_prepends_older_message():

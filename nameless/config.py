@@ -18,6 +18,7 @@ __all__ = [
     "NamelessChatbotChimeConfig",
     "NamelessChatbotConfig",
     "NamelessChatbotHistoryConfig",
+    "NamelessChatbotPacingConfig",
     "NamelessChatbotRepeatConfig",
     "NamelessChatbotToolsConfig",
     "NamelessChatbotToolsSearchConfig",
@@ -283,6 +284,20 @@ class NamelessChatbotVisionConfig(NamelessBaseModel):
     image_fetch_timeout: float = 10.0
 
 
+class NamelessChatbotPacingConfig(NamelessBaseModel):
+    """Reply timing: debounce, burst splitting, and density-aware threading.
+
+    ``max_reply_messages`` counts the interim announcement, so a tool reply with an
+    interim line and the default of three sends at most two reply parts.
+    """
+
+    split_replies: bool = True
+    reply_debounce_seconds: float = Field(default=1.0, ge=0.0)
+    max_reply_messages: int = Field(default=3, ge=1)
+    density_window_seconds: float = Field(default=60.0, gt=0.0)
+    ping_when_crowded: bool = False
+
+
 class NamelessChatbotToolsSearchConfig(NamelessBaseModel):
     """Web search provider chain, ordering, and credentials."""
 
@@ -324,6 +339,7 @@ class NamelessChatbotConfig(NamelessCogConfig):
     repeat: NamelessChatbotRepeatConfig = Field(default_factory=NamelessChatbotRepeatConfig)
     chime: NamelessChatbotChimeConfig = Field(default_factory=NamelessChatbotChimeConfig)
     vision: NamelessChatbotVisionConfig = Field(default_factory=NamelessChatbotVisionConfig)
+    pacing: NamelessChatbotPacingConfig = Field(default_factory=NamelessChatbotPacingConfig)
     tools: NamelessChatbotToolsConfig = Field(default_factory=NamelessChatbotToolsConfig)
 
     @model_validator(mode="after")

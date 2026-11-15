@@ -38,6 +38,18 @@ __all__ = ["ChatbotCog"]
 
 _NO_PERMISSION_MSG = "Only server managers or bot owner can configure this."
 
+# pause between the separate messages of one burst reply, so they do not read as a wall
+_PART_GAP_SECONDS = 0.4
+
+
+@dataclass(slots=True)
+class _PendingReply:
+    """One debounced trigger waiting for the channel to go quiet."""
+
+    message: discord.Message
+    guild_id: int
+    deadline: float
+
 
 class ChatbotCog(commands.Cog):
     chatbot_group = app_commands.Group(
@@ -87,9 +99,14 @@ class ChatbotCog(commands.Cog):
         self._user_privacy_cache: dict[int, bool | None] = {}
         self._hydrated_channels: set[int] = set()
         self._channel_locks: dict[int, asyncio.Lock] = {}
+        self._pending_replies: dict[int, _PendingReply] = {}
+        self._reply_workers: dict[int, asyncio.Task[None]] = {}
 
     @override
     async def cog_unload(self) -> None:
+        workers = self._cancel_all_pending_replies()
+        if workers:
+            await asyncio.gather(*workers, return_exceptions=True)
         if hasattr(self, "service"):
             await self.service.close()
 
@@ -459,6 +476,7 @@ class ChatbotCog(commands.Cog):
         self._hydrated_channels.discard(channel_id)
         self._active_sessions.pop(channel_id, None)
         self._last_unsolicited_reply.pop(channel_id, None)
+        self._cancel_pending_reply(channel_id)
 
         async with db.get_session_context() as session:
             repo = ChatbotMessageRepository(session)
@@ -507,6 +525,7 @@ class ChatbotCog(commands.Cog):
         self._hydrated_channels.clear()
         self._active_sessions.clear()
         self._last_unsolicited_reply.clear()
+        self._cancel_all_pending_replies()
 
         async with db.get_session_context() as session:
             repo = ChatbotMessageRepository(session)
@@ -638,6 +657,31 @@ class ChatbotCog(commands.Cog):
         ceiling = max(base, self.config.chatbot.chime.chime_max_chance)
         return min(ceiling, base + points / 100)
 
+    @staticmethod
+    def _replies_to_bot(message: discord.Message, bot_user: discord.ClientUser) -> bool:
+        """Whether the message is a Discord reply to one of the bot's messages."""
+        reference = message.reference
+        if reference is None:
+            return False
+        resolved = reference.resolved
+        return isinstance(resolved, discord.Message) and resolved.author.id == bot_user.id
+
+    def _addresses_bot(self, message: discord.Message) -> bool:
+        """Whether the message deterministically targets the bot.
+
+        Covers a mention, a reply to the bot, and the bot's own names. Configured
+        trigger names are left out because they respond on a roll; a message that only
+        matched one is treated as ambient when choosing a reply target.
+        """
+        bot_user = self.bot.user
+        if bot_user is None:
+            return False
+        if bot_user in message.mentions or self._replies_to_bot(message, bot_user):
+            return True
+
+        content_lower = message.clean_content.lower()
+        return any(re.search(rf"\b{re.escape(name)}\b", content_lower) for name in _wake_names(bot_user, message.guild))
+
     def _should_respond(self, message: discord.Message, state: GuildChatbotState) -> bool:
         bot_user = self.bot.user
         if not bot_user:
@@ -648,10 +692,8 @@ class ChatbotCog(commands.Cog):
             return True
 
         # 2. reply to bot message
-        if message.reference and message.reference.resolved:
-            resolved = message.reference.resolved
-            if isinstance(resolved, discord.Message) and resolved.author.id == bot_user.id:
-                return True
+        if self._replies_to_bot(message, bot_user):
+            return True
 
         # 3. wake words: the bot's own names always win, configured nicknames keep a roll
         content_lower = message.clean_content.lower()
@@ -682,8 +724,8 @@ class ChatbotCog(commands.Cog):
                         self._active_sessions.pop(message.channel.id, None)
                         return False
                     return True
-                else:
-                    self._active_sessions.pop(message.channel.id, None)
+                # another author speaking no longer ends the session: it falls through to
+                # the chime roll, so the bot may still join without stealing the session
             else:
                 self._active_sessions.pop(message.channel.id, None)
 
@@ -696,9 +738,11 @@ class ChatbotCog(commands.Cog):
 
         return random.random() < self._chime_chance(content_lower, state)  # noqa: S311
 
-    async def _send_chunked_reply(self, message: discord.Message, reply_text: str, is_direct: bool) -> int:
+    @staticmethod
+    def _split_long_text(text: str) -> list[str]:
+        """Split one part into Discord-sized chunks, preferring newlines then spaces."""
         chunks: list[str] = []
-        remaining = reply_text
+        remaining = text
         while len(remaining) > 2000:
             split_idx = remaining.rfind("\n", 0, 1990)
             if split_idx == -1:
@@ -709,15 +753,51 @@ class ChatbotCog(commands.Cog):
             remaining = remaining[split_idx:].strip()
         if remaining:
             chunks.append(remaining)
+        return chunks
 
+    @staticmethod
+    async def _send_chunk(
+        target: discord.Message,
+        chunk: str,
+        *,
+        quote: bool,
+        ping: bool,
+    ) -> discord.Message:
+        """Send one chunk, as a reply to ``target`` when quoting, else to its channel."""
+        if quote:
+            try:
+                return await target.reply(chunk, mention_author=ping)
+            except (discord.NotFound, discord.Forbidden):
+                logger.debug(
+                    "Could not reply to message %s in channel %s; sending to the channel instead",
+                    target.id,
+                    target.channel.id,
+                )
+        return await target.channel.send(chunk)
+
+    async def _send_reply(
+        self,
+        target: discord.Message,
+        parts: tuple[str, ...],
+        *,
+        quote: bool,
+        ping: bool,
+    ) -> int:
+        """Send every part as its own message; only the first carries the quote.
+
+        A part longer than Discord's limit still goes through the chunker, so the cap
+        on message count can be exceeded by an unusually long single line.
+        """
         first_id = 0
-        for i, chunk in enumerate(chunks):
-            if i == 0 and (is_direct or (random.random() < 0.6)):  # noqa: S311
-                sent = await message.reply(chunk, mention_author=False)
-            else:
-                sent = await message.channel.send(chunk)
-            if i == 0:
-                first_id = sent.id
+        sent_any = False
+        for part in parts:
+            for chunk in self._split_long_text(part):
+                if sent_any:
+                    await asyncio.sleep(_PART_GAP_SECONDS)
+                sent = await self._send_chunk(target, chunk, quote=quote and not sent_any, ping=ping)
+                if not sent_any:
+                    first_id = sent.id
+                    sent_any = True
         return first_id
 
     @commands.Cog.listener()
@@ -755,34 +835,111 @@ class ChatbotCog(commands.Cog):
         if not self._should_respond(message, state):
             return
 
-        lock = self._channel_locks.setdefault(message.channel.id, asyncio.Lock())
-        async with lock:
-            await self._respond(message, message.guild.id)
+        self._schedule_reply(message, message.guild.id)
 
-    async def _respond(self, message: discord.Message, guild_id: int) -> None:
-        session = self._active_sessions.get(message.channel.id)
-        is_active_session = session is not None and session[0] == message.author.id
-
-        bot_user = self.bot.user
-        is_direct = (
-            (bot_user in message.mentions)
-            or (
-                message.reference is not None
-                and isinstance(message.reference.resolved, discord.Message)
-                and message.reference.resolved.author.id == (bot_user.id if bot_user else 0)
-            )
-            or is_active_session
+    def _schedule_reply(self, message: discord.Message, guild_id: int) -> None:
+        """Queue a reply and restart this channel's debounce window."""
+        channel_id = message.channel.id
+        self._pending_replies[channel_id] = _PendingReply(
+            message=message,
+            guild_id=guild_id,
+            deadline=time.monotonic() + self.config.chatbot.pacing.reply_debounce_seconds,
         )
 
-        chat_history = self.buffer.get_chat_messages(message.channel.id)
+        worker = self._reply_workers.get(channel_id)
+        if worker is None or worker.done():
+            self._reply_workers[channel_id] = asyncio.create_task(self._reply_worker(channel_id))
+
+    async def _reply_worker(self, channel_id: int) -> None:
+        """Wait for quiet, then reply once per burst.
+
+        A message that arrives while the bot is generating is not in that reply; if it
+        qualified, this loop picks it up as one follow-up batch instead of skipping it.
+        """
+        try:
+            while (pending := self._pending_replies.get(channel_id)) is not None:
+                remaining = pending.deadline - time.monotonic()
+                if remaining > 0:
+                    await asyncio.sleep(remaining)
+                    continue
+
+                self._pending_replies.pop(channel_id, None)
+                lock = self._channel_locks.setdefault(channel_id, asyncio.Lock())
+                async with lock:
+                    await self._respond(pending.message, pending.guild_id)
+        finally:
+            self._reply_workers.pop(channel_id, None)
+
+    def _cancel_pending_reply(self, channel_id: int) -> None:
+        """Drop a queued trigger and stop its worker."""
+        self._pending_replies.pop(channel_id, None)
+        worker = self._reply_workers.pop(channel_id, None)
+        if worker is not None and not worker.done():
+            worker.cancel()
+
+    def _cancel_all_pending_replies(self) -> list[asyncio.Task[None]]:
+        """Drop every queued trigger; returns the workers so a caller can await them."""
+        workers = [*self._reply_workers.values()]
+        self._pending_replies.clear()
+        self._reply_workers.clear()
+        for worker in workers:
+            if not worker.done():
+                worker.cancel()
+        return workers
+
+    async def _reply_target(
+        self,
+        message: discord.Message,
+        *,
+        session_owner: int | None,
+        addressed: bool,
+    ) -> discord.Message:
+        """The message the reply should thread under.
+
+        A direct address targets the trigger. An ambient reply during someone else's
+        session targets that person's latest message, so the answer anchors to the
+        conversation it belongs to instead of the interjector.
+        """
+        if addressed or session_owner is None or session_owner == message.author.id:
+            return message
+
+        target_id = self.buffer.last_message_id_from(message.channel.id, session_owner)
+        if target_id is None:
+            return message
+        try:
+            return await message.channel.fetch_message(target_id)
+        except (discord.NotFound, discord.Forbidden):
+            logger.debug(
+                "Could not fetch the session owner's message %s in channel %s; replying to the trigger",
+                target_id,
+                message.channel.id,
+            )
+            return message
+
+    async def _respond(self, message: discord.Message, guild_id: int) -> None:
+        channel_id = message.channel.id
+        bot_user = self.bot.user
+        session = self._active_sessions.get(channel_id)
+        session_owner = session[0] if session is not None else None
+
+        addressed = self._addresses_bot(message)
+        # an active session is being addressed even when someone else's line triggered this
+        addressing = addressed or session_owner is not None
+        crowded = len(self.buffer.recent_authors(channel_id, self.config.chatbot.pacing.density_window_seconds)) >= 2
+        quote = crowded and addressing
+        ping = quote and self.config.chatbot.pacing.ping_when_crowded
+
+        chat_history = self.buffer.get_chat_messages(channel_id)
         referenced = await self._fetch_referenced_image(message)
         if referenced is not None:
             chat_history = with_referenced_turn(chat_history, referenced)
 
         bot_name = bot_user.display_name if bot_user else "Nameless"
+        target = await self._reply_target(message, session_owner=session_owner, addressed=addressed)
 
         # anchor the conversation window on the user's message, not the bot's reply
-        self._active_sessions[message.channel.id] = (message.author.id, time.monotonic())
+        owner = message.author.id if addressed or session_owner is None else session_owner
+        self._active_sessions[channel_id] = (owner, time.monotonic())
 
         async with message.channel.typing():
             reply = await self.service.generate_response(chat_history, bot_name)
@@ -792,23 +949,23 @@ class ChatbotCog(commands.Cog):
             if reply.interim and self.config.chatbot.tools.announce_tools:
                 await message.channel.send(reply.interim)
 
-            reply_text = reply.text
-            delay = min(max(len(reply_text) * 0.02, 0.6), 2.5)
+            delay = min(max(len(reply.text) * 0.02, 0.6), 2.5)
             await asyncio.sleep(delay)
 
-            if not is_direct:
-                self._last_unsolicited_reply[message.channel.id] = time.monotonic()
+            if not addressing:
+                self._last_unsolicited_reply[channel_id] = time.monotonic()
 
-            reply_id = await self._send_chunked_reply(message, reply_text, is_direct)
+            parts = reply.parts or (reply.text,)
+            reply_id = await self._send_reply(target, parts, quote=quote, ping=ping)
             bot_cached = self.buffer.add_bot_message(
-                message.channel.id,
+                channel_id,
                 bot_name,
-                reply_text,
+                reply.text,
                 author_id=bot_user.id if bot_user else 0,
                 message_id=reply_id,
             )
             if bot_cached is not None:
-                await self._persist_message(bot_cached, message.channel.id, guild_id)
+                await self._persist_message(bot_cached, channel_id, guild_id)
 
     async def _fetch_referenced_image(self, message: discord.Message) -> CachedMessage | None:
         """Fetch the replied-to message when it is outside the buffer and carries an image."""

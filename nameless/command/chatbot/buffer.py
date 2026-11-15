@@ -163,6 +163,36 @@ class ChannelChatBuffer:
             return False
         return any(msg.message_id == message_id for msg in buffer)
 
+    def recent_authors(self, channel_id: int, window_seconds: float) -> set[int]:
+        """Distinct non-bot authors with a buffered line inside the window.
+
+        The bot's own lines are excluded so a long reply cannot make a quiet
+        one-to-one conversation look crowded.
+        """
+        buffer = self._buffers.get(channel_id)
+        if not buffer:
+            return set()
+
+        now = datetime.now(UTC)
+        authors: set[int] = set()
+        for msg in buffer:
+            if msg.is_bot:
+                continue
+            stamp = msg.timestamp if msg.timestamp.tzinfo is not None else msg.timestamp.replace(tzinfo=UTC)
+            if (now - stamp).total_seconds() <= window_seconds:
+                authors.add(msg.author_id)
+        return authors
+
+    def last_message_id_from(self, channel_id: int, author_id: int) -> int | None:
+        """Newest buffered message id from one author, or None when they have none."""
+        buffer = self._buffers.get(channel_id)
+        if not buffer:
+            return None
+        for msg in reversed(buffer):
+            if msg.author_id == author_id and msg.message_id:
+                return msg.message_id
+        return None
+
     def clear(self, channel_id: int) -> None:
         if channel_id in self._buffers:
             self._buffers[channel_id].clear()
