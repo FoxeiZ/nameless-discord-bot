@@ -726,6 +726,93 @@ async def test_interim_line_is_suppressed_by_the_master_switch():
 
 
 @pytest.mark.asyncio
+async def test_interim_callback_fires_before_the_tool_runs():
+    """The callback exists so the announcement can precede the tool call, not follow it."""
+    events: list[str] = []
+
+    async def handler_side_effect(arguments: dict[str, object]) -> str:
+        events.append("tool")
+        return "RESULT"
+
+    handler = AsyncMock(return_value="RESULT")
+    handler.side_effect = handler_side_effect
+    service = _service_with_tools(handler)
+
+    async def announce(line: str) -> None:
+        events.append(f"interim:{line}")
+
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=[
+            _tool_response(("web_search", "{}"), content="checking real quick."),
+            _text_response("here it is"),
+        ],
+    ):
+        reply = await service.generate_response(
+            [{"role": "user", "content": "Alice: hi"}],
+            "huahua",
+            on_interim=announce,
+        )
+
+    assert events == ["interim:checking real quick.", "tool"]
+    assert reply is not None
+    assert reply.text == "here it is"
+
+
+@pytest.mark.asyncio
+async def test_interim_callback_is_not_called_when_the_line_is_suppressed():
+    handler = AsyncMock(return_value="RESULT")
+    service = _service_with_tools(handler, announce=False)
+    announce = AsyncMock()
+
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=[
+            _tool_response(("web_search", "{}"), content="should not show"),
+            _text_response("done"),
+        ],
+    ):
+        await service.generate_response(
+            [{"role": "user", "content": "Alice: hi"}],
+            "huahua",
+            on_interim=announce,
+        )
+
+    announce.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_interim_announcement_does_not_lose_the_answer():
+    handler = AsyncMock(return_value="RESULT")
+    service = _service_with_tools(handler)
+
+    async def announce(line: str) -> None:
+        raise RuntimeError("channel send failed")
+
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=[
+            _tool_response(("web_search", "{}"), content="checking"),
+            _text_response("here it is"),
+        ],
+    ):
+        reply = await service.generate_response(
+            [{"role": "user", "content": "Alice: hi"}],
+            "huahua",
+            on_interim=announce,
+        )
+
+    assert reply is not None
+    assert reply.text == "here it is"
+
+
+@pytest.mark.asyncio
 async def test_tools_prompt_is_appended_only_when_tools_are_available():
     plain = ChatbotService(NamelessChatbotConfig())
     assert "Tool use:" not in plain._system_prompt("huahua")

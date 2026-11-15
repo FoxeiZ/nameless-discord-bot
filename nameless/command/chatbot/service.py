@@ -19,6 +19,8 @@ from nameless.command.chatbot.tools import ToolSpec, build_tool_registry
 from nameless.config import NamelessChatbotConfig
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from openai.types.chat import ChatCompletionMessage
 
     from nameless.command.chatbot.models import ChatTurn, ContentPart
@@ -89,7 +91,8 @@ class ChatbotReply:
     """A finished generation: the reply text plus an optional interim announcement.
 
     ``interim`` is the short in-voice line the model produced alongside a tool call.
-    It is transient chat, never persisted, and the caller decides how to send it.
+    It is transient chat, never persisted, and the caller decides how to send it. A
+    caller that passes ``on_interim`` has already sent it and can ignore this field.
 
     ``parts`` is the reply split into the separate short messages the burst style asks
     for. It is empty when splitting is off or the reply has no line breaks, so a caller
@@ -242,12 +245,16 @@ class ChatbotService:
     async def _run_tool_loop(
         self,
         base_messages: list[dict[str, object]],
+        on_interim: Callable[[str], Awaitable[None]] | None = None,
     ) -> tuple[str | None, str | None, list[dict[str, object]]]:
         """Run the bounded tool loop; return final text, interim line, and conversation.
 
         The conversation is the base messages plus every appended tool turn, so a later
         retry can reuse it instead of rebuilding from history (which would drop the tool
         results and possibly re-call tools).
+
+        ``on_interim`` receives the announcement as soon as it is captured, before the
+        tool runs, so a caller can show it while the work is still happening.
         """
         if not self._tools:
             message, finish = await self._request(base_messages, with_tools=False)
@@ -265,6 +272,11 @@ class ChatbotService:
 
             if interim is None:
                 interim = self._capture_interim(message, calls)
+                if interim is not None and on_interim is not None:
+                    try:
+                        await on_interim(interim)
+                    except Exception:
+                        logger.warning("Chatbot interim announcement failed", exc_info=True)
 
             conversation.append(_assistant_tool_message(message))
             for call in calls:
@@ -416,13 +428,25 @@ class ChatbotService:
             for previous in assistant_turns
         )
 
-    async def generate_response(self, history: list[ChatTurn], bot_name: str) -> ChatbotReply | None:
+    async def generate_response(
+        self,
+        history: list[ChatTurn],
+        bot_name: str,
+        on_interim: Callable[[str], Awaitable[None]] | None = None,
+    ) -> ChatbotReply | None:
+        """Generate one reply.
+
+        ``on_interim`` is awaited once, as soon as the model's pre-tool line is captured,
+        so a caller can send it while the tool call is still running instead of waiting
+        for the finished reply. The line is still included in ``ChatbotReply.interim``
+        for callers that pass no callback.
+        """
         if not history:
             return None
 
         try:
             base_messages = await self._build_messages(history, bot_name)
-            reply, interim, conversation = await self._run_tool_loop(base_messages)
+            reply, interim, conversation = await self._run_tool_loop(base_messages, on_interim)
             if reply is None:
                 return None
 

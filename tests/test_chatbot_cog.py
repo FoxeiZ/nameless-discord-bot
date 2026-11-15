@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import time
 from datetime import UTC, datetime
-from typing import cast
+from typing import TYPE_CHECKING, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
@@ -17,6 +17,9 @@ from nameless.config import (
     NamelessChatbotToolsConfig,
     NamelessConfig,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
 
 
 @pytest.fixture(autouse=True)
@@ -334,7 +337,7 @@ async def test_chatbot_cog_session_stamp_uses_message_time():
     message = _make_message(9100, "<@1000> hi", mentions=[bot.user])
     clock = {"now": 1020.0}
 
-    async def slow_generate(history: list[ChatTurn], bot_name: str) -> ChatbotReply:
+    async def slow_generate(history: list[ChatTurn], bot_name: str, on_interim: object = None) -> ChatbotReply:
         clock["now"] = 1100.0
         return ChatbotReply(text="hey")
 
@@ -703,7 +706,7 @@ async def test_chatbot_cog_serializes_generation_per_channel():
     started = asyncio.Event()
     release = asyncio.Event()
 
-    async def slow_generate(history: list[ChatTurn], bot_name: str) -> ChatbotReply:
+    async def slow_generate(history: list[ChatTurn], bot_name: str, on_interim: object = None) -> ChatbotReply:
         started.set()
         await release.wait()
         return ChatbotReply(text="a reply")
@@ -1301,3 +1304,33 @@ async def test_chatbot_cog_sends_each_burst_part_as_its_own_message():
 
     assert [call.args[0] for call in message.channel.send.await_args_list] == ["one", "two", "three"]
     message.reply.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_chatbot_cog_does_not_repeat_an_interim_the_service_already_sent():
+    bot, cog = _build_cog()
+    cog._user_privacy_cache[2000] = True
+
+    message = _make_message(9500, "<@1000> whats the latest", mentions=[bot.user])
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+
+    async def generate_with_announcement(
+        history: list[ChatTurn],
+        bot_name: str,
+        on_interim: Callable[[str], Awaitable[None]] | None = None,
+    ) -> ChatbotReply:
+        if on_interim is not None:
+            await on_interim("checking early")
+        return ChatbotReply(text="answer", interim="checking early")
+
+    with (
+        patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
+        patch.object(cog.service, "generate_response", side_effect=generate_with_announcement),
+        patch.object(cog, "_send_reply", new_callable=AsyncMock, return_value=9999),
+        patch("asyncio.sleep", new_callable=AsyncMock),
+    ):
+        await cog.on_message(message)
+        await _drain_reply(cog)
+
+    # sent once, by the callback, while the service was working
+    message.channel.send.assert_awaited_once_with("checking early")

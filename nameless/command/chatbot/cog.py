@@ -946,12 +946,21 @@ class ChatbotCog(commands.Cog):
         owner = message.author.id if addressed or session_owner is None else session_owner
         self._active_sessions[channel_id] = (owner, time.monotonic())
 
+        announced = False
+
+        async def announce(line: str) -> None:
+            nonlocal announced
+            await message.channel.send(line)
+            announced = True
+
         async with message.channel.typing():
-            reply = await self.service.generate_response(chat_history, bot_name)
+            reply = await self.service.generate_response(chat_history, bot_name, on_interim=announce)
             if reply is None:
                 return
 
-            if reply.interim and self.config.chatbot.tools.announce_tools:
+            # the service announces as soon as the tool call is seen; this is only for a
+            # reply object that arrived with the line already attached
+            if reply.interim and not announced and self.config.chatbot.tools.announce_tools:
                 await message.channel.send(reply.interim)
 
             delay = min(max(len(reply.text) * 0.02, 0.6), 2.5)
