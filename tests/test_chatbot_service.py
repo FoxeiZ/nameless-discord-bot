@@ -1,21 +1,31 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx2
 import pytest
 from nameless.command.chatbot.personas import PERSONAS, resolve_system_prompt
 from nameless.command.chatbot.search import SearchChain, build_search_chain
-from nameless.command.chatbot.service import ChatbotService
+from nameless.command.chatbot.service import (
+    ChatbotService,
+    _backoff_delay,
+    _parse_duration,
+    _retry_after_seconds,
+)
 from nameless.command.chatbot.tools import ToolSpec, build_tool_registry
 from nameless.config import (
+    NamelessChatbotApiConfig,
     NamelessChatbotConfig,
     NamelessChatbotPacingConfig,
     NamelessChatbotRepeatConfig,
+    NamelessChatbotRetryConfig,
     NamelessChatbotToolsConfig,
     NamelessChatbotToolsSearchConfig,
 )
+from openai import APIConnectionError, APIStatusError
 from openai.types.chat.chat_completion_message_function_tool_call import (
     ChatCompletionMessageFunctionToolCall,
     Function,
@@ -1018,3 +1028,249 @@ def test_burst_prompt_is_absent_when_splitting_is_off():
     service = _pacing_service(split_replies=False)
 
     assert "one thought per line" not in service._system_prompt("huahua")
+
+
+def _status_error(status_code: int, headers: dict[str, str] | None = None) -> APIStatusError:
+    request = httpx2.Request("POST", "https://example.invalid/v1/chat/completions")
+    response = httpx2.Response(status_code, headers=headers, request=request)
+    return APIStatusError("provider error", response=response, body=None)
+
+
+def _connection_error() -> APIConnectionError:
+    request = httpx2.Request("POST", "https://example.invalid/v1/chat/completions")
+    return APIConnectionError(request=request)
+
+
+def _retry_service(
+    *,
+    max_attempts: int = 3,
+    backoff_seconds: float = 1.0,
+    max_backoff_seconds: float = 20.0,
+    on_connection_error: bool = True,
+) -> ChatbotService:
+    retry = NamelessChatbotRetryConfig(
+        max_attempts=max_attempts,
+        backoff_seconds=backoff_seconds,
+        max_backoff_seconds=max_backoff_seconds,
+        on_connection_error=on_connection_error,
+    )
+    return ChatbotService(NamelessChatbotConfig(api=NamelessChatbotApiConfig(retry=retry)))
+
+
+@pytest.mark.asyncio
+async def test_a_transient_status_is_retried_then_answered():
+    service = _retry_service()
+
+    with (
+        patch.object(
+            service._client.chat.completions,
+            "create",
+            new_callable=AsyncMock,
+            side_effect=[_status_error(503), _text_response("recovered")],
+        ) as mock_create,
+        patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep,
+    ):
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is not None
+    assert reply.text == "recovered"
+    assert mock_create.await_count == 2
+    assert [call.args[0] for call in mock_sleep.await_args_list] == [1.0]
+
+
+@pytest.mark.asyncio
+async def test_a_status_is_retried_up_to_max_attempts_then_given_up():
+    service = _retry_service()
+
+    with (
+        patch.object(
+            service._client.chat.completions,
+            "create",
+            new_callable=AsyncMock,
+            side_effect=[_status_error(500), _status_error(500), _status_error(500)],
+        ) as mock_create,
+        patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep,
+    ):
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is None
+    assert mock_create.await_count == 3
+    assert [call.args[0] for call in mock_sleep.await_args_list] == [1.0, 2.0]
+
+
+@pytest.mark.asyncio
+async def test_an_unlisted_status_is_not_retried():
+    service = _retry_service()
+
+    with (
+        patch.object(
+            service._client.chat.completions,
+            "create",
+            new_callable=AsyncMock,
+            side_effect=[_status_error(400)],
+        ) as mock_create,
+        patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep,
+    ):
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is None
+    assert mock_create.await_count == 1
+    mock_sleep.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_provider_retry_after_is_used_when_present():
+    service = _retry_service()
+
+    with (
+        patch.object(
+            service._client.chat.completions,
+            "create",
+            new_callable=AsyncMock,
+            side_effect=[_status_error(429, {"retry-after": "2.5"}), _text_response("ok")],
+        ),
+        patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep,
+    ):
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is not None
+    assert [call.args[0] for call in mock_sleep.await_args_list] == [2.5]
+
+
+@pytest.mark.asyncio
+async def test_a_retry_after_beyond_the_cap_is_not_retried():
+    service = _retry_service(max_backoff_seconds=20.0)
+
+    with (
+        patch.object(
+            service._client.chat.completions,
+            "create",
+            new_callable=AsyncMock,
+            side_effect=[_status_error(429, {"retry-after": "120"})],
+        ) as mock_create,
+        patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep,
+    ):
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is None
+    assert mock_create.await_count == 1
+    mock_sleep.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_rate_limit_reset_header_is_used_as_the_wait():
+    service = _retry_service()
+
+    with (
+        patch.object(
+            service._client.chat.completions,
+            "create",
+            new_callable=AsyncMock,
+            side_effect=[
+                _status_error(429, {"x-ratelimit-reset-requests": "2s"}),
+                _text_response("ok"),
+            ],
+        ),
+        patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep,
+    ):
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is not None
+    assert [call.args[0] for call in mock_sleep.await_args_list] == [2.0]
+
+
+@pytest.mark.asyncio
+async def test_a_connection_failure_is_retried():
+    service = _retry_service()
+
+    with (
+        patch.object(
+            service._client.chat.completions,
+            "create",
+            new_callable=AsyncMock,
+            side_effect=[_connection_error(), _text_response("ok")],
+        ) as mock_create,
+        patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep,
+    ):
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is not None
+    assert mock_create.await_count == 2
+    assert [call.args[0] for call in mock_sleep.await_args_list] == [1.0]
+
+
+@pytest.mark.asyncio
+async def test_a_connection_failure_is_not_retried_when_disabled():
+    service = _retry_service(on_connection_error=False)
+
+    with (
+        patch.object(
+            service._client.chat.completions,
+            "create",
+            new_callable=AsyncMock,
+            side_effect=[_connection_error()],
+        ) as mock_create,
+        patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep,
+    ):
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is None
+    assert mock_create.await_count == 1
+    mock_sleep.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_one_attempt_disables_retrying():
+    service = _retry_service(max_attempts=1)
+
+    with (
+        patch.object(
+            service._client.chat.completions,
+            "create",
+            new_callable=AsyncMock,
+            side_effect=[_status_error(503)],
+        ) as mock_create,
+        patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep,
+    ):
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is None
+    assert mock_create.await_count == 1
+    mock_sleep.assert_not_awaited()
+
+
+def test_backoff_delay_grows_and_caps():
+    config = NamelessChatbotRetryConfig(backoff_seconds=1.0, backoff_multiplier=2.0, max_backoff_seconds=5.0)
+
+    assert _backoff_delay(0, config) == 1.0
+    assert _backoff_delay(1, config) == 2.0
+    assert _backoff_delay(2, config) == 4.0
+    assert _backoff_delay(10, config) == 5.0
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("2.5", 2.5), ("20ms", 0.02), ("1s", 1.0), ("1m30s", 90.0), ("not-a-duration", None)],
+)
+def test_parse_duration(raw: str, expected: float | None) -> None:
+    assert _parse_duration(raw) == expected
+
+
+def test_retry_after_accepts_an_http_date():
+    when = datetime.now(UTC) + timedelta(seconds=30)
+    raw = when.strftime("%a, %d %b %Y %H:%M:%S GMT")
+
+    seconds = _retry_after_seconds({"retry-after": raw})
+
+    assert seconds is not None
+    assert 25 <= seconds <= 35
+
+
+def test_retry_after_is_absent_without_a_header():
+    assert _retry_after_seconds({}) is None
+
+
+def test_the_sdk_own_retries_are_disabled():
+    service = ChatbotService()
+
+    assert service._client.max_retries == 0

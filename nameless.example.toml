@@ -147,6 +147,22 @@ model = "qwen-3.8-27b"
 temperature = 0.7
 max_tokens = 2048
 
+# :max_attempts | int: total attempts including the first; 1 disables retrying
+# :status_codes | list[int]: provider statuses worth retrying
+# :backoff_seconds | float: first configured wait, raised per attempt
+# :backoff_multiplier | float: growth factor for the configured wait
+# :max_backoff_seconds | float: longest wait accepted; a provider asking longer is not retried
+# :respect_retry_after | bool: use Retry-After or a rate-limit reset header when present
+# :on_connection_error | bool: retry a connection failure or a timeout
+[chatbot.api.retry]
+max_attempts = 3
+status_codes = [408, 429, 500, 502, 503, 504]
+backoff_seconds = 1.0
+backoff_multiplier = 2.0
+max_backoff_seconds = 20.0
+respect_retry_after = true
+on_connection_error = true
+
 # :history_limit | int: messages kept in the in-memory buffer
 # :persist_history | bool: store chat lines in the database so context survives restarts
 # :history_store_limit | int: rows kept per channel in the database

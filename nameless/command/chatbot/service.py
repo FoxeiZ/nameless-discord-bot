@@ -7,19 +7,20 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, cast
 
-from openai import AsyncOpenAI
+from openai import APIConnectionError, APIStatusError, AsyncOpenAI
 from openai.types.chat.chat_completion_message_function_tool_call import ChatCompletionMessageFunctionToolCall
 
 from nameless.command.chatbot.images import ImageFetcher
 from nameless.command.chatbot.personas import resolve_system_prompt
 from nameless.command.chatbot.search import SearchChain, build_search_chain
 from nameless.command.chatbot.tools import ToolSpec, build_tool_registry
-from nameless.config import NamelessChatbotConfig
+from nameless.config import NamelessChatbotConfig, NamelessChatbotRetryConfig
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Mapping
 
     from openai.types.chat import ChatCompletionMessage
 
@@ -111,9 +112,11 @@ class ChatbotService:
         self._client = AsyncOpenAI(
             base_url=cfg.api.base_url,
             api_key=cfg.api.api_key or "none",
+            max_retries=0,
         )
         self._model = cfg.api.model
         self._temperature = cfg.api.temperature
+        self._retry = cfg.api.retry
         self._config = cfg
         self._images = ImageFetcher(cfg)
         self._search = SearchChain(
@@ -194,7 +197,12 @@ class ChatbotService:
         *,
         with_tools: bool,
     ) -> tuple[ChatCompletionMessage, str | None]:
-        """One completion, returned raw.
+        """One completion, returned raw, retrying a transient provider failure.
+
+        The endpoint can answer with a retryable status, a connection failure, or a
+        timeout while a provider is unhealthy. The provider's own retry signal wins
+        when it carries a usable wait; otherwise the configured backoff applies. The
+        SDK's own retries are disabled so this policy is the only one in play.
 
         Deliberately does not apply the empty-content check: a tool-call message
         legitimately carries ``content=None``, and discarding it would drop every
@@ -215,9 +223,59 @@ class ChatbotService:
         if with_tools and self._tools:
             kwargs["tools"] = [spec.to_openai() for spec in self._tools.values()]
 
-        response = await self._client.chat.completions.create(**kwargs)  # pyright: ignore[reportArgumentType]
-        first_choice = response.choices[0]
-        return first_choice.message, first_choice.finish_reason
+        attempts = self._retry.max_attempts
+        for attempt in range(attempts):
+            try:
+                response = await self._client.chat.completions.create(**kwargs)  # pyright: ignore[reportArgumentType]
+            except APIStatusError as exc:
+                delay = self._status_delay(exc, attempt) if exc.status_code in self._retry.status_codes else None
+                if delay is None or attempt + 1 >= attempts:
+                    raise
+                logger.warning(
+                    "Chatbot provider returned %s; retrying in %.1fs (attempt %d of %d)",
+                    exc.status_code,
+                    delay,
+                    attempt + 1,
+                    attempts,
+                )
+                await asyncio.sleep(delay)
+            except APIConnectionError as exc:
+                if not self._retry.on_connection_error or attempt + 1 >= attempts:
+                    raise
+                delay = _backoff_delay(attempt, self._retry)
+                logger.warning(
+                    "Chatbot provider connection failed (%s); retrying in %.1fs (attempt %d of %d)",
+                    type(exc).__name__,
+                    delay,
+                    attempt + 1,
+                    attempts,
+                )
+                await asyncio.sleep(delay)
+            else:
+                first_choice = response.choices[0]
+                return first_choice.message, first_choice.finish_reason
+
+        raise RuntimeError("chatbot retry loop ended without a response")
+
+    def _status_delay(self, exc: APIStatusError, attempt: int) -> float | None:
+        """The wait before retrying a status error, or None when it is not worth it.
+
+        A provider that asks for longer than ``max_backoff_seconds`` gets no retry: a
+        chat reply cannot be held for that long, and retrying early would only repeat
+        the failure.
+        """
+        if self._retry.respect_retry_after:
+            requested = _retry_after_seconds(exc.response.headers)
+            if requested is not None:
+                if requested > self._retry.max_backoff_seconds:
+                    logger.warning(
+                        "Chatbot provider asked to retry after %.1fs, over the %.1fs cap; not retrying",
+                        requested,
+                        self._retry.max_backoff_seconds,
+                    )
+                    return None
+                return max(0.0, requested)
+        return _backoff_delay(attempt, self._retry)
 
     def _final_text(self, message: ChatCompletionMessage, finish_reason: str | None) -> str | None:
         """The user-facing text of a message that carries no tool calls."""
@@ -542,3 +600,54 @@ def _quotes_overlap(candidate: str, previous: str) -> bool:
         for candidate_set in candidate_quotes
         for previous_set in previous_quotes
     )
+
+
+_DURATION_UNITS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
+_DURATION_RE = re.compile(r"(\d+(?:\.\d+)?)(ms|h|m|s)")
+
+
+def _backoff_delay(attempt: int, config: NamelessChatbotRetryConfig) -> float:
+    """Configured exponential wait before retry number ``attempt``, capped."""
+    raw = config.backoff_seconds * (config.backoff_multiplier**attempt)
+    return min(max(raw, 0.0), config.max_backoff_seconds)
+
+
+def _retry_after_seconds(headers: Mapping[str, str]) -> float | None:
+    """The wait a provider asked for, from a retry or rate-limit header.
+
+    Accepts a plain number of seconds, a duration such as ``1s`` or ``20ms``, and an
+    HTTP date. Returns None when no header carries a usable value.
+    """
+    for name in ("retry-after", "x-ratelimit-reset-requests", "x-ratelimit-reset-tokens"):
+        raw = headers.get(name)
+        if not raw:
+            continue
+        parsed = _parse_duration(raw)
+        if parsed is not None:
+            return parsed
+        try:
+            when = parsedate_to_datetime(raw)
+        except (TypeError, ValueError):
+            continue
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=UTC)
+        return max(0.0, (when - datetime.now(UTC)).total_seconds())
+    return None
+
+
+def _parse_duration(raw: str) -> float | None:
+    """Seconds from a duration string such as ``2.5``, ``20ms``, ``1s`` or ``1m30s``."""
+    text = raw.strip().lower()
+    if not text:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        pass
+
+    total = 0.0
+    matched = False
+    for value, unit in _DURATION_RE.findall(text):
+        total += float(value) * _DURATION_UNITS[unit]
+        matched = True
+    return total if matched else None

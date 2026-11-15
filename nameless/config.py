@@ -20,6 +20,7 @@ __all__ = [
     "NamelessChatbotHistoryConfig",
     "NamelessChatbotPacingConfig",
     "NamelessChatbotRepeatConfig",
+    "NamelessChatbotRetryConfig",
     "NamelessChatbotToolsConfig",
     "NamelessChatbotToolsSearchConfig",
     "NamelessChatbotVisionConfig",
@@ -233,6 +234,25 @@ class NamelessMusicDownloaderConfig(NamelessCogConfig):
     links: NamelessDownloaderLinksConfig = Field(default_factory=NamelessDownloaderLinksConfig)
 
 
+class NamelessChatbotRetryConfig(NamelessBaseModel):
+    """Retrying provider failures, and how long to wait between attempts.
+
+    A retryable status uses the provider's own signal when it sends a usable one
+    (``Retry-After`` or a rate-limit reset header); otherwise the configured delay
+    applies, raised by ``backoff_multiplier`` after each attempt. A provider asking for
+    longer than ``max_backoff_seconds`` is not retried, because the bot cannot hold a
+    chat reply that long. ``max_attempts`` counts the first try, so 1 disables retrying.
+    """
+
+    max_attempts: int = Field(default=3, ge=1, le=10)
+    status_codes: list[int] = Field(default_factory=lambda: [408, 429, 500, 502, 503, 504])
+    backoff_seconds: float = Field(default=1.0, ge=0.0)
+    backoff_multiplier: float = Field(default=2.0, ge=1.0)
+    max_backoff_seconds: float = Field(default=20.0, ge=0.0)
+    respect_retry_after: bool = True
+    on_connection_error: bool = True
+
+
 class NamelessChatbotApiConfig(NamelessBaseModel):
     """Endpoint and generation settings for the chatbot model.
 
@@ -248,6 +268,7 @@ class NamelessChatbotApiConfig(NamelessBaseModel):
     model: str = ""
     temperature: float = 0.7
     max_tokens: int = 2048
+    retry: NamelessChatbotRetryConfig = Field(default_factory=NamelessChatbotRetryConfig)
 
 
 class NamelessChatbotHistoryConfig(NamelessBaseModel):

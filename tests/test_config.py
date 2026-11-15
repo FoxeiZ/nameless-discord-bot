@@ -225,6 +225,32 @@ def test_chatbot_pacing_accepts_a_nested_override() -> None:
     assert cfg.chatbot.pacing.ping_when_crowded is True
 
 
+def test_chatbot_retry_config_defaults() -> None:
+    cfg = NamelessConfig().chatbot.api.retry
+
+    assert cfg.max_attempts == 3
+    assert cfg.status_codes == [408, 429, 500, 502, 503, 504]
+    assert cfg.backoff_seconds == 1.0
+    assert cfg.backoff_multiplier == 2.0
+    assert cfg.max_backoff_seconds == 20.0
+    assert cfg.respect_retry_after is True
+    assert cfg.on_connection_error is True
+
+
+def test_chatbot_retry_accepts_a_nested_override() -> None:
+    cfg = NamelessConfig.model_validate(
+        {"chatbot": {"api": {"retry": {"max_attempts": 5, "backoff_seconds": 0.5}}}}
+    )
+
+    assert cfg.chatbot.api.retry.max_attempts == 5
+    assert cfg.chatbot.api.retry.backoff_seconds == 0.5
+
+
+def test_unknown_key_in_the_retry_section_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        NamelessConfig.model_validate({"chatbot": {"api": {"retry": {"retries": 5}}}})
+
+
 def test_unknown_key_in_the_pacing_section_is_rejected() -> None:
     with pytest.raises(ValidationError):
         NamelessConfig.model_validate({"chatbot": {"pacing": {"reply_debounce": 2.0}}})
