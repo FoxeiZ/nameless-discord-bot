@@ -810,6 +810,67 @@ async def test_chatbot_cog_skips_fetch_when_referenced_message_is_buffered():
 
 
 @pytest.mark.asyncio
+async def test_chatbot_cog_refetches_a_buffered_line_that_never_got_its_image():
+    """A preview that never arrived must not disable the reference recovery path.
+
+    The referenced line is buffered but has no image urls, because the update event and
+    the backstop refetch both missed it. Replying to it must still fetch the message and
+    fill the line in, rather than skipping it for being buffered.
+    """
+    bot, cog = _build_cog()
+    cog._user_privacy_cache[2000] = True
+    cog.buffer.add_message(_make_message(42, "https://example.invalid/gif"))
+
+    message = _make_message(7004, "<@1000> what was that", mentions=[bot.user])
+    message.reference = _reference(42)
+    fetched = _make_message(42, "https://example.invalid/gif", image_url="https://cdn.example/x.webp")
+    message.channel.fetch_message = AsyncMock(return_value=fetched)
+
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+    with (
+        patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
+        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="the gif")) as mock_gen,
+        patch("asyncio.sleep", new_callable=AsyncMock),
+    ):
+        await cog.on_message(message)
+        await _drain_reply(cog)
+
+        message.channel.fetch_message.assert_awaited_once_with(42)
+        history = _sent_history(mock_gen)
+
+    assert _image_urls_in(history) == ["https://cdn.example/x.webp"]
+
+
+@pytest.mark.asyncio
+async def test_a_recovered_reference_image_is_persisted_and_not_duplicated():
+    """The fetched image is stored on the line and the line appears once in history."""
+    bot, cog = _build_cog()
+    cog._user_privacy_cache[2000] = True
+    cog.buffer.add_message(_make_message(42, "https://example.invalid/gif"))
+
+    message = _make_message(7005, "<@1000> what was that", mentions=[bot.user])
+    message.reference = _reference(42)
+    fetched = _make_message(42, "https://example.invalid/gif", image_url="https://cdn.example/x.webp")
+    message.channel.fetch_message = AsyncMock(return_value=fetched)
+
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+    with (
+        patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
+        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="the gif")) as mock_gen,
+        patch.object(cog, "_update_persisted_attachments", new_callable=AsyncMock) as mock_persist,
+        patch("asyncio.sleep", new_callable=AsyncMock),
+    ):
+        await cog.on_message(message)
+        await _drain_reply(cog)
+
+        history = _sent_history(mock_gen)
+        mock_persist.assert_awaited_once_with(42, ["https://cdn.example/x.webp"])
+
+    assert sum(1 for turn in history if "example.invalid/gif" in repr(turn["content"])) == 1
+    assert _image_urls_in(history) == ["https://cdn.example/x.webp"]
+
+
+@pytest.mark.asyncio
 async def test_chatbot_cog_skips_fetch_without_reference_id():
     bot, cog = _build_cog()
     cog._user_privacy_cache[2000] = True

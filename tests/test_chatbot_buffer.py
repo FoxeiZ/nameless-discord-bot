@@ -445,6 +445,17 @@ def test_buffer_update_attachments_fills_a_late_link_preview():
     assert buf.update_attachments(100, 99, ["https://cdn.example/y.webp"]) is False
 
 
+def test_buffer_line_has_images_distinguishes_buffered_from_imaged():
+    buf = ChannelChatBuffer(max_length=5)
+    buf.add_message(make_mock_message("https://example.invalid/gif", message_id=42))
+    buf.add_message(make_mock_message("look", message_id=43, image_urls=["https://cdn.example/x.png"]))
+
+    assert buf.holds_message(100, 42) is True
+    assert buf.line_has_images(100, 42) is False
+    assert buf.line_has_images(100, 43) is True
+    assert buf.line_has_images(100, 99) is False
+
+
 def test_recent_authors_counts_distinct_humans_only():
     buf = ChannelChatBuffer(max_length=10)
     buf.add_message(make_mock_message("one", author_id=1, message_id=1))

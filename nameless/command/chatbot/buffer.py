@@ -167,6 +167,17 @@ class ChannelChatBuffer:
             return False
         return any(msg.message_id == message_id for msg in buffer)
 
+    def line_has_images(self, channel_id: int, message_id: int) -> bool:
+        """Whether a buffered line already has image urls attached.
+
+        Distinguishes "we already have this line's image" from "the line is buffered
+        but its preview never arrived", so the latter can still be recovered.
+        """
+        buffer = self._buffers.get(channel_id)
+        if not buffer:
+            return False
+        return any(msg.message_id == message_id and msg.attachment_urls for msg in buffer)
+
     def update_attachments(self, channel_id: int, message_id: int, urls: list[str]) -> bool:
         """Attach image urls to an already-buffered line. Returns whether it changed.
 

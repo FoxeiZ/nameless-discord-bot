@@ -1060,8 +1060,8 @@ class ChatbotCog(commands.Cog):
         quote = crowded and addressing
         ping = quote and self.config.chatbot.pacing.ping_when_crowded
 
-        chat_history = self.buffer.get_chat_messages(channel_id)
         referenced = await self._fetch_referenced_image(message)
+        chat_history = self.buffer.get_chat_messages(channel_id)
         if referenced is not None:
             chat_history = with_referenced_turn(chat_history, referenced)
 
@@ -1108,14 +1108,23 @@ class ChatbotCog(commands.Cog):
                 await self._persist_message(bot_cached, channel_id, guild_id)
 
     async def _fetch_referenced_image(self, message: discord.Message) -> CachedMessage | None:
-        """Fetch the replied-to message when it is outside the buffer and carries an image."""
+        """Fetch the replied-to message when its image is not already in context.
+
+        A buffered line is normally left alone, but a line whose link preview never arrived
+        has no image yet, so it is refetched and filled in place rather than skipped.
+        """
+        if not self.config.chatbot.vision.vision:
+            return None
+
         reference = message.reference
         if reference is None:
             return None
         target_id = reference.message_id
         if not isinstance(target_id, int):
             return None
-        if self.buffer.holds_message(message.channel.id, target_id):
+
+        buffered = self.buffer.holds_message(message.channel.id, target_id)
+        if buffered and self.buffer.line_has_images(message.channel.id, target_id):
             return None
 
         # a resolved reference already arrived with the gateway payload, so no REST call is needed
@@ -1135,6 +1144,17 @@ class ChatbotCog(commands.Cog):
 
         cached = self.buffer.describe_message(target)
         if cached is None or not cached.attachment_urls:
+            return None
+
+        if buffered:
+            # the line is already in history, so fill it in rather than adding it twice
+            if self.buffer.update_attachments(message.channel.id, target_id, cached.attachment_urls):
+                logger.debug(
+                    "Filled in the image for buffered message %s in channel %s",
+                    target_id,
+                    message.channel.id,
+                )
+                await self._update_persisted_attachments(target_id, cached.attachment_urls)
             return None
 
         logger.debug(
