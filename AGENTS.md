@@ -59,6 +59,7 @@
 * **Report Exit Codes:** For every verification command, report the exit code or the summary line. `All checks passed!`, `0 errors`, and `SUCCESS` are only meaningful when the command that printed them was actually capable of failing.
 * **Distinguish Absent From Removed:** Before claiming code was deleted or never existed, check history with `git log -- <path>` and `git log -S <symbol> -- <path>`. State which one applies.
 * **Surface Contradictions Instead of Resolving Them Silently:** If a plan, note, or doc conflicts with the code, stop and report the conflict. Do not silently pick one and continue.
+* **Never Paste Live Chat Into Artifacts:** Describe a defect by its shape. Tests, docs, and commit messages must not contain real message text, usernames, display names, attachment filenames, CDN asset hashes, or message ids from a live channel; build a synthetic fixture that reproduces the shape instead. If the exact text feels necessary to explain the bug, the explanation is too weak, not the rule exempt.
 
 ## 7. Architecture & References
 
