@@ -42,7 +42,8 @@ _NO_PERMISSION_MSG = "Only server managers or bot owner can configure this."
 # pause between the separate messages of one burst reply, so they do not read as a wall
 _PART_GAP_SECONDS = 0.4
 
-# a link preview arrives in a later message update, so a URL-only line is refetched shortly
+# a link preview normally arrives in a later message update, which the cog listens for;
+# this refetch is a backstop for an update that never reached us, e.g. across a reconnect
 _EMBED_REFRESH_DELAY = 2.0
 _URL_RE = re.compile(r"https?://", re.IGNORECASE)
 
@@ -853,8 +854,29 @@ class ChatbotCog(commands.Cog):
 
         self._schedule_reply(message, message.guild.id)
 
+    @commands.Cog.listener()
+    async def on_raw_message_edit(self, payload: discord.RawMessageUpdateEvent) -> None:
+        """Attach a link preview Discord added to a message after it was buffered.
+
+        External link previews are generated asynchronously and delivered in a later
+        message update, so the line is cached without its image. The raw event is used
+        because it fires whether or not the message is in the library's message cache,
+        and it carries the updated embeds, so no refetch is needed.
+        """
+        channel_id = payload.channel_id
+        message_id = payload.message_id
+        if not self.buffer.holds_message(channel_id, message_id):
+            return
+
+        urls = self.buffer.preview_image_urls(payload.message)
+        if not urls or not self.buffer.update_attachments(channel_id, message_id, urls):
+            return
+
+        logger.debug("Picked up a late link preview for message %s in channel %s", message_id, channel_id)
+        await self._update_persisted_attachments(message_id, urls)
+
     def _schedule_embed_refresh(self, message: discord.Message) -> None:
-        """Refetch a URL-only line shortly, because its link preview arrives later."""
+        """Refetch a URL-only line shortly, as a backstop for a lost update event."""
         if message.attachments or message.embeds:
             return
         content = message.clean_content

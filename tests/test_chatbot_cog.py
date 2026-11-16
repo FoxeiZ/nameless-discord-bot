@@ -15,11 +15,14 @@ from nameless.config import (
     NamelessChatbotChimeConfig,
     NamelessChatbotConfig,
     NamelessChatbotToolsConfig,
+    NamelessChatbotVisionConfig,
     NamelessConfig,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
+
+    from discord.types.gateway import MessageUpdateEvent
 
 
 @pytest.fixture(autouse=True)
@@ -157,6 +160,69 @@ async def test_a_late_link_preview_is_added_to_the_buffered_line():
         await cog._refresh_embed_later(message)
 
     assert _image_urls_in(cog.buffer.get_chat_messages(555)) == ["https://cdn.example/x.webp"]
+
+
+@pytest.mark.asyncio
+async def test_a_late_link_preview_is_picked_up_from_the_update_event():
+    """The update event carries the embeds, so no refetch is needed."""
+    _bot, cog = _build_cog()
+    message = _make_message(9820, "https://example.invalid/gif")
+    cog.buffer.add_message(message)
+
+    updated = _make_message(9820, "https://example.invalid/gif")
+    updated.embeds = [_gifv_embed("https://cdn.example/x.webp", "https://cdn.example/x.mp4")]
+
+    with patch.object(cog, "_update_persisted_attachments", new_callable=AsyncMock) as mock_persist:
+        await cog.on_raw_message_edit(_update_event(updated))
+
+    assert _image_urls_in(cog.buffer.get_chat_messages(555)) == [
+        "https://cdn.example/x.webp",
+        "https://cdn.example/x.mp4",
+    ]
+    mock_persist.assert_awaited_once_with(9820, ["https://cdn.example/x.webp", "https://cdn.example/x.mp4"])
+
+
+@pytest.mark.asyncio
+async def test_an_edit_to_an_unbuffered_message_is_ignored():
+    _bot, cog = _build_cog()
+    updated = _make_message(9821, "https://example.invalid/gif")
+    updated.embeds = [_gifv_embed("https://cdn.example/x.webp")]
+
+    with patch.object(cog, "_update_persisted_attachments", new_callable=AsyncMock) as mock_persist:
+        await cog.on_raw_message_edit(_update_event(updated))
+
+    mock_persist.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_an_edit_without_images_is_ignored():
+    _bot, cog = _build_cog()
+    message = _make_message(9822, "https://example.invalid/gif")
+    cog.buffer.add_message(message)
+
+    edited = _make_message(9822, "https://example.invalid/gif (edited)")
+
+    with patch.object(cog, "_update_persisted_attachments", new_callable=AsyncMock) as mock_persist:
+        await cog.on_raw_message_edit(_update_event(edited))
+
+    mock_persist.assert_not_awaited()
+    assert _image_urls_in(cog.buffer.get_chat_messages(555)) == []
+
+
+@pytest.mark.asyncio
+async def test_an_update_event_is_ignored_when_vision_is_off():
+    bot = MagicMock()
+    bot.config = NamelessConfig(chatbot=NamelessChatbotConfig(vision=NamelessChatbotVisionConfig(vision=False)))
+    cog = ChatbotCog(bot)
+    cog.buffer.add_message(_make_message(9823, "https://example.invalid/gif"))
+
+    updated = _make_message(9823, "https://example.invalid/gif")
+    updated.embeds = [_gifv_embed("https://cdn.example/x.webp")]
+
+    with patch.object(cog, "_update_persisted_attachments", new_callable=AsyncMock) as mock_persist:
+        await cog.on_raw_message_edit(_update_event(updated))
+
+    mock_persist.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -661,6 +727,17 @@ def _make_message(
     typing_ctx.__aexit__ = AsyncMock(return_value=None)
     message.channel.typing.return_value = typing_ctx
     return message
+
+
+def _update_event(message: MagicMock) -> discord.RawMessageUpdateEvent:
+    return discord.RawMessageUpdateEvent(cast("MessageUpdateEvent", {}), message)
+
+
+def _gifv_embed(thumbnail_url: str, video_url: str | None = None) -> discord.Embed:
+    payload: dict[str, object] = {"type": "gifv", "thumbnail": {"url": thumbnail_url}}
+    if video_url is not None:
+        payload["video"] = {"url": video_url}
+    return discord.Embed.from_dict(payload)
 
 
 def _image_urls_in(history: list[ChatTurn]) -> list[str]:

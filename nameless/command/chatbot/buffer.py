@@ -186,6 +186,16 @@ class ChannelChatBuffer:
             return True
         return False
 
+    def preview_image_urls(self, message: discord.Message) -> list[str]:
+        """Image urls on a message right now, without buffering it or checking for commands.
+
+        Used when a link preview turns up on a message that is already buffered: the line
+        exists, so only the image urls it gained are wanted.
+        """
+        if not self._collect_attachments:
+            return []
+        return _image_urls(message)
+
     def recent_authors(self, channel_id: int, window_seconds: float) -> set[int]:
         """Distinct non-bot authors with a buffered line inside the window.
 
