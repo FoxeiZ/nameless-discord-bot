@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, cast
 
-from openai import APIConnectionError, APIStatusError, AsyncOpenAI
+from openai import APIConnectionError, APIStatusError, AsyncOpenAI, Timeout
 from openai.types.chat.chat_completion_message_function_tool_call import ChatCompletionMessageFunctionToolCall
 
 from nameless.command.chatbot.images import ImageFetcher
@@ -123,6 +123,12 @@ class ChatbotService:
             base_url=cfg.api.base_url,
             api_key=cfg.api.api_key or "none",
             max_retries=0,
+            timeout=Timeout(
+                connect=min(10.0, cfg.api.request_timeout_seconds),
+                read=cfg.api.request_timeout_seconds,
+                write=cfg.api.request_timeout_seconds,
+                pool=cfg.api.request_timeout_seconds,
+            ),
         )
         self._model = cfg.api.model
         self._temperature = cfg.api.temperature
@@ -238,11 +244,24 @@ class ChatbotService:
 
         attempts = self._retry.max_attempts
         for attempt in range(attempts):
+            logger.debug(
+                "Chatbot request to %s (attempt %d of %d, timeout %.1fs)",
+                self._model,
+                attempt + 1,
+                attempts,
+                self._config.api.request_timeout_seconds,
+            )
             try:
                 response = await self._client.chat.completions.create(**kwargs)  # pyright: ignore[reportArgumentType]
             except APIStatusError as exc:
                 delay = self._status_delay(exc, attempt) if exc.status_code in self._retry.status_codes else None
                 if delay is None or attempt + 1 >= attempts:
+                    logger.warning(
+                        "Chatbot provider failed with %s on attempt %d of %d; giving up",
+                        exc.status_code,
+                        attempt + 1,
+                        attempts,
+                    )
                     raise
                 logger.warning(
                     "Chatbot provider returned %s; retrying in %.1fs (attempt %d of %d)",
@@ -254,6 +273,12 @@ class ChatbotService:
                 await asyncio.sleep(delay)
             except APIConnectionError as exc:
                 if not self._retry.on_connection_error or attempt + 1 >= attempts:
+                    logger.warning(
+                        "Chatbot provider connection failed (%s) on attempt %d of %d; giving up",
+                        type(exc).__name__,
+                        attempt + 1,
+                        attempts,
+                    )
                     raise
                 delay = _backoff_delay(attempt, self._retry)
                 logger.warning(

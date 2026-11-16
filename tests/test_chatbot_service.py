@@ -25,7 +25,7 @@ from nameless.config import (
     NamelessChatbotToolsConfig,
     NamelessChatbotToolsSearchConfig,
 )
-from openai import APIConnectionError, APIStatusError
+from openai import APIConnectionError, APIStatusError, Timeout
 from openai.types.chat.chat_completion_message_function_tool_call import (
     ChatCompletionMessageFunctionToolCall,
     Function,
@@ -1397,3 +1397,55 @@ def test_the_sdk_own_retries_are_disabled():
     service = ChatbotService()
 
     assert service._client.max_retries == 0
+
+
+def test_the_request_has_a_read_timeout():
+    """A hung provider must not pin the reply forever.
+
+    The SDK default read timeout is ten minutes, which is far longer than any chat reply
+    should wait: the typing indicator then spins with no log line and the retry policy
+    never gets a chance, because no exception is ever raised.
+    """
+    timeout = _client_timeout(ChatbotService())
+
+    assert timeout.read is not None
+    assert timeout.read <= 120.0
+
+
+def test_the_read_timeout_is_configurable():
+    config = NamelessChatbotConfig(api=NamelessChatbotApiConfig(request_timeout_seconds=7.5))
+    timeout = _client_timeout(ChatbotService(config))
+
+    assert timeout.read == 7.5
+
+
+def _client_timeout(service: ChatbotService) -> Timeout:
+    timeout = service._client.timeout
+    assert isinstance(timeout, Timeout)
+    return timeout
+
+
+@pytest.mark.asyncio
+async def test_the_last_attempt_failure_is_logged():
+    """A silent give-up reads as a hang: the final failure must be visible.
+
+    On the incident, attempt 1 logged a retry and nothing followed, so the operator could
+    not tell whether a retry ran or the process was stuck.
+    """
+    service = _retry_service()
+
+    with (
+        patch.object(
+            service._client.chat.completions,
+            "create",
+            new_callable=AsyncMock,
+            side_effect=[_status_error(429), _status_error(429), _status_error(429)],
+        ),
+        patch("asyncio.sleep", new_callable=AsyncMock),
+        patch("nameless.command.chatbot.service.logger") as mock_logger,
+    ):
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is None
+    messages = [call.args[0] % call.args[1:] for call in mock_logger.warning.call_args_list if call.args]
+    assert any("giving up" in message.lower() for message in messages), messages

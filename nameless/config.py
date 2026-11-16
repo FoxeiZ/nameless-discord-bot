@@ -261,6 +261,10 @@ class NamelessChatbotApiConfig(NamelessBaseModel):
     whole allowance and no tool call is produced at all; 512 is the documented floor
     below which tools silently stop working. A larger budget does not lengthen replies,
     which stay governed by the prompt's short-reply rule.
+
+    ``request_timeout_seconds`` bounds one HTTP request to the provider. The SDK default
+    is ten minutes, which outlives any chat reply: without a bound a hung provider leaves
+    the typing indicator running and no retry ever starts, because no exception is raised.
     """
 
     base_url: str = ""
@@ -268,6 +272,7 @@ class NamelessChatbotApiConfig(NamelessBaseModel):
     model: str = ""
     temperature: float = 0.7
     max_tokens: int = 2048
+    request_timeout_seconds: float = Field(default=60.0, gt=0.0)
     retry: NamelessChatbotRetryConfig = Field(default_factory=NamelessChatbotRetryConfig)
 
 

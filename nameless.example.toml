@@ -143,6 +143,9 @@ system_prompt = """
 # :temperature | float: sampling temperature
 # :max_tokens | int: reply budget; a reasoning model spends tokens before emitting a tool call,
 #             so too low a value silently disables tool calls. 512 is the documented floor.
+# :request_timeout_seconds | float: bound on one request to the provider. The SDK default is
+#             ten minutes, which outlives any chat reply, so a hung provider would leave the
+#             typing indicator spinning with no retry ever starting.
 [chatbot.api]
 base_url = "https://logfare.ai/v1"
 api_key = "${CHATBOT_API_KEY}"

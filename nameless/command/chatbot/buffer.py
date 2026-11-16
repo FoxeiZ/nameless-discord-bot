@@ -65,9 +65,15 @@ class ChannelChatBuffer:
         """Build a cacheable line from a Discord message without buffering it."""
         raw_text = message.clean_content.strip()
         attachments = _image_urls(message) if self._collect_attachments else []
-        if not raw_text and not attachments:
+        # a file the bot cannot open is still part of the conversation, so it is named in
+        # the line; otherwise the model sees a question about a picture and no picture
+        unviewable = _unviewable_filenames(message) if self._collect_attachments else []
+        if not raw_text and not attachments and not unviewable:
             return None
-        if raw_text and self.is_command_message(raw_text):
+        # an upload is chat even when it begins with a command prefix, such as a photo
+        # posted with a leading "!": dropping those loses the picture and the question
+        has_upload = bool(attachments or unviewable or message.attachments)
+        if raw_text and not has_upload and self.is_command_message(raw_text):
             return None
 
         if attachments:
@@ -85,11 +91,16 @@ class ChannelChatBuffer:
             if isinstance(resolved, discord.Message):
                 reply_name = resolved.author.display_name
 
+        content = raw_text
+        if unviewable:
+            note = "[attached file the bot cannot view: " + ", ".join(unviewable) + "]"
+            content = f"{raw_text}\n{note}" if raw_text else note
+
         return CachedMessage(
             message_id=message.id,
             author_id=message.author.id,
             author_name=message.author.display_name,
-            content=raw_text,
+            content=content,
             timestamp=message.created_at,
             reply_to_name=reply_name,
             reply_to_message_id=_reply_target_id(message),
@@ -378,6 +389,24 @@ def _merge_content(
     else:
         parts.extend(incoming)
     return parts
+
+
+def _unviewable_filenames(message: discord.Message) -> list[str]:
+    """Filenames of attachments that are not images the bot can fetch.
+
+    A camera raw or archive arrives with no image content type, so ``_image_urls`` skips
+    it. Naming it keeps the upload visible in the line instead of leaving the model to
+    answer a question about a picture it was never shown.
+    """
+    names: list[str] = []
+    for attachment in message.attachments:
+        content_type = (attachment.content_type or "").split(";")[0].strip().lower()
+        if content_type.startswith("image/"):
+            continue
+        filename = attachment.filename
+        if isinstance(filename, str) and filename.strip():
+            names.append(filename.strip())
+    return names
 
 
 def _image_urls(message: discord.Message) -> list[str]:

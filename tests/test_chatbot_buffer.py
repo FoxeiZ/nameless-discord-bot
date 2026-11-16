@@ -95,6 +95,58 @@ def image_urls_of(history: list[ChatTurn]) -> list[str]:
     return urls
 
 
+def test_a_message_with_an_attachment_is_not_dropped_as_a_command():
+    """A photo post is chat, not a command, even when it starts with a bot prefix.
+
+    A caption beginning with a configured prefix was dropped whole, taking the upload and
+    the question with it, so the bot never saw the message.
+    """
+    buf = ChannelChatBuffer(max_length=5)
+    message = make_mock_message("!look at this photo", channel_id=10, image_urls=["https://cdn.example/a.png"])
+
+    cached = buf.add_message(message)
+
+    assert cached is not None
+    assert cached.attachment_urls == ["https://cdn.example/a.png"]
+
+
+def test_an_unviewable_attachment_is_noted_in_the_line():
+    """A file the bot cannot decode must be visible as a file, not as silence.
+
+    Otherwise the model sees a bare question about a picture and truthfully says it sees
+    nothing, which reads as the bot ignoring the upload.
+    """
+    buf = ChannelChatBuffer(max_length=5)
+    message = make_mock_message("can you see this?", channel_id=10)
+    raw = MagicMock()
+    raw.filename = "IMG_0001.ARW"
+    raw.content_type = None
+    raw.url = "https://cdn.example/x.arw"
+    message.attachments = [raw]
+
+    cached = buf.add_message(message)
+
+    assert cached is not None
+    assert cached.attachment_urls == []
+    assert "IMG_0001.ARW" in cached.content
+
+
+def test_an_unviewable_attachment_alone_is_still_buffered():
+    """A raw upload with no caption must not vanish from the conversation."""
+    buf = ChannelChatBuffer(max_length=5)
+    message = make_mock_message("", channel_id=10)
+    raw = MagicMock()
+    raw.filename = "IMG_0001.ARW"
+    raw.content_type = None
+    raw.url = "https://cdn.example/x.arw"
+    message.attachments = [raw]
+
+    cached = buf.add_message(message)
+
+    assert cached is not None
+    assert "IMG_0001.ARW" in cached.content
+
+
 def test_command_detection():
     buf = ChannelChatBuffer(max_length=5)
     assert buf.is_command_message("?play music") is True
@@ -231,6 +283,35 @@ def test_buffer_image_attachment_becomes_multimodal_turn():
     assert content[0]["type"] == "text"
     assert "look at this" in content[0]["text"]
     assert content[1] == {"type": "image_url", "image_url": {"url": "https://cdn.example/a.gif"}}
+
+
+def test_a_non_image_attachment_is_not_treated_as_an_image():
+    """A camera raw has no image content type and must not be sent as image data.
+
+    A raw file is sensor data, not a decodable image; offering it to the vision endpoint
+    would fail the whole request rather than just that one part.
+    """
+    buf = ChannelChatBuffer(max_length=5)
+    message = make_mock_message("can you see this?", channel_id=10)
+    raw = MagicMock()
+    raw.filename = "IMG_0001.ARW"
+    raw.content_type = None
+    raw.url = "https://cdn.example/x.arw"
+    message.attachments = [raw]
+
+    cached = buf.add_message(message)
+
+    assert cached is not None
+    assert cached.attachment_urls == []
+
+
+def test_a_heic_phone_photo_is_collected():
+    """An image content type is trusted even for a container the endpoint may reject."""
+    buf = ChannelChatBuffer(max_length=5)
+    cached = buf.add_message(make_mock_message("look", channel_id=10, image_urls=["https://cdn.example/photo.heic"]))
+
+    assert cached is not None
+    assert cached.attachment_urls == ["https://cdn.example/photo.heic"]
 
 
 def test_buffer_attachment_only_message_is_kept():
