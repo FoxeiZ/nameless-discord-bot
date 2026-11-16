@@ -319,8 +319,8 @@ async def test_collect_history_forwards_the_bounds():
     assert getattr(call.get("after"), "id", None) == 5600
     assert getattr(call.get("before"), "id", None) == 5800
     assert call.get("limit") == 10
-    # a range is walked forward so a long one is not truncated at one page
-    assert call.get("oldest_first") is True
+    # a range is read newest-first so a long one keeps the lines nearest to now
+    assert call.get("oldest_first") is False
 
 
 @pytest.mark.asyncio

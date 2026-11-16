@@ -51,9 +51,6 @@ _URL_RE = re.compile(r"https?://", re.IGNORECASE)
 # listener; on timeout the buffer keeps the persisted rows only
 _CATCH_UP_TIMEOUT = 10.0
 
-# a manual history fetch walks a range, so it needs more than the buffer's page size
-_HISTORY_FETCH_LIMIT = 1000
-
 
 @dataclass(slots=True)
 class _PendingReply:
@@ -799,7 +796,7 @@ class ChatbotCog(commands.Cog):
         try:
             fetched = await _collect_history(
                 channel,
-                limit=_HISTORY_FETCH_LIMIT,
+                limit=self.buffer.max_messages,
                 after=from_snowflake_id,
                 before=to_snowflake_id,
             )
@@ -1346,8 +1343,8 @@ async def _collect_history(
     """Newest-first channel messages, so a long outage backfills recent lines, not stale ones.
 
     With no bounds the newest ``limit`` are requested, for catch-up after downtime. A caller
-    that passes ids (the history fetch command) gets that exact range instead, walking
-    forward from ``after`` so a range larger than one page is not silently truncated.
+    that passes ids (the history fetch command) gets that exact range instead, newest-first,
+    so a range larger than one page keeps the lines nearest to now and drops the oldest end.
     """
     if after is None and before is None:
         return [message async for message in channel.history(limit=limit)]
@@ -1358,7 +1355,7 @@ async def _collect_history(
             limit=limit,
             after=discord.Object(id=after) if after is not None else None,
             before=discord.Object(id=before) if before is not None else None,
-            oldest_first=True,
+            oldest_first=False,
         )
     ]
 
