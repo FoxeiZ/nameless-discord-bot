@@ -26,7 +26,7 @@ from nameless.db.repositories import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
     from datetime import datetime
 
     from nameless.command.chatbot.models import ChatTurn, ContentPart
@@ -50,6 +50,9 @@ _URL_RE = re.compile(r"https?://", re.IGNORECASE)
 # the first message after a restart waits for catch-up, so the fetch must not hang the
 # listener; on timeout the buffer keeps the persisted rows only
 _CATCH_UP_TIMEOUT = 10.0
+
+# a manual history fetch walks a range, so it needs more than the buffer's page size
+_HISTORY_FETCH_LIMIT = 1000
 
 
 @dataclass(slots=True)
@@ -199,9 +202,27 @@ class ChatbotCog(commands.Cog):
             logger.warning("Could not fetch history for channel %s during catch-up", channel_id, exc_info=True)
             return
 
+        backfilled = await self._describe_history(reversed(fetched), state)
+
+        added = self.buffer.merge_messages(channel_id, backfilled)
+        logger.debug("Catch-up for channel %s added %d line(s)", channel_id, added)
+
+        if added:
+            for described in backfilled:
+                await self._persist_message(described, channel_id, channel.guild.id)
+
+    async def _describe_history(
+        self, fetched: Iterable[discord.Message], state: GuildChatbotState
+    ) -> list[CachedMessage]:
+        """Turn fetched messages into cacheable lines, applying the live-message filters.
+
+        A backfill bypasses ``on_message``, so the same rules are applied here: an unlisted
+        bot is dropped, a privacy-excluded author is dropped, and a command-looking line is
+        dropped by ``describe_message``. Order is preserved as given.
+        """
         allowed_bots = self.config.chatbot.allowed_bot_ids
-        backfilled: list[CachedMessage] = []
-        for msg in reversed(fetched):
+        described_lines: list[CachedMessage] = []
+        for msg in fetched:
             if msg.author.bot:
                 if msg.author.id not in allowed_bots:
                     continue
@@ -210,14 +231,8 @@ class ChatbotCog(commands.Cog):
 
             described = self.buffer.describe_message(msg)
             if described is not None:
-                backfilled.append(described)
-
-        added = self.buffer.merge_messages(channel_id, backfilled)
-        logger.debug("Catch-up for channel %s added %d line(s)", channel_id, added)
-
-        if added:
-            for described in backfilled:
-                await self._persist_message(described, channel_id, channel.guild.id)
+                described_lines.append(described)
+        return described_lines
 
     @staticmethod
     def _row_to_cached(row: ChatbotMessage) -> CachedMessage:
@@ -739,6 +754,78 @@ class ChatbotCog(commands.Cog):
 
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
+    @history_group.command(
+        name="fetch", description="Get messages from the active channel, useful after a context reset"
+    )
+    async def history_fetch(
+        self, interaction: discord.Interaction, from_snowflake_id: int, to_snowflake_id: int
+    ) -> None:
+        if not await self._is_admin_or_owner(interaction):
+            await interaction.response.send_message(_NO_PERMISSION_MSG, ephemeral=True)
+            return
+
+        if from_snowflake_id >= to_snowflake_id:
+            await interaction.response.send_message(
+                "The start id must be older (smaller) than the end id.",
+                ephemeral=True,
+            )
+            return
+
+        assert interaction.guild_id is not None
+        guild_id = interaction.guild_id
+        state = await self._get_or_load_guild_state(guild_id)
+        if state.channel_id <= 0:
+            await interaction.response.send_message(
+                "No active chatbot channel is configured for this server.",
+                ephemeral=True,
+            )
+            return
+
+        # a thousand-message fetch outlives the three second interaction window, so the
+        # webhook is the only way to report the result
+        await interaction.response.defer(ephemeral=False, thinking=True)
+
+        channel = self.bot.get_channel(state.channel_id)
+        if channel is None:
+            try:
+                channel = await self.bot.fetch_channel(state.channel_id)
+            except discord.HTTPException:
+                await interaction.followup.send(f"Could not resolve channel <#{state.channel_id}>.", ephemeral=True)
+                return
+        if not isinstance(channel, discord.TextChannel):
+            await interaction.followup.send(f"Channel <#{state.channel_id}> is not a text channel.", ephemeral=True)
+            return
+
+        try:
+            fetched = await _collect_history(
+                channel,
+                limit=_HISTORY_FETCH_LIMIT,
+                after=from_snowflake_id,
+                before=to_snowflake_id,
+            )
+        except discord.HTTPException:
+            await interaction.followup.send(
+                f"Could not fetch history for channel <#{state.channel_id}>.",
+                ephemeral=True,
+            )
+            return
+
+        described = await self._describe_history(fetched, state)
+        added = self.buffer.merge_messages(state.channel_id, described)
+        for line in described:
+            await self._persist_message(line, state.channel_id, guild_id)
+
+        logger.info(
+            "History fetch in channel %s by %s: %d message(s) read, %d line(s) new",
+            state.channel_id,
+            interaction.user.id,
+            len(described),
+            added,
+        )
+        await interaction.followup.send(
+            f"Fetched {len(described)} message(s) from <#{state.channel_id}>, {added} new to context."
+        )
+
     async def _count_stored_messages(self, channel_id: int) -> int:
         async with db.get_session_context() as session:
             repo = ChatbotMessageRepository(session)
@@ -751,9 +838,7 @@ class ChatbotCog(commands.Cog):
             return base
 
         points = sum(
-            weight
-            for word, weight in state.chime_words.items()
-            if re.search(rf"\b{re.escape(word)}\b", content_lower)
+            weight for word, weight in state.chime_words.items() if re.search(rf"\b{re.escape(word)}\b", content_lower)
         )
         ceiling = max(base, self.config.chatbot.chime.chime_max_chance)
         return min(ceiling, base + points / 100)
@@ -798,16 +883,11 @@ class ChatbotCog(commands.Cog):
 
         # 3. wake words: the bot's own names always win, configured nicknames keep a roll
         content_lower = message.clean_content.lower()
-        if any(
-            re.search(rf"\b{re.escape(name)}\b", content_lower)
-            for name in _wake_names(bot_user, message.guild)
-        ):
+        if any(re.search(rf"\b{re.escape(name)}\b", content_lower) for name in _wake_names(bot_user, message.guild)):
             return True
 
         if any(
-            re.search(rf"\b{re.escape(nick.lower())}\b", content_lower)
-            for nick in state.trigger_names
-            if nick.strip()
+            re.search(rf"\b{re.escape(nick.lower())}\b", content_lower) for nick in state.trigger_names if nick.strip()
         ):
             return random.random() < 0.80  # noqa: S311
 
@@ -1256,13 +1336,31 @@ class ChatbotCog(commands.Cog):
         return cached
 
 
-async def _collect_history(channel: discord.TextChannel, limit: int) -> list[discord.Message]:
+async def _collect_history(
+    channel: discord.TextChannel,
+    limit: int,
+    *,
+    after: int | None = None,
+    before: int | None = None,
+) -> list[discord.Message]:
     """Newest-first channel messages, so a long outage backfills recent lines, not stale ones.
 
-    The newest ``limit`` are requested (not the oldest after an anchor) and then reversed to
-    chronological order by the caller.
+    With no bounds the newest ``limit`` are requested, for catch-up after downtime. A caller
+    that passes ids (the history fetch command) gets that exact range instead, walking
+    forward from ``after`` so a range larger than one page is not silently truncated.
     """
-    return [message async for message in channel.history(limit=limit)]
+    if after is None and before is None:
+        return [message async for message in channel.history(limit=limit)]
+
+    return [
+        message
+        async for message in channel.history(
+            limit=limit,
+            after=discord.Object(id=after) if after is not None else None,
+            before=discord.Object(id=before) if before is not None else None,
+            oldest_first=True,
+        )
+    ]
 
 
 def _normalize_chime_word(word: str) -> str:
@@ -1304,17 +1402,12 @@ def _wake_names(bot_user: discord.ClientUser | None, guild: discord.Guild | None
         if me is not None:
             candidates.append(getattr(me, "display_name", None))
 
-    return {
-        name.strip().lower()
-        for name in candidates
-        if isinstance(name, str) and len(name.strip()) >= 2
-    }
+    return {name.strip().lower() for name in candidates if isinstance(name, str) and len(name.strip()) >= 2}
 
 
 _PREVIEW_MAX_CHARS = 3800
 _PREVIEW_LEGEND = (
-    "[sent an image] is the text a collapsed image leaves behind; "
-    "[image: ...] is a base64 part that is actually sent."
+    "[sent an image] is the text a collapsed image leaves behind; [image: ...] is a base64 part that is actually sent."
 )
 
 
