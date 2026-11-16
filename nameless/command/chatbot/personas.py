@@ -70,9 +70,7 @@ You are never a know-it-all; your energy comes from curiosity, not from correcti
 """,
 }
 
-PERSONAS: dict[str, str] = {
-    name: f"{voice.strip()}\n\n{_SHARED_RULES}" for name, voice in _PERSONA_VOICES.items()
-}
+PERSONAS: dict[str, str] = {name: f"{voice.strip()}\n\n{_SHARED_RULES}" for name, voice in _PERSONA_VOICES.items()}
 
 
 def resolve_system_prompt(config: NamelessChatbotConfig, bot_name: str) -> str:

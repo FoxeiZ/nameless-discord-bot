@@ -28,7 +28,9 @@ class HoneypotCommand(commands.Cog):
         async with db.get_session_context() as session:
             guild_repo = GuildRepository(session)
             guilds = await guild_repo.get_guilds_with_honeypot()
-            self._active_honeypots = {g.Id: g.HoneypotChannelId for g in guilds if g.HoneypotChannelId > 0}
+            self._active_honeypots = {
+                g.Id: g.HoneypotChannelId for g in guilds if g.Id is not None and g.HoneypotChannelId > 0
+            }
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message) -> None:

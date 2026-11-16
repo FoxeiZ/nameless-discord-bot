@@ -15,6 +15,8 @@ from mutagen.mp3 import EasyMP3
 from mutagen.mp4 import MP4, MP4Cover
 from mutagen.oggopus import OggOpus
 
+from nameless.command.music_downloader.metadata.jsonutil import as_mapping
+
 if TYPE_CHECKING:
     from nameless.command.music_downloader.models import TrackMetadata
 
@@ -191,12 +193,20 @@ def tag_opus(file_path: str, metadata: TrackMetadata, cover_bytes: bytes | None 
 
 
 def embed_metadata(file_path: str, metadata: TrackMetadata) -> None:
-    cover_url: str | list[str] | dict[str, str] | None = metadata.get("cover_url")
-    if isinstance(cover_url, list) and cover_url:
-        first = cover_url[0]
-        cover_url = first.get("url") if isinstance(first, dict) else first
-    elif isinstance(cover_url, dict):
-        cover_url = cover_url.get("url")
+    raw_cover: object = metadata.get("cover_url")
+    cover_url: str | None = None
+    if isinstance(raw_cover, str):
+        cover_url = raw_cover
+    elif isinstance(raw_cover, list) and raw_cover:
+        first = as_mapping(raw_cover[0])
+        if first is not None:
+            url = first.get("url")
+            cover_url = url if isinstance(url, str) else None
+    elif isinstance(raw_cover, dict):
+        mapping = as_mapping(raw_cover)
+        if mapping is not None:
+            url = mapping.get("url")
+            cover_url = url if isinstance(url, str) else None
 
     cover_bytes = None
     if isinstance(cover_url, str) and cover_url.strip():

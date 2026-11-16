@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING, Final, cast
 
 import httpx
 
+from nameless.command.music_downloader.metadata.jsonutil import as_mapping, as_sequence
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
@@ -35,21 +37,23 @@ _DEFAULT_CACHE_SIZE: Final[int] = 128
 
 
 def _find_browse_id(node: object, prefix: str) -> str | None:
-    if isinstance(node, dict):
-        mapping: dict[str, object] = cast("dict[str, object]", node)
+    mapping = as_mapping(node)
+    if mapping is not None:
         for key, value in mapping.items():
-            if key == "browseEndpoint" and isinstance(value, dict):
-                browse_id = cast("dict[str, object]", value).get("browseId")
+            endpoint = as_mapping(value)
+            if key == "browseEndpoint" and endpoint is not None:
+                browse_id = endpoint.get("browseId")
                 if isinstance(browse_id, str) and browse_id.startswith(prefix):
                     return browse_id
             found = _find_browse_id(value, prefix)
             if found is not None:
                 return found
-    elif isinstance(node, list):
-        for item in cast("list[object]", node):
-            found = _find_browse_id(item, prefix)
-            if found is not None:
-                return found
+        return None
+
+    for item in as_sequence(node):
+        found = _find_browse_id(item, prefix)
+        if found is not None:
+            return found
     return None
 
 

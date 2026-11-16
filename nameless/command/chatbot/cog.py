@@ -233,6 +233,9 @@ class ChatbotCog(commands.Cog):
 
     @staticmethod
     def _row_to_cached(row: ChatbotMessage) -> CachedMessage:
+        # a persisted row always has its id; a None here means the row was never flushed
+        if row.Id is None:
+            raise ValueError("persisted chatbot message has no Id")
         return CachedMessage(
             message_id=row.Id,
             author_id=row.AuthorId,

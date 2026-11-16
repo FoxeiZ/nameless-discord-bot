@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, override
 import aiohttp
 import anyio
 
+from nameless.command.music_downloader.metadata.jsonutil import as_mapping, as_sequence
 from nameless.command.music_downloader.uploader.base import BaseUploader
 
 if TYPE_CHECKING:
@@ -132,9 +133,10 @@ class PomfUploader(BaseUploader):
                     )
                     reason = response.reason or ""
                     raise RuntimeError(f"failed to make request: {response.status} {reason}")
-                if not isinstance(payload, dict):
+                parsed = as_mapping(payload)
+                if parsed is None:
                     raise RuntimeError("upload response is not a json object")
-                return payload
+                return parsed
         except aiohttp.ClientError as exc:
             self.logger.error("pomf request failed.", exc_info=exc)
             raise
@@ -144,12 +146,12 @@ class PomfUploader(BaseUploader):
         if success is not True:
             raise RuntimeError("upload failed")
 
-        files = payload.get("files")
-        if not isinstance(files, list) or not files:
+        files = as_sequence(payload.get("files"))
+        if not files:
             raise RuntimeError("upload response missing files")
 
-        first = files[0]
-        if not isinstance(first, dict):
+        first = as_mapping(files[0])
+        if first is None:
             raise RuntimeError("upload response file entry is invalid")
 
         url = first.get("url")

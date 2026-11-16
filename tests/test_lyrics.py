@@ -182,7 +182,7 @@ def test_get_lyrics_fallback():
 
 def test_real_lyrics_api(run_lyrics_api: Any) -> None:
     session = httpx.Client(http2=True)
-    success_providers = []
+    success_providers: list[str] = []
 
     try:
         lrclib_prov = LrcLibLyrics("Blinding Lights", "The Weeknd", session=session)

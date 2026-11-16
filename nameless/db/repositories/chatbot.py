@@ -96,6 +96,10 @@ class ChatbotMessageRepository(BaseRepository[ChatbotMessage]):
 
     async def add(self, message: ChatbotMessage) -> ChatbotMessage:
         """Insert a message, skipping one whose id is already stored."""
+        if message.Id is None:
+            # every stored line is keyed by its Discord message id, so a missing one is a
+            # caller bug rather than a row the database may number itself
+            raise ValueError("chatbot message must carry its Discord message id")
         existing = await self.get_by_id(message.Id)
         if existing is not None:
             return existing

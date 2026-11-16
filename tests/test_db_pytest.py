@@ -151,6 +151,7 @@ async def test_guild_relationship_resolution(session: AsyncSession) -> None:
         assert fetched.GuildId == 999888777
 
     async with db.get_session_context() as cleanup_session:
+        assert created_settings.Id is not None
         await delete(cleanup_session, ChatbotSettings, created_settings.Id)
         await delete(cleanup_session, Guild, 999888777)
 

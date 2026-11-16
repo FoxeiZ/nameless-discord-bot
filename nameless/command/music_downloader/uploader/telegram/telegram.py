@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from io import BytesIO
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 import anyio
 from pyrogram.enums import MessagesFilter
@@ -11,7 +11,7 @@ from nameless.command.music_downloader.uploader.base import BaseUploader
 
 if TYPE_CHECKING:
     import pathlib
-    from collections.abc import Awaitable, Callable
+    from collections.abc import AsyncIterator, Awaitable, Callable
 
     import aiohttp
     from pyrogram import Client
@@ -29,12 +29,7 @@ class TelegramUploader(BaseUploader):
     async def check_file_exists(self, filename: str) -> Message | None:
         path = anyio.Path(filename)
         if filename.endswith(".zip"):
-            msg: Message | None = None
-            async for msg in self.client.search_messages(
-                self.chat_id,
-                query=path.stem,
-                filter=MessagesFilter.DOCUMENT,
-            ):  # type: ignore  # upstream has wrong type hint for search_messages
+            async for msg in self._search(path.stem, MessagesFilter.DOCUMENT):
                 if (
                     msg
                     and msg.document
@@ -43,14 +38,28 @@ class TelegramUploader(BaseUploader):
                     self.logger.info("file %s already exists in Telegram, skipping upload", filename)
                     return msg
         else:
-            async for msg in self.client.search_messages(
-                self.chat_id,
-                query=path.stem,
-                filter=MessagesFilter.AUDIO,
-            ):  # type: ignore
+            async for msg in self._search(path.stem, MessagesFilter.AUDIO):
                 if msg and msg.audio and (msg.audio.file_name in path.name or path.stem in msg.audio.file_name):
                     self.logger.info("file %s already exists in Telegram, skipping upload", filename)
                     return msg
+
+        return None
+
+    async def _search(self, query: str, message_filter: MessagesFilter) -> AsyncIterator[Message]:
+        """Messages matching a query, as a non-optional stream.
+
+        ``Client.search_messages`` is an async generator function, but its return is
+        annotated ``Optional[AsyncGenerator[Message, None]]``. Pyright therefore treats
+        the call as a coroutine returning a possibly-``None`` generator, which is why
+        iterating it needed a ``type: ignore`` at each call site. Casting to the shape
+        the generator actually yields lets both call sites be checked.
+        """
+        stream = cast(
+            "AsyncIterator[Message]",
+            self.client.search_messages(self.chat_id, query=query, filter=message_filter),
+        )
+        async for message in stream:
+            yield message
 
     @override
     async def upload_file(

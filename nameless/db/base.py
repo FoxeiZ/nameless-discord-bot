@@ -11,9 +11,14 @@ def _gen_id() -> str:
 
 
 class BaseModel(SQLModel):
-    """Base model with integer ID (for Discord entities)."""
+    """Base model with integer ID (for Discord entities).
 
-    Id: int = Field(primary_key=True, index=True)
+    ``Id`` is optional because the database assigns it on insert for an autoincrement
+    primary key. Callers that need it as an ``int`` (a Discord id, a primary-key lookup)
+    must supply it explicitly; the column itself is ``NOT NULL`` once written.
+    """
+
+    Id: int | None = Field(default=None, primary_key=True, index=True)
 
 
 class BaseUUIDModel(BaseModel):

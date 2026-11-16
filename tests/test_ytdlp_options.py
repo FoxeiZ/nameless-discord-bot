@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import logging
+from typing import cast
 
 import pytest
+from nameless.command.music_downloader.metadata.jsonutil import as_mapping
 from nameless.command.music_downloader.ytdlp import options as options_module
 from nameless.command.music_downloader.ytdlp.options import (
     AUDIO_FORMATS,
@@ -99,10 +101,12 @@ def test_download_options_include_configured_optional_keys() -> None:
 @pytest.mark.parametrize("audio_format", sorted(AUDIO_FORMATS))
 def test_download_options_map_audio_format(audio_format: str) -> None:
     options = _build(NamelessMusicDownloaderConfig(audio_format=audio_format))
-    postprocessors = options["postprocessors"]
+    raw_postprocessors: object = options["postprocessors"]
+    assert isinstance(raw_postprocessors, list), "postprocessors must be a list"
 
-    assert isinstance(postprocessors, list)
-    extract = next(entry for entry in postprocessors if entry["key"] == "FFmpegExtractAudio")
+    items = cast("list[object]", raw_postprocessors)
+    entries = [entry for entry in (as_mapping(item) for item in items) if entry is not None]
+    extract = next(entry for entry in entries if entry["key"] == "FFmpegExtractAudio")
     assert extract["preferredcodec"] == audio_format
 
 
