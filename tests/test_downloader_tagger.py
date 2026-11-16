@@ -5,7 +5,7 @@ import base64
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -22,7 +22,27 @@ from nameless.command.music_downloader.tagger import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator, AsyncIterator
+    from typing import Protocol
+
     from nameless.command.music_downloader.models import TrackMetadata
+
+    class _Id3Frame(Protocol):
+        """The frame attributes these assertions read; mutagen leaves them unannotated."""
+
+        text: list[str]
+        desc: str
+        data: bytes
+
+
+def _frames(tags: MP3) -> dict[str, _Id3Frame]:
+    """Typed view over an MP3's ID3 frames.
+
+    ``DictProxy.items`` is unannotated upstream, so iterating a tagged file yields
+    ``Unknown`` keys and values even though mutagen ships ``py.typed``. Casting the
+    mapping once is what lets the assertions below be checked.
+    """
+    return cast("dict[str, _Id3Frame]", tags.tags)
 
 
 def test_tagging_formats(requires_ffmpeg: bool):
@@ -93,8 +113,9 @@ def test_tagging_formats(requires_ffmpeg: bool):
         assert audio_flac["replaygain_track_peak"] == ["0.990000"]
         assert audio_flac["replaygain_album_gain"] == ["-8.20 dB"]
         assert audio_flac["replaygain_album_peak"] == ["1.000000"]
-        assert len(audio_flac.pictures) == 1
-        assert audio_flac.pictures[0].data == cover_bytes
+        flac_pictures = cast("list[FLACPicture]", audio_flac.pictures)
+        assert len(flac_pictures) == 1
+        assert flac_pictures[0].data == cover_bytes
 
         # test MP4 tagging
         m4a_path = Path(tmpdir) / "test.m4a"
@@ -170,19 +191,20 @@ def test_tagging_formats(requires_ffmpeg: bool):
         assert audio_mp3["TCOP"].text == ["Copyright 2023"]
 
         # find USLT frame
-        uslt_frames = [f for k, f in audio_mp3.items() if k.startswith("USLT")]
+        mp3_frames = _frames(audio_mp3)
+        uslt_frames = [frame for key, frame in mp3_frames.items() if key.startswith("USLT")]
         assert len(uslt_frames) == 1
         assert uslt_frames[0].text == "[00:00.00] Line 1\n[00:05.00] Line 2"
 
         # check ReplayGain TXXX frames
-        txxx_frames = {f.desc: f.text[0] for k, f in audio_mp3.items() if k.startswith("TXXX")}
+        txxx_frames = {frame.desc: frame.text[0] for key, frame in mp3_frames.items() if key.startswith("TXXX")}
         assert txxx_frames["replaygain_track_gain"] == "-7.50 dB"
         assert txxx_frames["replaygain_track_peak"] == "0.990000"
         assert txxx_frames["replaygain_album_gain"] == "-8.20 dB"
         assert txxx_frames["replaygain_album_peak"] == "1.000000"
 
         # check cover art
-        apic_frames = [f for k, f in audio_mp3.items() if k.startswith("APIC")]
+        apic_frames = [frame for key, frame in mp3_frames.items() if key.startswith("APIC")]
         assert len(apic_frames) == 1
         assert apic_frames[0].data == cover_bytes
 
@@ -335,18 +357,18 @@ async def test_telegram_uploader_metadata():
 
     mock_client = MagicMock()
 
-    async def mock_search(*args, **kwargs):
+    async def mock_search(*args: object, **kwargs: object) -> AsyncIterator[object]:
         if False:
-            yield
+            yield object()
 
     mock_client.search_messages = mock_search
 
     mock_msg = MagicMock()
     mock_msg.link = "https://t.me/c/123/456"
 
-    send_audio_called = {}
+    send_audio_called: dict[str, object] = {}
 
-    async def mock_send_audio(**kwargs):
+    async def mock_send_audio(**kwargs: object) -> object:
         send_audio_called.update(kwargs)
         return mock_msg
 
@@ -369,10 +391,10 @@ async def test_telegram_uploader_metadata():
         "cover_url": "https://example.com/cover.png",
     }
 
-    captured_thumb = None
+    captured_thumb: object = None
     original_send_audio = mock_client.send_audio
 
-    async def wrap_send_audio(**kwargs):
+    async def wrap_send_audio(**kwargs: object) -> object:
         nonlocal captured_thumb
         captured_thumb = kwargs.get("thumb")
         if captured_thumb:
@@ -419,7 +441,7 @@ async def test_upload_via_external_provider_metadata_matching():
     mock_status = MagicMock()
 
     @contextlib.asynccontextmanager
-    async def mock_status_ctx(*args, **kwargs):
+    async def mock_status_ctx(*args: object, **kwargs: object) -> AsyncGenerator[MagicMock]:
         yield mock_status
 
     mock_controller.status_context = mock_status_ctx
