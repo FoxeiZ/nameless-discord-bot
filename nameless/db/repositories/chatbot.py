@@ -157,3 +157,16 @@ class ChatbotMessageRepository(BaseRepository[ChatbotMessage]):
         result = await self.session.execute(stmt)
         await self.session.commit()
         return cast("sa.CursorResult[Any]", result).rowcount
+
+    async def update_attachments(self, message_id: int, urls: list[str]) -> bool:
+        """Record image urls found after the message was stored. Returns whether it changed."""
+        message = await self.get_by_id(message_id)
+        if message is None:
+            return False
+        joined = "\n".join(urls)
+        if message.AttachmentUrls == joined:
+            return False
+        message.AttachmentUrls = joined
+        self.session.add(message)
+        await self.session.commit()
+        return True

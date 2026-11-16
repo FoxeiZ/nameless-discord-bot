@@ -167,6 +167,25 @@ class ChannelChatBuffer:
             return False
         return any(msg.message_id == message_id for msg in buffer)
 
+    def update_attachments(self, channel_id: int, message_id: int, urls: list[str]) -> bool:
+        """Attach image urls to an already-buffered line. Returns whether it changed.
+
+        Discord often delivers a link preview in a later message update, so a line can
+        be buffered before its embed exists. This fills that line in once the preview
+        arrives, without reordering or duplicating it.
+        """
+        buffer = self._buffers.get(channel_id)
+        if not buffer:
+            return False
+        for msg in buffer:
+            if msg.message_id != message_id:
+                continue
+            if msg.attachment_urls == urls:
+                return False
+            msg.attachment_urls = urls
+            return True
+        return False
+
     def recent_authors(self, channel_id: int, window_seconds: float) -> set[int]:
         """Distinct non-bot authors with a buffered line inside the window.
 

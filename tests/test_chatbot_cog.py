@@ -36,6 +36,7 @@ def _disable_persistence(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(ChatbotCog, "_hydrate_channel", _noop)
     monkeypatch.setattr(ChatbotCog, "_persist_message", _noop)
+    monkeypatch.setattr(ChatbotCog, "_update_persisted_attachments", _noop)
 
 
 @pytest.mark.asyncio
@@ -118,6 +119,44 @@ async def test_chatbot_cog_ignores_a_bot_not_in_the_allowlist():
     with patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock) as mock_state:
         await cog.on_message(message)
         mock_state.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_url_only_message_schedules_a_late_embed_refresh():
+    _bot, cog = _build_cog()
+    message = _make_message(9800, "https://example.invalid/gif")
+
+    cog._schedule_embed_refresh(message)
+    tasks = list(cog._embed_refresh_tasks.values())
+
+    assert 9800 in cog._embed_refresh_tasks
+    cog._cancel_embed_refreshes()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_plain_text_and_attachments_do_not_schedule_a_refresh():
+    _bot, cog = _build_cog()
+
+    cog._schedule_embed_refresh(_make_message(9801, "just talking"))
+    cog._schedule_embed_refresh(_make_message(9802, "look", image_url="https://cdn.example/x.png"))
+
+    assert cog._embed_refresh_tasks == {}
+
+
+@pytest.mark.asyncio
+async def test_a_late_link_preview_is_added_to_the_buffered_line():
+    _bot, cog = _build_cog()
+    message = _make_message(9810, "https://example.invalid/gif")
+    cog.buffer.add_message(message)
+
+    refreshed = _make_message(9810, "https://example.invalid/gif", image_url="https://cdn.example/x.webp")
+    message.channel.fetch_message = AsyncMock(return_value=refreshed)
+
+    with patch("asyncio.sleep", new_callable=AsyncMock):
+        await cog._refresh_embed_later(message)
+
+    assert _image_urls_in(cog.buffer.get_chat_messages(555)) == ["https://cdn.example/x.webp"]
 
 
 @pytest.mark.asyncio

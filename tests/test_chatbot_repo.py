@@ -396,3 +396,28 @@ async def test_chatbot_chime_commands_persist_words():
         settings = await repo.get_by_guild_id(321)
         assert settings is not None
         assert json.loads(settings.ChimeWords) == {}
+
+
+@pytest.mark.asyncio
+async def test_chatbot_message_update_attachments_records_a_late_preview():
+    async with db.get_session_context() as session:
+        repo = ChatbotMessageRepository(session)
+        await repo.add(
+            ChatbotMessage(
+                Id=990001,
+                ChannelId=990,
+                GuildId=123,
+                AuthorId=1,
+                AuthorName="Alice",
+                Content="https://example.invalid/gif",
+            )
+        )
+
+        assert await repo.update_attachments(990001, ["https://cdn.example/x.webp"]) is True
+        stored = await repo.get_by_id(990001)
+        assert stored is not None
+        assert stored.AttachmentUrls == "https://cdn.example/x.webp"
+        assert await repo.update_attachments(990001, ["https://cdn.example/x.webp"]) is False
+        assert await repo.update_attachments(990002, ["https://cdn.example/y.webp"]) is False
+
+        await repo.clear_channel(990)

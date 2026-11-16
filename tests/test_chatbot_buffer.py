@@ -435,6 +435,16 @@ def test_buffer_keeps_an_unlisted_bot_as_the_assistant():
     assert cached.is_bot is True
 
 
+def test_buffer_update_attachments_fills_a_late_link_preview():
+    buf = ChannelChatBuffer(max_length=5)
+    buf.add_message(make_mock_message("https://example.invalid/gif", message_id=42))
+
+    assert buf.update_attachments(100, 42, ["https://cdn.example/x.webp"]) is True
+    assert image_urls_of(buf.get_chat_messages(100)) == ["https://cdn.example/x.webp"]
+    assert buf.update_attachments(100, 42, ["https://cdn.example/x.webp"]) is False
+    assert buf.update_attachments(100, 99, ["https://cdn.example/y.webp"]) is False
+
+
 def test_recent_authors_counts_distinct_humans_only():
     buf = ChannelChatBuffer(max_length=10)
     buf.add_message(make_mock_message("one", author_id=1, message_id=1))

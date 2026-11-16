@@ -42,6 +42,10 @@ _NO_PERMISSION_MSG = "Only server managers or bot owner can configure this."
 # pause between the separate messages of one burst reply, so they do not read as a wall
 _PART_GAP_SECONDS = 0.4
 
+# a link preview arrives in a later message update, so a URL-only line is refetched shortly
+_EMBED_REFRESH_DELAY = 2.0
+_URL_RE = re.compile(r"https?://", re.IGNORECASE)
+
 
 @dataclass(slots=True)
 class _PendingReply:
@@ -104,10 +108,12 @@ class ChatbotCog(commands.Cog):
         self._channel_locks: dict[int, asyncio.Lock] = {}
         self._pending_replies: dict[int, _PendingReply] = {}
         self._reply_workers: dict[int, asyncio.Task[None]] = {}
+        self._embed_refresh_tasks: dict[int, asyncio.Task[None]] = {}
 
     @override
     async def cog_unload(self) -> None:
         workers = self._cancel_all_pending_replies()
+        workers.extend(self._cancel_embed_refreshes())
         if workers:
             await asyncio.gather(*workers, return_exceptions=True)
         if hasattr(self, "service"):
@@ -840,11 +846,61 @@ class ChatbotCog(commands.Cog):
             return
 
         await self._persist_message(cached, message.channel.id, message.guild.id)
+        self._schedule_embed_refresh(message)
 
         if not self._should_respond(message, state):
             return
 
         self._schedule_reply(message, message.guild.id)
+
+    def _schedule_embed_refresh(self, message: discord.Message) -> None:
+        """Refetch a URL-only line shortly, because its link preview arrives later."""
+        if message.attachments or message.embeds:
+            return
+        content = message.clean_content
+        if not isinstance(content, str) or not _URL_RE.search(content):
+            return
+        if message.id in self._embed_refresh_tasks:
+            return
+        self._embed_refresh_tasks[message.id] = asyncio.create_task(self._refresh_embed_later(message))
+
+    async def _refresh_embed_later(self, message: discord.Message) -> None:
+        """Pick up a link preview that Discord delivered after the message was cached."""
+        try:
+            await asyncio.sleep(_EMBED_REFRESH_DELAY)
+            refreshed = await message.channel.fetch_message(message.id)
+            described = self.buffer.describe_message(refreshed)
+            if described is None or not described.attachment_urls:
+                return
+            if self.buffer.update_attachments(message.channel.id, message.id, described.attachment_urls):
+                logger.debug(
+                    "Picked up a late link preview for message %s in channel %s",
+                    message.id,
+                    message.channel.id,
+                )
+                await self._update_persisted_attachments(message.id, described.attachment_urls)
+        except (discord.NotFound, discord.Forbidden):
+            logger.debug("Could not refetch message %s for a late link preview", message.id)
+        except Exception:
+            logger.warning("Late link-preview refresh failed for message %s", message.id, exc_info=True)
+        finally:
+            self._embed_refresh_tasks.pop(message.id, None)
+
+    async def _update_persisted_attachments(self, message_id: int, urls: list[str]) -> None:
+        """Store late-discovered image urls so a restart keeps the image."""
+        if not self.config.chatbot.history.persist_history:
+            return
+        async with db.get_session_context() as session:
+            repo = ChatbotMessageRepository(session)
+            await repo.update_attachments(message_id, urls)
+
+    def _cancel_embed_refreshes(self) -> list[asyncio.Task[None]]:
+        tasks = [*self._embed_refresh_tasks.values()]
+        self._embed_refresh_tasks.clear()
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        return tasks
 
     def _schedule_reply(self, message: discord.Message, guild_id: int) -> None:
         """Queue a reply and restart this channel's debounce window."""
