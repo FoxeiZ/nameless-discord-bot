@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import logging
+from typing import TYPE_CHECKING
 
 from .base import LyricsBase
 from .lrclib import LrcLibLyrics
@@ -6,6 +9,8 @@ from .musixmatch import MusixMatchLyrics
 from .shazam import ShazamLyrics
 from .spoti import SpotifyLyrics
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
 __all__ = [
     "LrcLibLyrics",
     "LyricsBase",
@@ -17,7 +22,8 @@ __all__ = [
 
 logger = logging.getLogger("lyrics")
 
-PROVIDER_CLASSES = {
+# every provider inherits LyricsBase.__init__, so one constructor signature serves all
+PROVIDER_CLASSES: dict[str, Callable[..., LyricsBase]] = {
     "shazam": ShazamLyrics,
     "musixmatch": MusixMatchLyrics,
     "lrclib": LrcLibLyrics,
@@ -26,16 +32,13 @@ PROVIDER_CLASSES = {
 
 
 def get_lyrics(title: str, artist: str, spotify_id: str | None = None) -> str | None:
-    _providers = []
+    providers: list[LyricsBase] = []
     for name, provider_cls in PROVIDER_CLASSES.items():
         if name == "spotify" and not spotify_id:
             continue
-        try:
-            _providers.append(provider_cls(title, artist, spotify_id=spotify_id))
-        except TypeError:
-            _providers.append(provider_cls(title, artist))
+        providers.append(provider_cls(title, artist, spotify_id=spotify_id))
 
-    for provider in _providers:
+    for provider in providers:
         try:
             lyrics = provider.get_synced()
             if lyrics:
@@ -47,7 +50,7 @@ def get_lyrics(title: str, artist: str, spotify_id: str | None = None) -> str | 
                 e,
             )
 
-    for provider in _providers:
+    for provider in providers:
         try:
             lyrics = provider.get_unsynced()
             if lyrics:

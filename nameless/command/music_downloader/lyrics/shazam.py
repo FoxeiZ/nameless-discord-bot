@@ -7,6 +7,8 @@ import urllib.parse
 from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Any, ClassVar, NotRequired, TypedDict
 
+from nameless.command.music_downloader.metadata.jsonutil import as_mapping, as_sequence
+
 from .base import LyricsBase
 
 if TYPE_CHECKING:
@@ -203,19 +205,18 @@ class ShazamLyrics(LyricsBase):
             return match.group(1)
         return None
 
-    def _deep_search_all(self, data: dict[str, Any] | list[Any] | Any, target_key: str) -> Iterator[Any]:
-        if isinstance(data, dict):
-            if target_key in data:
-                yield data[target_key]
+    def _deep_search_all(self, data: object, target_key: str) -> Iterator[object]:
+        mapping = as_mapping(data)
+        if mapping is not None:
+            if target_key in mapping:
+                yield mapping[target_key]
 
-            for value in data.values():
-                if TYPE_CHECKING:
-                    value: Any
+            for value in mapping.values():
                 yield from self._deep_search_all(value, target_key)
+            return
 
-        elif isinstance(data, list):
-            for item in data:
-                yield from self._deep_search_all(item, target_key)
+        for item in as_sequence(data):
+            yield from self._deep_search_all(item, target_key)
 
     def get_unsynced(self) -> str | None:
         if not self.has_lyrics():
@@ -271,37 +272,40 @@ class ShazamLyrics(LyricsBase):
 
         # lyrics_data[-1]["children"][-1]["children"][-1]["children"][-1][0][-1]["children"][-1][-1]["lyrics"]["lyricLines"]
         lyric_lines_gen = self._deep_search_all(lyrics_data, "lyricLines")
-        if TYPE_CHECKING:
-            lyric_lines_gen: Iterator[list[dict[str, Any]]]
 
-        for lyric_lines in lyric_lines_gen:
-            if len(lyric_lines) > 0:
-                for line in lyric_lines:
-                    time_raw: str = line.get("startTimeInSeconds", "0")
-                    try:
-                        time_float = float(time_raw)
-                        minutes = int(time_float // 60)
-                        seconds = int(time_float % 60)
-                        hundredths = int((time_float - int(time_float)) * 100)
-                        start_time = f"{minutes:02d}:{seconds:02d}.{hundredths:02d}"
-                    except ValueError:
-                        parts = time_raw.split(":")
-                        if len(parts) == 3:
-                            hours = int(parts[0])
-                            minutes = int(parts[1])
-                            seconds = float(parts[2])
-                            if hours > 0:
-                                minutes += hours * 60
-                            start_time = f"{minutes:02d}:{seconds:05.2f}"
-                        elif len(parts) == 2:
-                            minutes = int(parts[0])
-                            seconds = float(parts[1])
-                            start_time = f"{minutes:02d}:{seconds:05.2f}"
-                        else:
-                            start_time = "00:00.000"
+        for lyric_candidate in lyric_lines_gen:
+            lyric_lines = as_sequence(lyric_candidate)
+            if not lyric_lines:
+                continue
+            for lyric_item in lyric_lines:
+                entry = as_mapping(lyric_item)
+                if entry is None:
+                    continue
+                time_raw: str = str(entry.get("startTimeInSeconds", "0"))
+                try:
+                    time_float = float(time_raw)
+                    minutes = int(time_float // 60)
+                    seconds = int(time_float % 60)
+                    hundredths = int((time_float - int(time_float)) * 100)
+                    start_time = f"{minutes:02d}:{seconds:02d}.{hundredths:02d}"
+                except ValueError:
+                    parts = time_raw.split(":")
+                    if len(parts) == 3:
+                        hours = int(parts[0])
+                        minutes = int(parts[1])
+                        seconds = float(parts[2])
+                        if hours > 0:
+                            minutes += hours * 60
+                        start_time = f"{minutes:02d}:{seconds:05.2f}"
+                    elif len(parts) == 2:
+                        minutes = int(parts[0])
+                        seconds = float(parts[1])
+                        start_time = f"{minutes:02d}:{seconds:05.2f}"
+                    else:
+                        start_time = "00:00.000"
 
-                    text = line.get("content", "♪")
-                    yield f"[{start_time}] {text}"
+                text = entry.get("content", "♪")
+                yield f"[{start_time}] {text}"
 
     def get_synced(self) -> str | None:
         if not self.has_synced_lyrics():
