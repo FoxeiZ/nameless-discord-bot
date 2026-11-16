@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import discord
 import pytest
+from conftest import invoke_command
 from nameless.command.chatbot.cog import ChatbotCog, _collect_history
 from nameless.command.chatbot.models import GuildChatbotState
 from nameless.config import NamelessConfig
@@ -160,7 +161,7 @@ async def test_fetch_passes_the_id_range_to_history():
     _bot, cog = build_cog(channel)
     interaction = build_interaction()
 
-    await cog.history_fetch.callback(cog, interaction, from_snowflake_id=5000, to_snowflake_id=5200)
+    await invoke_command(cog.history_fetch, cog, interaction, from_snowflake_id=5000, to_snowflake_id=5200)
 
     assert channel.calls, "history() was never called"
     call = channel.calls[0]
@@ -177,7 +178,7 @@ async def test_fetch_stores_what_it_fetched():
     _bot, cog = build_cog(channel)
     interaction = build_interaction()
 
-    await cog.history_fetch.callback(cog, interaction, from_snowflake_id=5000, to_snowflake_id=5200)
+    await invoke_command(cog.history_fetch, cog, interaction, from_snowflake_id=5000, to_snowflake_id=5200)
 
     assert await stored_contents() == ["first", "second", "third"]
     assert cog.buffer.count(CHANNEL_ID) == 3
@@ -195,8 +196,8 @@ async def test_fetch_does_not_store_the_same_message_twice():
     _bot, cog = build_cog(channel)
     interaction = build_interaction()
 
-    await cog.history_fetch.callback(cog, interaction, from_snowflake_id=5000, to_snowflake_id=5400)
-    await cog.history_fetch.callback(cog, interaction, from_snowflake_id=5000, to_snowflake_id=5400)
+    await invoke_command(cog.history_fetch, cog, interaction, from_snowflake_id=5000, to_snowflake_id=5400)
+    await invoke_command(cog.history_fetch, cog, interaction, from_snowflake_id=5000, to_snowflake_id=5400)
 
     assert await stored_contents() == ["repeated"]
     assert cog.buffer.count(CHANNEL_ID) == 1
@@ -217,7 +218,7 @@ async def test_fetch_skips_a_bot_that_is_not_allowed():
     _bot, cog = build_cog(channel)
     interaction = build_interaction()
 
-    await cog.history_fetch.callback(cog, interaction, from_snowflake_id=5000, to_snowflake_id=5500)
+    await invoke_command(cog.history_fetch, cog, interaction, from_snowflake_id=5000, to_snowflake_id=5500)
 
     assert await stored_contents() == ["from alice"]
 
@@ -238,7 +239,7 @@ async def test_fetch_keeps_an_unviewable_upload_visible():
     _bot, cog = build_cog(channel)
     interaction = build_interaction()
 
-    await cog.history_fetch.callback(cog, interaction, from_snowflake_id=5000, to_snowflake_id=5500)
+    await invoke_command(cog.history_fetch, cog, interaction, from_snowflake_id=5000, to_snowflake_id=5500)
 
     contents = await stored_contents()
     assert len(contents) == 1
@@ -254,7 +255,7 @@ async def test_fetch_reports_zero_when_the_range_is_empty():
     _bot, cog = build_cog(channel)
     interaction = build_interaction()
 
-    await cog.history_fetch.callback(cog, interaction, from_snowflake_id=5000, to_snowflake_id=5200)
+    await invoke_command(cog.history_fetch, cog, interaction, from_snowflake_id=5000, to_snowflake_id=5200)
 
     interaction.followup.send.assert_awaited_once()
     message = str(interaction.followup.send.call_args[0][0])
@@ -270,7 +271,7 @@ async def test_fetch_requires_admin():
     interaction.user.guild_permissions.manage_guild = False
     cog.bot.is_owner = AsyncMock(return_value=False)
 
-    await cog.history_fetch.callback(cog, interaction, from_snowflake_id=5000, to_snowflake_id=5600)
+    await invoke_command(cog.history_fetch, cog, interaction, from_snowflake_id=5000, to_snowflake_id=5600)
 
     assert channel.calls == []
     assert "server managers" in str(interaction.response.send_message.call_args[0][0]).lower()
@@ -290,7 +291,7 @@ async def test_fetch_reports_a_forbidden_history_call():
     bot.get_channel = MagicMock(return_value=channel)
     interaction = build_interaction()
 
-    await cog.history_fetch.callback(cog, interaction, from_snowflake_id=5000, to_snowflake_id=5200)
+    await invoke_command(cog.history_fetch, cog, interaction, from_snowflake_id=5000, to_snowflake_id=5200)
 
     interaction.followup.send.assert_awaited_once()
     assert interaction.followup.send.call_args.kwargs.get("ephemeral") is True
@@ -304,7 +305,7 @@ async def test_fetch_rejects_an_inverted_range():
     _bot, cog = build_cog(channel)
     interaction = build_interaction()
 
-    await cog.history_fetch.callback(cog, interaction, from_snowflake_id=6000, to_snowflake_id=5000)
+    await invoke_command(cog.history_fetch, cog, interaction, from_snowflake_id=6000, to_snowflake_id=5000)
 
     assert channel.calls == []
     assert interaction.response.send_message.call_args.kwargs.get("ephemeral") is True
@@ -366,7 +367,7 @@ async def test_the_command_answers_before_a_slow_fetch_finishes():
     interaction.followup.send = AsyncMock()
 
     task = asyncio.create_task(
-        cog.history_fetch.callback(cog, interaction, from_snowflake_id=5000, to_snowflake_id=6000)
+        invoke_command(cog.history_fetch, cog, interaction, from_snowflake_id=5000, to_snowflake_id=6000)
     )
     await asyncio.sleep(0)
     interaction.response.defer.assert_awaited()

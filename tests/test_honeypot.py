@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import discord
 import pytest
+from conftest import invoke_command
 from discord.ext import commands
 from nameless.command.honeypot import HoneypotCommand
 from nameless.db import db
@@ -163,21 +164,21 @@ async def test_honeypot_activate_and_deactivate() -> None:
     ctx.send = AsyncMock()
 
     # activate
-    await cog.honeypot.callback(cog, ctx)
+    await invoke_command(cog.honeypot, cog, ctx)
     assert cog._active_honeypots.get(700) == 888
     mock_guild.create_text_channel.assert_awaited_once()
 
     # duplicate activate rejected
-    await cog.honeypot.callback(cog, ctx)
+    await invoke_command(cog.honeypot, cog, ctx)
     ctx.send.assert_called_with("You already activated the honeypot.")
 
     # deactivate
-    await cog.deactivate.callback(cog, ctx)
+    await invoke_command(cog.deactivate, cog, ctx)
     assert 700 not in cog._active_honeypots
     mock_channel.delete.assert_awaited_once()
 
     # deactivate when already not found
     cog._active_honeypots[700] = 888
     mock_channel.delete.side_effect = discord.NotFound(MagicMock(), "Not found")
-    await cog.deactivate.callback(cog, ctx)
+    await invoke_command(cog.deactivate, cog, ctx)
     assert 700 not in cog._active_honeypots

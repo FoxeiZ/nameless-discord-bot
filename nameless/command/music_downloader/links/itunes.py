@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 
 from nameless.command.music_downloader.links.models import LinkMetadata, ResolvedLink
+from nameless.command.music_downloader.metadata.jsonutil import as_mapping, as_sequence
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -76,16 +77,16 @@ class ItunesResolver:
         if response.status_code != 200:
             return None
 
-        payload: object = response.json()
-        if not isinstance(payload, dict):
+        payload = as_mapping(response.json())
+        if payload is None:
             return None
 
-        results = payload.get("results")
-        if not isinstance(results, list) or not results:
+        results = as_sequence(payload.get("results"))
+        if not results:
             return None
 
-        first_track = results[0]
-        if not isinstance(first_track, dict):
+        first_track = as_mapping(results[0])
+        if first_track is None:
             return None
 
         metadata = cls.parse_track_payload(first_track)
@@ -104,27 +105,28 @@ class ItunesResolver:
         if response.status_code != 200:
             return None
 
-        payload: object = response.json()
-        if not isinstance(payload, dict):
+        payload = as_mapping(response.json())
+        if payload is None:
             return None
 
-        results = payload.get("results")
-        if not isinstance(results, list) or not results:
+        results = as_sequence(payload.get("results"))
+        if not results:
             return None
 
         collection_title: str | None = None
         tracks: list[LinkMetadata] = []
 
         for item in results:
-            if not isinstance(item, dict):
+            entry = as_mapping(item)
+            if entry is None:
                 continue
-            wrapper = str(item.get("wrapperType") or "").lower()
+            wrapper = str(entry.get("wrapperType") or "").lower()
             if wrapper == "collection" and collection_title is None:
-                collection_name = item.get("collectionName")
+                collection_name = entry.get("collectionName")
                 if isinstance(collection_name, str):
                     collection_title = collection_name.strip()
             elif wrapper == "track":
-                meta = cls.parse_track_payload(item)
+                meta = cls.parse_track_payload(entry)
                 if meta:
                     tracks.append(meta)
 
@@ -207,18 +209,17 @@ async def search_itunes(
         if response.status_code != 200:
             return []
 
-        payload: object = response.json()
-        if not isinstance(payload, dict):
+        payload = as_mapping(response.json())
+        if payload is None:
             return []
 
-        results_list = payload.get("results")
-        if not isinstance(results_list, list):
-            return []
+        results_list = as_sequence(payload.get("results"))
 
         results: list[LinkMetadata] = []
         for item in results_list:
-            if isinstance(item, dict):
-                meta = ItunesResolver.parse_track_payload(item)
+            entry = as_mapping(item)
+            if entry is not None:
+                meta = ItunesResolver.parse_track_payload(entry)
                 if meta:
                     results.append(meta)
         return results

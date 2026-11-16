@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 import httpx
 
 from nameless.command.music_downloader.links.models import LinkMetadata, ResolvedLink
+from nameless.command.music_downloader.metadata.jsonutil import as_mapping, as_sequence
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -70,8 +71,8 @@ class DeezerResolver:
         if response.status_code != 200:
             return None
 
-        data: object = response.json()
-        if not isinstance(data, dict) or "error" in data:
+        data = as_mapping(response.json())
+        if data is None or "error" in data:
             return None
 
         metadata = cls.parse_track_payload(data)
@@ -85,8 +86,8 @@ class DeezerResolver:
         if response.status_code != 200:
             return None
 
-        data: object = response.json()
-        if not isinstance(data, dict) or "error" in data:
+        data = as_mapping(response.json())
+        if data is None or "error" in data:
             return None
 
         return cls.parse_album_payload(data)
@@ -100,16 +101,16 @@ class DeezerResolver:
             return None
 
         artists: list[str] = []
-        artist_obj = data.get("artist")
-        if isinstance(artist_obj, dict):
+        artist_obj = as_mapping(data.get("artist"))
+        if artist_obj is not None:
             artist_name = artist_obj.get("name")
             if isinstance(artist_name, str) and artist_name.strip():
                 artists.append(artist_name.strip())
 
         album_title: str | None = None
         cover_url: str | None = None
-        album_obj = data.get("album")
-        if isinstance(album_obj, dict):
+        album_obj = as_mapping(data.get("album"))
+        if album_obj is not None:
             name = album_obj.get("title")
             if isinstance(name, str) and name.strip():
                 album_title = name.strip()
@@ -148,12 +149,12 @@ class DeezerResolver:
         """Parse Deezer album JSON payload into ResolvedLink."""
 
         album_title = str(data.get("title") or "").strip()
-        tracks_obj = data.get("tracks")
-        if not isinstance(tracks_obj, dict):
+        tracks_obj = as_mapping(data.get("tracks"))
+        if tracks_obj is None:
             return None
 
-        track_items = tracks_obj.get("data")
-        if not isinstance(track_items, list) or not track_items:
+        track_items = as_sequence(tracks_obj.get("data"))
+        if not track_items:
             return None
 
         cover_val = data.get("cover_xl") or data.get("cover_big")
@@ -166,23 +167,24 @@ class DeezerResolver:
 
         tracks: list[LinkMetadata] = []
         for index, item in enumerate(track_items, start=1):
-            if not isinstance(item, dict):
+            entry = as_mapping(item)
+            if entry is None:
                 continue
-            title = str(item.get("title") or "").strip()
+            title = str(entry.get("title") or "").strip()
             if not title:
                 continue
 
             artists: list[str] = []
-            artist_obj = item.get("artist")
-            if isinstance(artist_obj, dict):
+            artist_obj = as_mapping(entry.get("artist"))
+            if artist_obj is not None:
                 artist_name = artist_obj.get("name")
                 if isinstance(artist_name, str) and artist_name.strip():
                     artists.append(artist_name.strip())
 
-            duration_sec = item.get("duration")
+            duration_sec = entry.get("duration")
             duration_ms = int(duration_sec * 1000) if isinstance(duration_sec, (int, float)) else None
 
-            pos_val = item.get("track_position")
+            pos_val = entry.get("track_position")
             track_num = int(pos_val) if isinstance(pos_val, int) else index
 
             tracks.append(
@@ -227,18 +229,17 @@ async def search_deezer(
         if response.status_code != 200:
             return []
 
-        payload: object = response.json()
-        if not isinstance(payload, dict):
+        payload = as_mapping(response.json())
+        if payload is None:
             return []
 
-        raw_items = payload.get("data")
-        if not isinstance(raw_items, list):
-            return []
+        raw_items = as_sequence(payload.get("data"))
 
         results: list[LinkMetadata] = []
         for item in raw_items:
-            if isinstance(item, dict):
-                meta = DeezerResolver.parse_track_payload(item)
+            entry = as_mapping(item)
+            if entry is not None:
+                meta = DeezerResolver.parse_track_payload(entry)
                 if meta:
                     results.append(meta)
         return results

@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 import pytest
+from conftest import invoke_command
 from nameless.command.chatbot.cog import ChatbotCog
 from nameless.command.chatbot.models import CachedMessage, ChatTurn, GuildChatbotState
 from nameless.config import NamelessConfig
@@ -251,7 +252,7 @@ async def test_chatbot_history_reset_requires_admin():
     interaction.response = MagicMock()
     interaction.response.send_message = AsyncMock()
 
-    await cog.history_reset.callback(cog, interaction)
+    await invoke_command(cog.history_reset, cog, interaction)
 
     interaction.response.send_message.assert_awaited_once()
     assert "Only server managers" in interaction.response.send_message.call_args[0][0]
@@ -342,7 +343,7 @@ async def test_chatbot_history_preview_is_ephemeral_and_shows_context():
 
     state = GuildChatbotState(guild_id=123, channel_id=904, is_enabled=True)
     with patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state):
-        await cog.history_preview.callback(cog, interaction)
+        await invoke_command(cog.history_preview, cog, interaction)
 
     interaction.response.send_message.assert_awaited_once()
     kwargs = interaction.response.send_message.call_args.kwargs
@@ -376,7 +377,7 @@ async def test_chatbot_chime_commands_persist_words():
     interaction.user.guild_permissions.manage_guild = True
     interaction.response.send_message = AsyncMock()
 
-    await cog.chime_add.callback(cog, interaction, "What", 5)
+    await invoke_command(cog.chime_add, cog, interaction, "What", 5)
 
     interaction.response.send_message.assert_awaited_once()
     assert cog._guild_cache[321].chime_words == {"what": 5}
@@ -388,7 +389,7 @@ async def test_chatbot_chime_commands_persist_words():
         assert json.loads(settings.ChimeWords) == {"what": 5}
 
     interaction.response.send_message.reset_mock()
-    await cog.chime_remove.callback(cog, interaction, "what")
+    await invoke_command(cog.chime_remove, cog, interaction, "what")
 
     assert cog._guild_cache[321].chime_words == {}
 

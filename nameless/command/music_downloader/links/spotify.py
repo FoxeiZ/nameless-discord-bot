@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 import httpx
 
 from nameless.command.music_downloader.links.models import LinkMetadata, ResolvedLink
+from nameless.command.music_downloader.metadata.jsonutil import as_mapping, as_sequence, dig
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -83,24 +84,20 @@ class SpotifyResolver:
             return None
 
         try:
-            payload = json.loads(match.group(1))
+            payload: object = json.loads(match.group(1))
         except (json.JSONDecodeError, ValueError):
             return None
 
-        if not isinstance(payload, dict):
+        entity = dig(payload, "props", "pageProps", "state", "data", "entity")
+        if entity is None:
             return None
 
-        entity = payload.get("props", {}).get("pageProps", {}).get("state", {}).get("data", {}).get("entity")
-        if not isinstance(entity, dict):
-            return None
-
-        entity_dict: Mapping[str, object] = entity
-        entity_type = str(entity_dict.get("type", "")).lower()
+        entity_type = str(entity.get("type", "")).lower()
 
         if entity_type == "track":
-            return cls._parse_track(entity_dict)
+            return cls._parse_track(entity)
         if entity_type in ("album", "playlist", "artist"):
-            return cls._parse_collection(entity_dict)
+            return cls._parse_collection(entity)
 
         return None
 
@@ -111,32 +108,34 @@ class SpotifyResolver:
             return None
 
         artists: list[str] = []
-        raw_artists = entity.get("artists")
-        if isinstance(raw_artists, list):
-            for artist_item in raw_artists:
-                if isinstance(artist_item, dict):
-                    artist_name = artist_item.get("name")
-                    if isinstance(artist_name, str) and artist_name.strip():
-                        artists.append(artist_name.strip())
+        for artist_item in as_sequence(entity.get("artists")):
+            artist = as_mapping(artist_item)
+            if artist is None:
+                continue
+            artist_name = artist.get("name")
+            if isinstance(artist_name, str) and artist_name.strip():
+                artists.append(artist_name.strip())
 
         duration_val = entity.get("duration")
         duration_ms = int(duration_val) if isinstance(duration_val, (int, float)) else None
 
         release_year: int | None = None
-        release_date = entity.get("releaseDate")
-        if isinstance(release_date, dict):
+        release_date = as_mapping(entity.get("releaseDate"))
+        if release_date is not None:
             iso_string = release_date.get("isoString")
             if isinstance(iso_string, str) and len(iso_string) >= 4 and iso_string[:4].isdigit():
                 release_year = int(iso_string[:4])
 
         cover_url: str | None = None
-        visual_identity = entity.get("visualIdentity")
-        if isinstance(visual_identity, dict):
-            images = visual_identity.get("image")
-            if isinstance(images, list) and images:
-                first_img = images[0]
-                if isinstance(first_img, dict) and isinstance(first_img.get("url"), str):
-                    cover_url = str(first_img["url"])
+        visual = as_mapping(entity.get("visualIdentity"))
+        if visual is not None:
+            images = as_sequence(visual.get("image"))
+            if images:
+                first_img = as_mapping(images[0])
+                if first_img is not None:
+                    url = first_img.get("url")
+                    if isinstance(url, str):
+                        cover_url = url
 
         metadata = LinkMetadata(
             title=title,
@@ -154,22 +153,23 @@ class SpotifyResolver:
     @staticmethod
     def _parse_collection(entity: Mapping[str, object]) -> ResolvedLink | None:
         collection_title = str(entity.get("name") or entity.get("title") or "").strip()
-        track_list = entity.get("trackList")
-        if not isinstance(track_list, list) or not track_list:
+        track_list = as_sequence(entity.get("trackList"))
+        if not track_list:
             return None
 
         tracks: list[LinkMetadata] = []
         for index, item in enumerate(track_list, start=1):
-            if not isinstance(item, dict):
+            entry = as_mapping(item)
+            if entry is None:
                 continue
-            title = str(item.get("title") or item.get("name") or "").strip()
+            title = str(entry.get("title") or entry.get("name") or "").strip()
             if not title:
                 continue
 
-            subtitle = str(item.get("subtitle") or "").strip()
+            subtitle = str(entry.get("subtitle") or "").strip()
             artists = [subtitle] if subtitle else []
 
-            duration_val = item.get("duration")
+            duration_val = entry.get("duration")
             duration_ms = int(duration_val) if isinstance(duration_val, (int, float)) else None
 
             tracks.append(

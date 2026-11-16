@@ -4,6 +4,7 @@ from typing import cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from conftest import invoke_command
 from nameless.command.music_downloader import MusicDownloaderCommand
 from nameless.command.music_downloader.exceptions import NoConfidentMatchError, UnsupportedUrlError
 from nameless.command.music_downloader.links.convert import ConversionResult, RankedCandidate
@@ -183,7 +184,7 @@ async def test_download_handles_no_confident_match_without_unhandled_exception(
         patch("nameless.command.music_downloader.DownloadEmbedController", return_value=mock_controller),
         patch.object(cog, "_resolve_metadata", new=AsyncMock(side_effect=exc)),
     ):
-        await cog.download.callback(cog, ctx, query="https://open.spotify.com/track/unknown")
+        await invoke_command(cog.download, cog, ctx, query="https://open.spotify.com/track/unknown")
 
     mock_controller.set_failed.assert_called_once()
     called_msg = mock_controller.set_failed.call_args[0][0]
