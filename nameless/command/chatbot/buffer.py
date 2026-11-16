@@ -54,6 +54,11 @@ class ChannelChatBuffer:
         cached = self.describe_message(message)
         if cached is None:
             return None
+        # a backfilled line can arrive again from the gateway, so a repeat of a known id
+        # must return the existing line rather than duplicating it or reporting nothing
+        existing = self._find(message.channel.id, cached.message_id)
+        if existing is not None:
+            return existing
         return self._append(message.channel.id, cached)
 
     def describe_message(self, message: discord.Message) -> CachedMessage | None:
@@ -115,6 +120,49 @@ class ChannelChatBuffer:
             is_bot=True,
         )
         return self._append(channel_id, cached)
+
+    def _find(self, channel_id: int, message_id: int) -> CachedMessage | None:
+        """The buffered line for an id, or None. A zero id is never matched."""
+        if not message_id:
+            return None
+        buffer = self._buffers.get(channel_id)
+        if not buffer:
+            return None
+        for msg in buffer:
+            if msg.message_id == message_id:
+                return msg
+        return None
+
+    def get_cached(self, channel_id: int) -> list[CachedMessage]:
+        """The buffered lines for a channel, oldest first."""
+        buffer = self._buffers.get(channel_id)
+        return list(buffer) if buffer else []
+
+    def merge_messages(self, channel_id: int, messages: Iterable[CachedMessage]) -> int:
+        """Fold lines into the buffer by id, keeping chronological order.
+
+        Used to backfill what was said while the bot was down. Ids already present win,
+        so a line is never duplicated, and only the newest ``max_length`` lines survive.
+        Returns how many lines were new.
+        """
+        combined = self.get_cached(channel_id)
+        seen = {msg.message_id for msg in combined if msg.message_id}
+        added = 0
+        for msg in messages:
+            if msg.message_id and msg.message_id in seen:
+                continue
+            combined.append(msg)
+            if msg.message_id:
+                seen.add(msg.message_id)
+            added += 1
+
+        # real snowflakes are chronological; an unknown (zero) id sorts last, not first
+        combined.sort(key=lambda msg: (msg.message_id == 0, msg.message_id))
+        if len(combined) > self._max_length:
+            combined = combined[-self._max_length :]
+
+        self._buffers[channel_id] = deque(combined, maxlen=self._max_length)
+        return added
 
     def _append(self, channel_id: int, cached: CachedMessage) -> CachedMessage:
         if channel_id not in self._buffers:
@@ -255,6 +303,10 @@ class ChannelChatBuffer:
         removed = sum(len(buffer) for buffer in self._buffers.values())
         self._buffers.clear()
         return removed
+
+    def channel_ids(self) -> set[int]:
+        """Channels that currently hold buffered lines."""
+        return set(self._buffers)
 
     def remove_user(self, channel_id: int, user_id: int) -> None:
         """Drop every buffered line authored by a user in one channel."""

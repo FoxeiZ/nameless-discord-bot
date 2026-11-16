@@ -47,6 +47,10 @@ _PART_GAP_SECONDS = 0.4
 _EMBED_REFRESH_DELAY = 2.0
 _URL_RE = re.compile(r"https?://", re.IGNORECASE)
 
+# the first message after a restart waits for catch-up, so the fetch must not hang the
+# listener; on timeout the buffer keeps the persisted rows only
+_CATCH_UP_TIMEOUT = 10.0
+
 
 @dataclass(slots=True)
 class _PendingReply:
@@ -105,7 +109,8 @@ class ChatbotCog(commands.Cog):
         self._last_unsolicited_reply: dict[int, float] = {}
         self._active_sessions: dict[int, tuple[int, float]] = {}
         self._user_privacy_cache: dict[int, bool | None] = {}
-        self._hydrated_channels: set[int] = set()
+        self._hydrate_tasks: dict[int, asyncio.Task[None]] = {}
+        self._skip_catch_up: set[int] = set()
         self._channel_locks: dict[int, asyncio.Lock] = {}
         self._pending_replies: dict[int, _PendingReply] = {}
         self._reply_workers: dict[int, asyncio.Task[None]] = {}
@@ -115,17 +120,44 @@ class ChatbotCog(commands.Cog):
     async def cog_unload(self) -> None:
         workers = self._cancel_all_pending_replies()
         workers.extend(self._cancel_embed_refreshes())
+        workers.extend(self._cancel_hydrations())
         if workers:
             await asyncio.gather(*workers, return_exceptions=True)
         if hasattr(self, "service"):
             await self.service.close()
 
     async def _hydrate_channel(self, channel_id: int) -> None:
-        """Load persisted history into the buffer once per process per channel."""
-        if channel_id in self._hydrated_channels or not self.config.chatbot.history.persist_history:
-            return
-        self._hydrated_channels.add(channel_id)
+        """Load persisted history into the buffer once per process per channel.
 
+        Every caller awaits the same task, so a second message that arrives while the
+        first is still loading waits for a settled buffer instead of reading a partial one.
+        """
+        existing = self._hydrate_tasks.get(channel_id)
+        if existing is not None:
+            # a hydrate cancelled by /chatbot history reset is deliberate, not a failure
+            await asyncio.gather(asyncio.shield(existing), return_exceptions=True)
+            return
+        if not self.config.chatbot.history.persist_history:
+            return
+
+        task = asyncio.create_task(self._load_channel_history(channel_id))
+        self._hydrate_tasks[channel_id] = task
+        try:
+            await asyncio.shield(task)
+        except Exception:
+            self._hydrate_tasks.pop(channel_id, None)
+            raise
+
+    def _cancel_hydrations(self) -> list[asyncio.Task[None]]:
+        tasks = [*self._hydrate_tasks.values()]
+        self._hydrate_tasks.clear()
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        return tasks
+
+    async def _load_channel_history(self, channel_id: int) -> None:
+        """Seed the buffer from stored rows, then catch up on what was missed."""
         async with db.get_session_context() as session:
             repo = ChatbotMessageRepository(session)
             rows = await repo.get_recent(channel_id, self.config.chatbot.history.history_limit)
@@ -133,6 +165,59 @@ class ChatbotCog(commands.Cog):
         if rows:
             self.buffer.hydrate(channel_id, [self._row_to_cached(row) for row in rows])
             logger.debug("Hydrated %d persisted chatbot messages for channel %s", len(rows), channel_id)
+
+        if self.config.chatbot.history.catch_up_on_start and channel_id not in self._skip_catch_up:
+            await self._catch_up_channel(channel_id)
+
+    async def _catch_up_channel(self, channel_id: int) -> None:
+        """Fetch recent channel history so lines sent while the bot was down are not lost.
+
+        The newest messages are fetched, not the oldest after an anchor, so a long outage
+        cannot backfill stale lines. Lines are filtered the same way ``on_message`` filters
+        a live message, and none of them can trigger a reply.
+        """
+        if not self.config.chatbot.history.persist_history:
+            return
+
+        channel = self.bot.get_channel(channel_id)
+        if channel is None:
+            try:
+                channel = await self.bot.fetch_channel(channel_id)
+            except discord.HTTPException:
+                logger.debug("Could not resolve channel %s for catch-up", channel_id)
+                return
+        if not isinstance(channel, discord.TextChannel):
+            return
+
+        state = await self._get_or_load_guild_state(channel.guild.id)
+        try:
+            fetched = await asyncio.wait_for(
+                _collect_history(channel, self.config.chatbot.history.history_limit),
+                timeout=_CATCH_UP_TIMEOUT,
+            )
+        except (TimeoutError, discord.HTTPException):
+            logger.warning("Could not fetch history for channel %s during catch-up", channel_id, exc_info=True)
+            return
+
+        allowed_bots = self.config.chatbot.allowed_bot_ids
+        backfilled: list[CachedMessage] = []
+        for msg in reversed(fetched):
+            if msg.author.bot:
+                if msg.author.id not in allowed_bots:
+                    continue
+            elif not await self._is_user_permitted(msg.author.id, state):
+                continue
+
+            described = self.buffer.describe_message(msg)
+            if described is not None:
+                backfilled.append(described)
+
+        added = self.buffer.merge_messages(channel_id, backfilled)
+        logger.debug("Catch-up for channel %s added %d line(s)", channel_id, added)
+
+        if added:
+            for described in backfilled:
+                await self._persist_message(described, channel_id, channel.guild.id)
 
     @staticmethod
     def _row_to_cached(row: ChatbotMessage) -> CachedMessage:
@@ -477,13 +562,17 @@ class ChatbotCog(commands.Cog):
         )
 
     def _drop_user_from_buffer(self, user_id: int) -> None:
-        for channel_id in list(self._hydrated_channels):
+        for channel_id in list(self._hydrate_tasks):
             self.buffer.remove_user(channel_id, user_id)
 
     async def _clear_channel_history(self, channel_id: int) -> int:
         """Drop a channel's in-memory buffer and stored rows. Returns rows removed."""
         self.buffer.reset(channel_id)
-        self._hydrated_channels.discard(channel_id)
+        task = self._hydrate_tasks.pop(channel_id, None)
+        if task is not None and not task.done():
+            task.cancel()
+        # a reset is deliberate: the next message must not refill memory from Discord
+        self._skip_catch_up.add(channel_id)
         self._active_sessions.pop(channel_id, None)
         self._last_unsolicited_reply.pop(channel_id, None)
         self._cancel_pending_reply(channel_id)
@@ -531,8 +620,10 @@ class ChatbotCog(commands.Cog):
             await interaction.response.send_message(_NO_PERMISSION_MSG, ephemeral=True)
             return
 
+        cleared = self.buffer.channel_ids() | set(self._hydrate_tasks)
         memory_lines = self.buffer.reset_all()
-        self._hydrated_channels.clear()
+        self._skip_catch_up |= cleared
+        self._hydrate_tasks.clear()
         self._active_sessions.clear()
         self._last_unsolicited_reply.clear()
         self._cancel_all_pending_replies()
@@ -1163,6 +1254,15 @@ class ChatbotCog(commands.Cog):
             message.channel.id,
         )
         return cached
+
+
+async def _collect_history(channel: discord.TextChannel, limit: int) -> list[discord.Message]:
+    """Newest-first channel messages, so a long outage backfills recent lines, not stale ones.
+
+    The newest ``limit`` are requested (not the oldest after an anchor) and then reversed to
+    chronological order by the caller.
+    """
+    return [message async for message in channel.history(limit=limit)]
 
 
 def _normalize_chime_word(word: str) -> str:

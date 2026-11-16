@@ -169,10 +169,13 @@ on_connection_error = true
 # :history_limit | int: messages kept in the in-memory buffer
 # :persist_history | bool: store chat lines in the database so context survives restarts
 # :history_store_limit | int: rows kept per channel in the database
+# :catch_up_on_start | bool: on the first message after a restart, fetch recent channel
+#            history and merge in what was said while the bot was down
 [chatbot.history]
 history_limit = 25
 persist_history = true
 history_store_limit = 200
+catch_up_on_start = true
 
 # :repeat_similarity_threshold | float: 0.0-1.0, at or above this ratio a reply is treated as a repeat
 # :repeat_context_turns | int: how many recent assistant turns the repeat check compares

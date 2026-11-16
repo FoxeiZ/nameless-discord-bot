@@ -219,13 +219,14 @@ async def test_chatbot_history_reset_clears_buffer_and_store():
 
     assert removed == 3
     assert cog.buffer.get_chat_messages(901) == []
-    assert 901 not in cog._hydrated_channels
+    assert 901 not in cog._hydrate_tasks
+    assert 901 in cog._skip_catch_up
 
     async with db.get_session_context() as session:
         repo = ChatbotMessageRepository(session)
         assert await repo.get_recent(901, 10) == []
 
-    # the channel re-hydrates cleanly afterwards
+    # the channel re-hydrates cleanly afterwards, but never refills from Discord
     await cog._hydrate_channel(901)
     assert cog.buffer.get_chat_messages(901) == []
 

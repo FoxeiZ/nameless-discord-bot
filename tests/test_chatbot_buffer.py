@@ -1,9 +1,17 @@
 from datetime import UTC, datetime, timedelta
+from itertools import count
 from unittest.mock import MagicMock
 
 import discord
 from nameless.command.chatbot.buffer import ChannelChatBuffer, with_referenced_turn
 from nameless.command.chatbot.models import IMAGE_PLACEHOLDER, CachedMessage, ChatTurn
+
+_message_ids = count(1000)
+
+
+def _next_message_id() -> int:
+    """A fresh id per mock message, because real Discord ids never collide."""
+    return next(_message_ids)
 
 
 def text_of(history: list[ChatTurn]) -> str:
@@ -23,7 +31,7 @@ def make_mock_message(
     channel_id: int = 100,
     author_id: int = 200,
     author_name: str = "Alice",
-    message_id: int = 1,
+    message_id: int | None = None,
     is_bot: bool = False,
     reply_to: str | None = None,
     reply_message_id: int | None = None,
@@ -32,6 +40,9 @@ def make_mock_message(
     embed_thumbnail: str | None = None,
     embed_video: str | None = None,
 ) -> discord.Message:
+    # real message ids are unique, so an unset id gets a fresh one rather than colliding
+    if message_id is None:
+        message_id = _next_message_id()
     msg = MagicMock(spec=discord.Message)
     msg.id = message_id
     msg.clean_content = content
@@ -413,6 +424,82 @@ def test_buffer_holds_message():
     assert buf.holds_message(10, 42) is True
     assert buf.holds_message(10, 43) is False
     assert buf.holds_message(999, 42) is False
+
+
+def test_buffer_add_message_is_idempotent_on_a_repeat_id():
+    """A backfilled line can arrive again from the gateway; it must not duplicate.
+
+    Returning the existing line (not None) matters because a caller treats None as
+    "nothing to do" and would silently skip a reply.
+    """
+    buf = ChannelChatBuffer(max_length=5)
+    first = buf.add_message(make_mock_message("hi", channel_id=10, message_id=42))
+    again = buf.add_message(make_mock_message("hi", channel_id=10, message_id=42))
+
+    assert again is first
+    assert buf.count(10) == 1
+
+
+def test_buffer_merge_orders_by_id_and_reports_new_lines():
+    buf = ChannelChatBuffer(max_length=5)
+    older = CachedMessage(
+        message_id=100,
+        author_id=1,
+        author_name="Alice",
+        content="older",
+        timestamp=datetime.now(UTC),
+    )
+    newer = CachedMessage(
+        message_id=300,
+        author_id=1,
+        author_name="Alice",
+        content="newer",
+        timestamp=datetime.now(UTC),
+    )
+
+    assert buf.merge_messages(10, [newer, older]) == 2
+    assert [msg.content for msg in buf.get_cached(10)] == ["older", "newer"]
+
+
+def test_buffer_merge_skips_ids_already_present():
+    buf = ChannelChatBuffer(max_length=5)
+    buf.add_message(make_mock_message("hi", channel_id=10, message_id=42))
+    duplicate = CachedMessage(
+        message_id=42,
+        author_id=1,
+        author_name="Alice",
+        content="hi",
+        timestamp=datetime.now(UTC),
+    )
+    fresh = CachedMessage(
+        message_id=43,
+        author_id=1,
+        author_name="Alice",
+        content="later",
+        timestamp=datetime.now(UTC),
+    )
+
+    assert buf.merge_messages(10, [duplicate, fresh]) == 1
+    assert buf.count(10) == 2
+
+
+def test_buffer_merge_keeps_the_newest_when_over_the_limit():
+    """Backfilling more than the buffer holds must drop the oldest, not the trigger."""
+    buf = ChannelChatBuffer(max_length=3)
+    messages = [
+        CachedMessage(
+            message_id=100 + index,
+            author_id=1,
+            author_name="Alice",
+            content=str(index),
+            timestamp=datetime.now(UTC),
+        )
+        for index in range(5)
+    ]
+
+    buf.merge_messages(10, messages)
+
+    assert [msg.content for msg in buf.get_cached(10)] == ["2", "3", "4"]
 
 
 def test_buffer_treats_an_allowed_bot_as_a_participant():

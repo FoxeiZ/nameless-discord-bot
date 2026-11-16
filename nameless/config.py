@@ -277,6 +277,9 @@ class NamelessChatbotHistoryConfig(NamelessBaseModel):
     history_limit: int = 25
     persist_history: bool = True
     history_store_limit: int = 200
+    # fetch recent channel history on the first message after a restart, so messages
+    # sent while the bot was down are not missing from the conversation
+    catch_up_on_start: bool = True
 
 
 class NamelessChatbotRepeatConfig(NamelessBaseModel):
