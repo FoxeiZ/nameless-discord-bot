@@ -15,6 +15,10 @@ from typing import TYPE_CHECKING
 from nameless.command.chatbot.search import SearchChain, search_with_timeout
 
 if TYPE_CHECKING:
+    from openai.types.chat import ChatCompletionToolParam
+    from openai.types.shared_params.function_definition import FunctionDefinition
+    from openai.types.shared_params.function_parameters import FunctionParameters
+
     from nameless.config import NamelessChatbotToolsConfig
 
 __all__ = ["ToolSpec", "build_tool_registry"]
@@ -26,7 +30,7 @@ _SEARCH_DESCRIPTION = (
     "verify from the conversation. Returns short titled snippets."
 )
 
-_SEARCH_SCHEMA: dict[str, object] = {
+_SEARCH_SCHEMA: FunctionParameters = {
     "type": "object",
     "properties": {
         "query": {
@@ -44,20 +48,18 @@ class ToolSpec:
 
     name: str
     description: str
-    parameters: dict[str, object]
+    parameters: FunctionParameters
     handler: ToolHandler
     announce: bool = True
 
-    def to_openai(self) -> dict[str, object]:
+    def to_openai(self) -> ChatCompletionToolParam:
         """The tool declaration in the chat-completions ``tools`` format."""
-        return {
-            "type": "function",
-            "function": {
-                "name": self.name,
-                "description": self.description,
-                "parameters": self.parameters,
-            },
+        function: FunctionDefinition = {
+            "name": self.name,
+            "description": self.description,
+            "parameters": self.parameters,
         }
+        return {"type": "function", "function": function}
 
 
 def build_tool_registry(

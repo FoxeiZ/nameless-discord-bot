@@ -33,9 +33,13 @@ ContentPart = TextPart | ImagePart
 
 
 class ChatTurn(TypedDict):
-    """One role-tagged turn sent to the model; content is text or multimodal parts."""
+    """One role-tagged turn sent to the model; content is text or multimodal parts.
 
-    role: str
+    ``role`` is narrowed to the two roles the bot actually produces, so a turn can be
+    handed to the SDK's message types without a cast.
+    """
+
+    role: Literal["user", "assistant"]
     content: str | list[ContentPart]
 
 

@@ -111,6 +111,43 @@ async def test_generate_response_forwards_multimodal_content():
 
 
 @pytest.mark.asyncio
+async def test_generate_response_sends_an_assistant_turn_as_plain_text():
+    """An assistant turn must be text: the SDK does not accept image parts for it.
+
+    The bot never buffers an image on its own reply, so this asserts the invariant holds
+    even if a caller hands over a multimodal assistant turn.
+    """
+    service = ChatbotService()
+    history: list[ChatTurn] = [
+        {"role": "user", "content": "Alice: look"},
+        {
+            "role": "assistant",
+            "content": [
+                {"type": "text", "text": "I see a cat"},
+                {"type": "image_url", "image_url": {"url": "https://cdn.example/a.gif"}},
+            ],
+        },
+    ]
+
+    mock_choice = MagicMock()
+    mock_choice.message.content = "nice one"
+    mock_response = MagicMock()
+    mock_response.choices = [mock_choice]
+
+    with (
+        patch.object(service._images, "fetch", new_callable=AsyncMock, return_value="data:image/gif;base64,AAAA"),
+        patch.object(service._client.chat.completions, "create", new_callable=AsyncMock) as mock_create,
+    ):
+        mock_create.return_value = mock_response
+        await service.generate_response(history, "Nameless")
+
+        sent = mock_create.call_args.kwargs["messages"]
+        assistant = next(m for m in sent if m["role"] == "assistant")
+        assert isinstance(assistant["content"], str)
+        assert assistant["content"] == "I see a cat"
+
+
+@pytest.mark.asyncio
 async def test_generate_response_drops_unfetchable_image():
     service = ChatbotService()
     history: list[ChatTurn] = [

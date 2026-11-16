@@ -22,7 +22,15 @@ from nameless.config import NamelessChatbotConfig, NamelessChatbotRetryConfig
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping
 
-    from openai.types.chat import ChatCompletionMessage
+    from openai.types.chat import (
+        ChatCompletionAssistantMessageParam,
+        ChatCompletionContentPartParam,
+        ChatCompletionMessage,
+        ChatCompletionMessageParam,
+        ChatCompletionToolMessageParam,
+        ChatCompletionUserMessageParam,
+    )
+    from openai.types.chat.completion_create_params import CompletionCreateParamsNonStreaming
 
     from nameless.command.chatbot.models import ChatTurn, ContentPart
 
@@ -46,9 +54,7 @@ _LOOP_BREAK_NUDGE = (
 
 # appended whenever a request omits ``tools``: the model otherwise sometimes writes a
 # call in its text format, because the conversation shows tool turns but no schema
-_NO_TOOLS_INSTRUCTION = (
-    "Tools are disabled for this reply. Answer from what you already know; do not emit a tool call."
-)
+_NO_TOOLS_INSTRUCTION = "Tools are disabled for this reply. Answer from what you already know; do not emit a tool call."
 
 # markers of a tool call the model wrote as plain text instead of a structured call
 _TEXT_TOOL_MARKERS = ("<tool_call>", "<function=", "<parameter=")
@@ -73,11 +79,68 @@ sent as separate messages, so do not use lists, headings, or markdown."""
 # filler words dropped before a structural comparison; the content words are what carry the bit
 _STOPWORDS = frozenset(
     [
-        "a", "an", "and", "are", "as", "at", "be", "been", "but", "by", "for", "from", "had", "has",
-        "have", "i", "if", "in", "into", "is", "it", "its", "just", "like", "me", "my", "no", "not",
-        "of", "on", "or", "so", "that", "the", "their", "them", "then", "there", "these", "they",
-        "this", "to", "too", "up", "was", "we", "were", "what", "when", "where", "which", "who",
-        "why", "will", "with", "you", "your", "im", "ive", "dont", "thats", "youre",
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "been",
+        "but",
+        "by",
+        "for",
+        "from",
+        "had",
+        "has",
+        "have",
+        "i",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "its",
+        "just",
+        "like",
+        "me",
+        "my",
+        "no",
+        "not",
+        "of",
+        "on",
+        "or",
+        "so",
+        "that",
+        "the",
+        "their",
+        "them",
+        "then",
+        "there",
+        "these",
+        "they",
+        "this",
+        "to",
+        "too",
+        "up",
+        "was",
+        "we",
+        "were",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "why",
+        "will",
+        "with",
+        "you",
+        "your",
+        "im",
+        "ive",
+        "dont",
+        "thats",
+        "youre",
     ]
 )
 
@@ -176,23 +239,33 @@ class ChatbotService:
         bot_name: str,
         *,
         loop_break: bool = False,
-    ) -> list[dict[str, object]]:
-        messages: list[dict[str, object]] = [{"role": "system", "content": self._system_prompt(bot_name)}]
-        messages.extend(
-            [{"role": turn["role"], "content": await self._resolve_content(turn["content"])} for turn in history]
-        )
+    ) -> list[ChatCompletionMessageParam]:
+        messages: list[ChatCompletionMessageParam] = [{"role": "system", "content": self._system_prompt(bot_name)}]
+        messages.extend([await self._turn_param(turn) for turn in history])
         if loop_break:
             # a final user turn carries more weight than a system aside on a small model,
             # and it is request-only, never persisted
             messages.append({"role": "user", "content": _LOOP_BREAK_NUDGE})
         return messages
 
-    async def _resolve_content(self, content: str | list[ContentPart]) -> object:
+    async def _turn_param(self, turn: ChatTurn) -> ChatCompletionMessageParam:
+        """One history turn as the SDK's message type for its role.
+
+        The two roles need different content types, so the branch has to happen on the
+        role rather than on the content. An assistant turn is always plain text: only a
+        human line ever carries attachments, because bot replies are buffered without any.
+        """
+        resolved = await self._resolve_content(turn["content"])
+        if turn["role"] == "assistant":
+            return {"role": "assistant", "content": _flatten_text(resolved)}
+        return {"role": "user", "content": resolved}
+
+    async def _resolve_content(self, content: str | list[ContentPart]) -> list[ChatCompletionContentPartParam] | str:
         """Replace remote image URLs with base64 data URIs the endpoint accepts."""
         if isinstance(content, str):
             return content
 
-        resolved: list[dict[str, object]] = []
+        resolved: list[ChatCompletionContentPartParam] = []
         for part in content:
             if part["type"] == "text":
                 resolved.append({"type": "text", "text": part["text"]})
@@ -212,7 +285,7 @@ class ChatbotService:
 
     async def _request(
         self,
-        messages: list[dict[str, object]],
+        messages: list[ChatCompletionMessageParam],
         *,
         with_tools: bool,
     ) -> tuple[ChatCompletionMessage, str | None]:
@@ -231,7 +304,7 @@ class ChatbotService:
         Omitting ``tools`` entirely on the final round forces a text answer, which is
         how the loop ends rather than trusting the model to stop on its own.
         """
-        kwargs: dict[str, object] = {
+        params: CompletionCreateParamsNonStreaming = {
             "model": self._model,
             "messages": messages,
             "temperature": self._temperature,
@@ -240,7 +313,7 @@ class ChatbotService:
             "presence_penalty": self._config.repeat.presence_penalty,
         }
         if with_tools and self._tools:
-            kwargs["tools"] = [spec.to_openai() for spec in self._tools.values()]
+            params["tools"] = [spec.to_openai() for spec in self._tools.values()]
 
         attempts = self._retry.max_attempts
         for attempt in range(attempts):
@@ -252,7 +325,7 @@ class ChatbotService:
                 self._config.api.request_timeout_seconds,
             )
             try:
-                response = await self._client.chat.completions.create(**kwargs)  # pyright: ignore[reportArgumentType]
+                response = await self._client.chat.completions.create(**params)
             except APIStatusError as exc:
                 delay = self._status_delay(exc, attempt) if exc.status_code in self._retry.status_codes else None
                 if delay is None or attempt + 1 >= attempts:
@@ -340,9 +413,9 @@ class ChatbotService:
 
     async def _run_tool_loop(
         self,
-        base_messages: list[dict[str, object]],
+        base_messages: list[ChatCompletionMessageParam],
         on_interim: Callable[[str], Awaitable[None]] | None = None,
-    ) -> tuple[str | None, str | None, list[dict[str, object]]]:
+    ) -> tuple[str | None, str | None, list[ChatCompletionMessageParam]]:
         """Run the bounded tool loop; return final text, interim line, and conversation.
 
         The conversation is the base messages plus every appended tool turn, so a later
@@ -377,13 +450,13 @@ class ChatbotService:
             conversation.append(_assistant_tool_message(message))
             for call in calls:
                 content = await self._execute_tool_call(call)
-                conversation.append({"role": "tool", "tool_call_id": call.id, "content": content})
+                conversation.append(_tool_message(call.id, content))
 
         # rounds exhausted: force a text answer with no tools offered
         message, finish = await self._request(self._without_tools(conversation), with_tools=False)
         return self._final_text(message, finish), interim, conversation
 
-    def _without_tools(self, messages: list[dict[str, object]]) -> list[dict[str, object]]:
+    def _without_tools(self, messages: list[ChatCompletionMessageParam]) -> list[ChatCompletionMessageParam]:
         """Messages plus a note that tools are gone, so the model answers in text.
 
         Only meaningful when tools exist; without them the note would be noise. The
@@ -392,7 +465,8 @@ class ChatbotService:
         """
         if not self._tools:
             return messages
-        return [*messages, {"role": "user", "content": _NO_TOOLS_INSTRUCTION}]
+        note: ChatCompletionUserMessageParam = {"role": "user", "content": _NO_TOOLS_INSTRUCTION}
+        return [*messages, note]
 
     def _capture_interim(
         self,
@@ -402,9 +476,7 @@ class ChatbotService:
         """The first in-voice announcement, or None when the round opted out."""
         if not self._config.tools.announce_tools:
             return None
-        announcing = any(
-            spec.announce for call in calls if (spec := self._tools.get(call.function.name)) is not None
-        )
+        announcing = any(spec.announce for call in calls if (spec := self._tools.get(call.function.name)) is not None)
         if not announcing:
             return None
         content = (message.content or "").strip()
@@ -431,14 +503,14 @@ class ChatbotService:
             logger.error("Tool %s failed", spec.name, exc_info=True)
             return f"ERROR: the {spec.name} tool is unavailable right now."
 
-    async def _text_only(self, messages: list[dict[str, object]]) -> str | None:
+    async def _text_only(self, messages: list[ChatCompletionMessageParam]) -> str | None:
         """One tool-free request, used by the retries so the model must answer in text."""
         message, finish = await self._request(self._without_tools(messages), with_tools=False)
         if list(message.tool_calls or []):
             return None
         return self._final_text(message, finish)
 
-    async def _guard_length(self, text: str, messages: list[dict[str, object]]) -> str:
+    async def _guard_length(self, text: str, messages: list[ChatCompletionMessageParam]) -> str:
         """Retry a too-long reply once, then accept it. Never truncate.
 
         Only enforced when tools are enabled, so disabling the feature restores the
@@ -452,7 +524,8 @@ class ChatbotService:
             return text
 
         logger.debug("Chatbot reply was %d chars, over the %d cap; retrying once", len(text), limit)
-        retry = await self._text_only([*messages, {"role": "user", "content": _LENGTH_RETRY_NUDGE}])
+        note: ChatCompletionUserMessageParam = {"role": "user", "content": _LENGTH_RETRY_NUDGE}
+        retry = await self._text_only([*messages, note])
         if retry is None:
             return text
         if len(retry) > limit:
@@ -543,9 +616,7 @@ class ChatbotService:
         # a word the user used is their topic, not the bot's invented bit
         user_words: set[str] = set()
         recent_user_turns = [
-            turn["content"]
-            for turn in history
-            if turn["role"] == "user" and isinstance(turn["content"], str)
+            turn["content"] for turn in history if turn["role"] == "user" and isinstance(turn["content"], str)
         ][-_LOOP_USER_TURNS:]
         for turn in recent_user_turns:
             user_words.update(_content_words(turn))
@@ -596,10 +667,8 @@ class ChatbotService:
             if self._find_repeat(reply, history):
                 logger.debug("Chatbot reply repeated a recent turn, retrying once")
                 # reuse the tool-augmented conversation so the retry keeps the tool results
-                retry_messages: list[dict[str, object]] = [
-                    *conversation,
-                    {"role": "user", "content": _SIMILARITY_RETRY_NUDGE},
-                ]
+                nudge: ChatCompletionUserMessageParam = {"role": "user", "content": _SIMILARITY_RETRY_NUDGE}
+                retry_messages: list[ChatCompletionMessageParam] = [*conversation, nudge]
                 retry = await self._text_only(retry_messages)
                 if retry is None or self._find_repeat(retry, history):
                     logger.debug("Chatbot repeat persisted, suppressing reply")
@@ -653,7 +722,25 @@ def _parse_arguments(raw: str | None) -> dict[str, object] | None:
     return cast("dict[str, object]", parsed)
 
 
-def _assistant_tool_message(message: ChatCompletionMessage) -> dict[str, object]:
+def _tool_message(call_id: str, content: str) -> ChatCompletionToolMessageParam:
+    """The tool result turn that answers one call, keyed by the call's id."""
+    return {"role": "tool", "tool_call_id": call_id, "content": content}
+
+
+def _flatten_text(content: str | list[ChatCompletionContentPartParam]) -> str:
+    """Plain text of an assistant turn, which the SDK does not allow to carry images.
+
+    Only a human line ever gets attachments, so this normally receives a string and
+    returns it unchanged. The text parts are joined rather than dropped so a resolved
+    multimodal turn cannot silently lose its words.
+    """
+    if isinstance(content, str):
+        return content
+
+    return "\n".join(part["text"] for part in content if part["type"] == "text")
+
+
+def _assistant_tool_message(message: ChatCompletionMessage) -> ChatCompletionAssistantMessageParam:
     """The assistant turn that carries the tool calls, echoed back verbatim."""
     return {
         "role": "assistant",

@@ -42,13 +42,14 @@ def test_registry_is_empty_when_no_provider_is_configured():
 
 def test_tool_spec_schema_shape():
     registry = build_tool_registry(NamelessChatbotToolsConfig(enabled=True), _enabled_chain())
-    declaration = registry["web_search"].to_openai()
+    spec = registry["web_search"]
+    declaration = spec.to_openai()
 
     assert declaration["type"] == "function"
-    function = declaration["function"]
-    assert isinstance(function, dict)
-    assert function["name"] == "web_search"
-    assert function["parameters"]["required"] == ["query"]
+    assert declaration["function"]["name"] == "web_search"
+    # the schema is required on ToolSpec, so assert it there rather than through the
+    # SDK's optional "parameters" key
+    assert spec.parameters["required"] == ["query"]
 
 
 def test_tool_spec_announce_defaults_true():

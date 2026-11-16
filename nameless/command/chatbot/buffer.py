@@ -2,6 +2,7 @@ import logging
 from collections import deque
 from collections.abc import Iterable
 from datetime import UTC, datetime
+from typing import Literal
 
 import discord
 
@@ -211,7 +212,7 @@ class ChannelChatBuffer:
 
         messages: list[ChatTurn] = []
         for msg in cached_messages:
-            role = "assistant" if msg.is_bot else "user"
+            role: Literal["user", "assistant"] = "assistant" if msg.is_bot else "user"
             content = msg.to_content(include_images=msg.message_id in keep_images)
             if messages and messages[-1]["role"] == role:
                 messages[-1]["content"] = _merge_content(messages[-1]["content"], content)
@@ -336,7 +337,7 @@ def with_referenced_turn(history: list[ChatTurn], referenced: CachedMessage) -> 
     The referenced message predates everything buffered, so it is prepended. If the
     first buffered turn has the same role, the two are merged so roles still alternate.
     """
-    role = "assistant" if referenced.is_bot else "user"
+    role: Literal["user", "assistant"] = "assistant" if referenced.is_bot else "user"
     content = referenced.to_content()
     if history and history[0]["role"] == role:
         return [{"role": role, "content": _merge_content(content, history[0]["content"])}, *history[1:]]
@@ -345,9 +346,7 @@ def with_referenced_turn(history: list[ChatTurn], referenced: CachedMessage) -> 
 
 def _kept_image_ids(messages: list[CachedMessage]) -> set[int]:
     """Ids of image lines that stay embedded: the newest one and referenced ones."""
-    image_positions = {
-        msg.message_id: index for index, msg in enumerate(messages) if msg.attachment_urls
-    }
+    image_positions = {msg.message_id: index for index, msg in enumerate(messages) if msg.attachment_urls}
     if not image_positions:
         return set()
 
