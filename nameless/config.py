@@ -372,6 +372,7 @@ class NamelessChatbotConfig(NamelessCogConfig):
     persona: str = "gremlin"
     system_prompt: str = ""
     default_trigger_names: list[str] = Field(default_factory=lambda: ["nameless"])
+    allowed_bot_ids: list[int] = Field(default_factory=list[int])
     session_timeout_seconds: float = 30.0
     api: NamelessChatbotApiConfig = Field(default_factory=NamelessChatbotApiConfig)
     history: NamelessChatbotHistoryConfig = Field(default_factory=NamelessChatbotHistoryConfig)

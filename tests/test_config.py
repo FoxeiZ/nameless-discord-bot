@@ -225,6 +225,10 @@ def test_chatbot_pacing_accepts_a_nested_override() -> None:
     assert cfg.chatbot.pacing.ping_when_crowded is True
 
 
+def test_chatbot_allowed_bot_ids_defaults_to_empty() -> None:
+    assert NamelessConfig().chatbot.allowed_bot_ids == []
+
+
 def test_chatbot_repeat_config_defaults() -> None:
     cfg = NamelessConfig().chatbot.repeat
 

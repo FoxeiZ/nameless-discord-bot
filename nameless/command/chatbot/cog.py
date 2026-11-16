@@ -93,6 +93,7 @@ class ChatbotCog(commands.Cog):
             max_messages=chatbot_cfg.history.history_limit,
             prefixes=bot.config.command.prefixes,
             collect_attachments=chatbot_cfg.vision.vision,
+            allowed_bot_ids=chatbot_cfg.allowed_bot_ids,
         )
         self.service = ChatbotService(config=chatbot_cfg)
         self._guild_cache: dict[int, GuildChatbotState] = {}
@@ -804,7 +805,12 @@ class ChatbotCog(commands.Cog):
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message) -> None:
-        if message.author.bot or message.guild is None:
+        if message.guild is None:
+            return
+
+        allowed_bots = self.config.chatbot.allowed_bot_ids
+        is_allowed_bot = message.author.bot and message.author.id in allowed_bots
+        if message.author.bot and not is_allowed_bot:
             return
 
         state = await self._get_or_load_guild_state(message.guild.id)
@@ -813,7 +819,8 @@ class ChatbotCog(commands.Cog):
 
         await self._hydrate_channel(message.channel.id)
 
-        if not await self._is_user_permitted(message.author.id, state):
+        # an allowed bot is an admin decision, so it does not need its own opt-in
+        if not is_allowed_bot and not await self._is_user_permitted(message.author.id, state):
             bot_user = self.bot.user
             is_direct = (bot_user in message.mentions) or (
                 message.reference is not None

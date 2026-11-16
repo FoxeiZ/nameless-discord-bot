@@ -415,6 +415,26 @@ def test_buffer_holds_message():
     assert buf.holds_message(999, 42) is False
 
 
+def test_buffer_treats_an_allowed_bot_as_a_participant():
+    """A listed bot's line must be a user turn with a name, not the assistant's voice."""
+    buf = ChannelChatBuffer(max_length=5, allowed_bot_ids=[4000])
+    cached = buf.add_message(make_mock_message("hello", author_id=4000, is_bot=True))
+
+    assert cached is not None
+    assert cached.is_bot is False
+    history = buf.get_chat_messages(100)
+    assert history[0]["role"] == "user"
+    assert "Alice" in str(history[0]["content"])
+
+
+def test_buffer_keeps_an_unlisted_bot_as_the_assistant():
+    buf = ChannelChatBuffer(max_length=5)
+    cached = buf.add_message(make_mock_message("hello", author_id=4000, is_bot=True))
+
+    assert cached is not None
+    assert cached.is_bot is True
+
+
 def test_recent_authors_counts_distinct_humans_only():
     buf = ChannelChatBuffer(max_length=10)
     buf.add_message(make_mock_message("one", author_id=1, message_id=1))

@@ -20,12 +20,14 @@ class ChannelChatBuffer:
         *,
         max_length: int | None = None,
         collect_attachments: bool = True,
+        allowed_bot_ids: Iterable[int] | None = None,
     ) -> None:
         limit = max_length if max_length is not None else max_messages
         self._buffers: dict[int, deque[CachedMessage]] = {}
         self._max_length = max(1, limit)
         self._prefixes: set[str] = set(prefixes) if prefixes is not None else set()
         self._collect_attachments = collect_attachments
+        self._allowed_bot_ids: set[int] = set(allowed_bot_ids) if allowed_bot_ids is not None else set()
 
     @property
     def max_length(self) -> int:
@@ -86,7 +88,9 @@ class ChannelChatBuffer:
             timestamp=message.created_at,
             reply_to_name=reply_name,
             reply_to_message_id=_reply_target_id(message),
-            is_bot=message.author.bot,
+            # a listed bot is a participant, so its line must be a user turn with a name
+            # rather than the assistant's own voice
+            is_bot=message.author.bot and message.author.id not in self._allowed_bot_ids,
             attachment_urls=attachments,
         )
 

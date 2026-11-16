@@ -127,6 +127,9 @@ link_pick_margin = 0.10
 enabled = false
 # :persona | str: system-prompt preset, one of gremlin | deadpan | dork
 persona = "gremlin"
+# :allowed_bot_ids | list[int]: other bots treated as chat participants. Their lines are
+#             user turns with their name, and they skip the per-user opt-in check
+allowed_bot_ids = []
 # :session_timeout_seconds | float: how long a follow-up conversation stays active
 session_timeout_seconds = 30.0
 default_trigger_names = ["nameless"]

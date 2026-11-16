@@ -54,6 +54,72 @@ async def test_chatbot_cog_ignores_bots():
         mock_state.assert_not_called()
 
 
+def _allowed_bot_cog(allowed: list[int]) -> tuple[MagicMock, ChatbotCog]:
+    bot = MagicMock()
+    bot.config = NamelessConfig(chatbot=NamelessChatbotConfig(allowed_bot_ids=allowed))
+    bot.config.chatbot.pacing.reply_debounce_seconds = 0.0
+    bot_user = MagicMock(spec=discord.ClientUser)
+    bot_user.id = 1000
+    bot_user.display_name = "Nameless"
+    bot.user = bot_user
+    return bot, ChatbotCog(bot)
+
+
+@pytest.mark.asyncio
+async def test_chatbot_cog_answers_an_allowed_bot():
+    bot, cog = _allowed_bot_cog([4000])
+    message = _make_message(9700, "<@1000> hello from a bot", mentions=[bot.user])
+    message.author.bot = True
+    message.author.id = 4000
+    message.author.display_name = "Friend Bot"
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+
+    with (
+        patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
+        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="hi bot")) as mock_gen,
+        patch("asyncio.sleep", new_callable=AsyncMock),
+    ):
+        await cog.on_message(message)
+        await _drain_reply(cog)
+
+    message.channel.send.assert_awaited_once_with("hi bot")
+    history = _sent_history(mock_gen)
+    assert history[-1]["role"] == "user"
+    assert "Friend Bot" in str(history[-1]["content"])
+
+
+@pytest.mark.asyncio
+async def test_chatbot_cog_allowed_bot_skips_the_opt_in_gate():
+    """A bot named in the allowlist is an admin decision, not a member choice."""
+    bot, cog = _allowed_bot_cog([4000])
+    message = _make_message(9710, "<@1000> hi", mentions=[bot.user])
+    message.author.bot = True
+    message.author.id = 4000
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True, require_opt_in=True)
+
+    with (
+        patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
+        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="hey")),
+        patch("asyncio.sleep", new_callable=AsyncMock),
+    ):
+        await cog.on_message(message)
+        await _drain_reply(cog)
+
+    message.channel.send.assert_awaited_once_with("hey")
+
+
+@pytest.mark.asyncio
+async def test_chatbot_cog_ignores_a_bot_not_in_the_allowlist():
+    bot, cog = _allowed_bot_cog([4000])
+    message = _make_message(9720, "<@1000> hi", mentions=[bot.user])
+    message.author.bot = True
+    message.author.id = 4001
+
+    with patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock) as mock_state:
+        await cog.on_message(message)
+        mock_state.assert_not_called()
+
+
 @pytest.mark.asyncio
 async def test_chatbot_cog_ignores_wrong_channel():
     bot = MagicMock()
