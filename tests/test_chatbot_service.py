@@ -612,7 +612,7 @@ async def test_tool_call_yields_a_tool_message_and_a_final_answer():
 
     assert reply is not None
     assert reply.text == "it's 2.6.3 i think"
-    handler.assert_awaited_once_with({"query": "discord.py"})
+    handler.assert_awaited_once_with({"query": "discord.py"}, None)
 
     followup = _sent_messages(mock_create)
     tool_messages = [m for m in followup if m["role"] == "tool"]
@@ -900,7 +900,7 @@ async def test_interim_callback_fires_before_the_tool_runs():
     """The callback exists so the announcement can precede the tool call, not follow it."""
     events: list[str] = []
 
-    async def handler_side_effect(arguments: dict[str, object]) -> str:
+    async def handler_side_effect(arguments: dict[str, object], context: object = None) -> str:
         events.append("tool")
         return "RESULT"
 

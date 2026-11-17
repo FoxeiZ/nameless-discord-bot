@@ -22,6 +22,7 @@ __all__ = [
     "NamelessChatbotRepeatConfig",
     "NamelessChatbotRetryConfig",
     "NamelessChatbotToolsConfig",
+    "NamelessChatbotToolsDiscordConfig",
     "NamelessChatbotToolsSearchConfig",
     "NamelessChatbotVisionConfig",
     "NamelessCogConfig",
@@ -362,6 +363,13 @@ class NamelessChatbotToolsSearchConfig(NamelessBaseModel):
         return self
 
 
+class NamelessChatbotToolsDiscordConfig(NamelessBaseModel):
+    """Read-only Discord lookup tools for the chatbot."""
+
+    enabled: bool = False
+    max_members_listed: int = Field(default=10, ge=1, le=25)
+
+
 class NamelessChatbotToolsConfig(NamelessBaseModel):
     """Function-calling tools, the bounded loop, and the reply-length guard."""
 
@@ -371,6 +379,7 @@ class NamelessChatbotToolsConfig(NamelessBaseModel):
     max_reply_chars: int = Field(default=600, ge=1)
     announce_tools: bool = True
     search: NamelessChatbotToolsSearchConfig = Field(default_factory=NamelessChatbotToolsSearchConfig)
+    discord: NamelessChatbotToolsDiscordConfig = Field(default_factory=NamelessChatbotToolsDiscordConfig)
 
 
 class NamelessChatbotConfig(NamelessCogConfig):

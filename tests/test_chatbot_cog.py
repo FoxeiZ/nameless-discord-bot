@@ -508,7 +508,13 @@ async def test_chatbot_cog_session_stamp_uses_message_time():
     message = _make_message(9100, "<@1000> hi", mentions=[bot.user])
     clock = {"now": 1020.0}
 
-    async def slow_generate(history: list[ChatTurn], bot_name: str, on_interim: object = None) -> ChatbotReply:
+    async def slow_generate(
+        history: list[ChatTurn],
+        bot_name: str,
+        on_interim: object = None,
+        *args: object,
+        **kwargs: object,
+    ) -> ChatbotReply:
         clock["now"] = 1100.0
         return ChatbotReply(text="hey")
 
@@ -950,7 +956,13 @@ async def test_chatbot_cog_serializes_generation_per_channel():
     started = asyncio.Event()
     release = asyncio.Event()
 
-    async def slow_generate(history: list[ChatTurn], bot_name: str, on_interim: object = None) -> ChatbotReply:
+    async def slow_generate(
+        history: list[ChatTurn],
+        bot_name: str,
+        on_interim: object = None,
+        *args: object,
+        **kwargs: object,
+    ) -> ChatbotReply:
         started.set()
         await release.wait()
         return ChatbotReply(text="a reply")
@@ -1774,6 +1786,8 @@ async def test_chatbot_cog_does_not_repeat_an_interim_the_service_already_sent()
         history: list[ChatTurn],
         bot_name: str,
         on_interim: Callable[[str], Awaitable[None]] | None = None,
+        *args: object,
+        **kwargs: object,
     ) -> ChatbotReply:
         if on_interim is not None:
             await on_interim("checking early")

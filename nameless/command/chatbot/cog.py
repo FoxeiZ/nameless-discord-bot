@@ -16,6 +16,7 @@ from discord.ext import commands
 from nameless.command.chatbot.buffer import ChannelChatBuffer, with_referenced_turn
 from nameless.command.chatbot.models import IMAGE_PLACEHOLDER, CachedMessage, GuildChatbotState
 from nameless.command.chatbot.service import ChatbotService
+from nameless.command.chatbot.tools import ToolContext
 from nameless.db import db
 from nameless.db.models import ChatbotMessage
 from nameless.db.repositories import (
@@ -1250,8 +1251,21 @@ class ChatbotCog(commands.Cog):
             await message.channel.send(line)
             announced = True
 
+        owner_ids = self.bot.owner_ids or (set() if self.bot.owner_id is None else {self.bot.owner_id})
+        context = ToolContext(
+            guild=message.guild,
+            channel=message.channel if isinstance(message.channel, discord.abc.GuildChannel) else None,
+            author=message.author,
+            bot_owner_ids=frozenset(owner_ids),
+        )
+
         async with message.channel.typing():
-            reply = await self.service.generate_response(chat_history, bot_name, on_interim=announce)
+            reply = await self.service.generate_response(
+                chat_history,
+                bot_name,
+                on_interim=announce,
+                context=context,
+            )
             if reply is None:
                 return
 

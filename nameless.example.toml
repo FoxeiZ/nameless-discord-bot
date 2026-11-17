@@ -252,6 +252,12 @@ max_results = 5
 tavily_api_key = ""
 langsearch_api_key = ""
 
+# :enabled | bool: offer read-only Discord lookup tools to the model
+# :max_members_listed | int: hard ceiling on members returned by one call
+[chatbot.tools.discord]
+enabled = false
+max_members_listed = 10
+
 # Honeypot channel moderation settings
 # :enabled | bool: Whether the honeypot moderation system is enabled
 [honeypot]

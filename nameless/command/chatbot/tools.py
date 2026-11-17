@@ -8,9 +8,13 @@ a future tool that must stay quiet only has to declare ``announce=False`` in cod
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
+
+import discord
 
 from nameless.command.chatbot.search import SearchChain, search_with_timeout
 
@@ -21,9 +25,24 @@ if TYPE_CHECKING:
 
     from nameless.config import NamelessChatbotToolsConfig
 
-__all__ = ["ToolSpec", "build_tool_registry"]
+__all__ = ["ToolContext", "ToolSpec", "build_tool_registry"]
 
-ToolHandler = Callable[[dict[str, object]], Awaitable[str]]
+
+@dataclass(frozen=True, slots=True)
+class ToolContext:
+    """Discord invocation context threaded through to tool handlers."""
+
+    guild: discord.Guild | None
+    channel: discord.abc.GuildChannel | None
+    author: discord.Member | discord.User
+    bot_owner_ids: frozenset[int]
+
+
+ToolHandler = Callable[[dict[str, object], ToolContext | None], Awaitable[str]]
+
+_ERR_NO_SERVER = "ERROR: no server context here"
+_ERR_FORBIDDEN = "ERROR: cannot read that member (missing permission)"
+_ERR_NO_MATCH = "ERROR: no member matches that name"
 
 _SEARCH_DESCRIPTION = (
     "Search the web for current facts, news, prices, versions, or anything you cannot "
@@ -40,6 +59,49 @@ _SEARCH_SCHEMA: FunctionParameters = {
     },
     "required": ["query"],
 }
+
+_SERVER_INFO_DESCRIPTION = (
+    "Get information about the current Discord server (name, member count, owner, creation date, boosts)."
+)
+
+_SERVER_INFO_SCHEMA: FunctionParameters = {
+    "type": "object",
+    "properties": {},
+}
+
+_USER_INFO_DESCRIPTION = (
+    "Get information about a Discord user in this server (join date, account creation date, roles)."
+)
+
+_USER_INFO_SCHEMA: FunctionParameters = {
+    "type": "object",
+    "properties": {
+        "user": {
+            "type": "string",
+            "description": "User mention, ID, or username/display name.",
+        }
+    },
+    "required": ["user"],
+}
+
+_LIST_MEMBERS_DESCRIPTION = "List members in this Discord server (newest joiners first, capped)."
+
+_LIST_MEMBERS_SCHEMA: FunctionParameters = {
+    "type": "object",
+    "properties": {
+        "limit": {
+            "type": "integer",
+            "description": "Number of members to list (default 5, capped).",
+        }
+    },
+}
+
+_MENTION_RE = re.compile(r"^<@!?(\d+)>$")
+
+
+def _clean_str(val: str) -> str:
+    """Flatten newlines, tabs, and excess whitespace to single spaces."""
+    return " ".join(val.split())
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +124,104 @@ class ToolSpec:
         return {"type": "function", "function": function}
 
 
+async def _server_info_handler(arguments: dict[str, object], context: ToolContext | None = None) -> str:
+    if context is None or context.guild is None:
+        return _ERR_NO_SERVER
+
+    guild = context.guild
+    server_owner = f"'@{_clean_str(guild.owner.display_name)}'" if guild.owner else f"<@{guild.owner_id}>"
+
+    bot_owner_part = ""
+    if context.bot_owner_ids:
+        operators: list[str] = []
+        for owner_id in sorted(context.bot_owner_ids):
+            m = guild.get_member(owner_id)
+            operators.append(f"'@{_clean_str(m.display_name)}'" if m else f"<@{owner_id}>")
+        bot_owner_part = f" | owner (bot operator): {', '.join(operators)}"
+
+    created = guild.created_at.strftime("%Y-%m-%d")
+    return (
+        f"Server: {_clean_str(guild.name)} | id {guild.id} | owner (server): {server_owner}{bot_owner_part} | "
+        f"{guild.member_count} members | created {created} | boosts: {guild.premium_subscription_count}"
+    )
+
+
+async def _user_info_handler(arguments: dict[str, object], context: ToolContext | None = None) -> str:
+    if context is None or context.guild is None:
+        return _ERR_NO_SERVER
+
+    raw_user = arguments.get("user")
+    if not isinstance(raw_user, str) or not raw_user.strip():
+        return _ERR_NO_MATCH
+
+    query = raw_user.strip()
+    guild = context.guild
+
+    try:
+        member: discord.Member | None = None
+        mention_match = _MENTION_RE.match(query)
+        if mention_match:
+            member = guild.get_member(int(mention_match.group(1)))
+        elif query.isdigit():
+            member = guild.get_member(int(query))
+
+        if member is None:
+            query_lower = query.lower().removeprefix("@")
+            for m in guild.members:
+                if (
+                    m.name.lower() == query_lower
+                    or m.display_name.lower() == query_lower
+                    or (m.global_name and m.global_name.lower() == query_lower)
+                ):
+                    member = m
+                    break
+
+        if member is None:
+            return _ERR_NO_MATCH
+
+        all_roles = [r.name for r in member.roles if r.name != "@everyone"]
+        total_roles = len(all_roles)
+        if total_roles == 0:
+            roles_str = "none"
+        else:
+            capped = all_roles[:5]
+            roles_str = f"{', '.join(_clean_str(r) for r in capped)} ({len(capped)} of {total_roles})"
+
+        joined = member.joined_at.strftime("%Y-%m-%d") if member.joined_at else "unknown"
+        created = member.created_at.strftime("%Y-%m-%d")
+        return (
+            f"User: '@{_clean_str(member.display_name)}' | joined {joined} | account created {created} | "
+            f"roles: {roles_str}"
+        )
+    except discord.Forbidden:
+        return _ERR_FORBIDDEN
+
+
+def _make_list_members_handler(max_allowed: int) -> ToolHandler:
+    async def _list_members_handler(arguments: dict[str, object], context: ToolContext | None = None) -> str:
+        if context is None or context.guild is None:
+            return _ERR_NO_SERVER
+
+        guild = context.guild
+        raw_limit = arguments.get("limit")
+        limit = min(raw_limit, max_allowed) if isinstance(raw_limit, int) and raw_limit > 0 else min(5, max_allowed)
+
+        sorted_members = sorted(
+            guild.members,
+            key=lambda m: m.joined_at or datetime.min.replace(tzinfo=UTC),
+            reverse=True,
+        )
+        selected = sorted_members[:limit]
+        total = guild.member_count or len(guild.members)
+        formatted = [
+            f"'@{_clean_str(m.display_name)}' ({m.joined_at.strftime('%Y-%m-%d') if m.joined_at else 'unknown'})"
+            for m in selected
+        ]
+        return f"Showing {len(selected)} of {total} members (newest joiners first): {', '.join(formatted)}"
+
+    return _list_members_handler
+
+
 def build_tool_registry(
     config: NamelessChatbotToolsConfig,
     chain: SearchChain,
@@ -71,23 +231,52 @@ def build_tool_registry(
     ``web_search`` is offered only when tools are enabled and the search chain holds at
     least one configured provider. With no key the tool is never offered, so the model
     cannot claim to search.
+
+    Discord tools (``server_info``, ``user_info``, ``list_members``) are offered when
+    tools and discord tools are both enabled in config.
     """
-    if not config.enabled or not chain.configured:
+    if not config.enabled:
         return {}
 
-    timeout = config.timeout_seconds
+    registry: dict[str, ToolSpec] = {}
 
-    async def web_search(arguments: dict[str, object]) -> str:
-        query = arguments.get("query")
-        if not isinstance(query, str) or not query.strip():
-            return "ERROR: web search needs a non-empty query"
-        return await search_with_timeout(chain, query.strip(), timeout)
+    if chain.configured:
+        timeout = config.timeout_seconds
 
-    return {
-        "web_search": ToolSpec(
+        async def web_search(arguments: dict[str, object], context: ToolContext | None = None) -> str:
+            query = arguments.get("query")
+            if not isinstance(query, str) or not query.strip():
+                return "ERROR: web search needs a non-empty query"
+            return await search_with_timeout(chain, query.strip(), timeout)
+
+        registry["web_search"] = ToolSpec(
             name="web_search",
             description=_SEARCH_DESCRIPTION,
             parameters=_SEARCH_SCHEMA,
             handler=web_search,
         )
-    }
+
+    if config.discord.enabled:
+        registry["server_info"] = ToolSpec(
+            name="server_info",
+            description=_SERVER_INFO_DESCRIPTION,
+            parameters=_SERVER_INFO_SCHEMA,
+            handler=_server_info_handler,
+            announce=False,
+        )
+        registry["user_info"] = ToolSpec(
+            name="user_info",
+            description=_USER_INFO_DESCRIPTION,
+            parameters=_USER_INFO_SCHEMA,
+            handler=_user_info_handler,
+            announce=False,
+        )
+        registry["list_members"] = ToolSpec(
+            name="list_members",
+            description=_LIST_MEMBERS_DESCRIPTION,
+            parameters=_LIST_MEMBERS_SCHEMA,
+            handler=_make_list_members_handler(config.discord.max_members_listed),
+            announce=False,
+        )
+
+    return registry

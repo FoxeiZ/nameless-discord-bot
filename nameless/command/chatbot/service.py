@@ -16,7 +16,7 @@ from openai.types.chat.chat_completion_message_function_tool_call import ChatCom
 from nameless.command.chatbot.images import ImageFetcher
 from nameless.command.chatbot.personas import resolve_system_prompt
 from nameless.command.chatbot.search import SearchChain, build_search_chain
-from nameless.command.chatbot.tools import ToolSpec, build_tool_registry
+from nameless.command.chatbot.tools import ToolContext, ToolSpec, build_tool_registry
 from nameless.config import NamelessChatbotConfig, NamelessChatbotRetryConfig
 
 if TYPE_CHECKING:
@@ -415,6 +415,7 @@ class ChatbotService:
         self,
         base_messages: list[ChatCompletionMessageParam],
         on_interim: Callable[[str], Awaitable[None]] | None = None,
+        context: ToolContext | None = None,
     ) -> tuple[str | None, str | None, list[ChatCompletionMessageParam]]:
         """Run the bounded tool loop; return final text, interim line, and conversation.
 
@@ -449,7 +450,7 @@ class ChatbotService:
 
             conversation.append(_assistant_tool_message(message))
             for call in calls:
-                content = await self._execute_tool_call(call)
+                content = await self._execute_tool_call(call, context)
                 conversation.append(_tool_message(call.id, content))
 
         # rounds exhausted: force a text answer with no tools offered
@@ -482,7 +483,11 @@ class ChatbotService:
         content = (message.content or "").strip()
         return content or None
 
-    async def _execute_tool_call(self, call: ChatCompletionMessageFunctionToolCall) -> str:
+    async def _execute_tool_call(
+        self,
+        call: ChatCompletionMessageFunctionToolCall,
+        context: ToolContext | None = None,
+    ) -> str:
         """Run one tool call, returning its content; failures become content, not exceptions."""
         spec = self._tools.get(call.function.name)
         if spec is None:
@@ -495,7 +500,7 @@ class ChatbotService:
             return "ERROR: malformed tool arguments"
 
         try:
-            return await asyncio.wait_for(spec.handler(arguments), timeout=self._config.tools.timeout_seconds)
+            return await asyncio.wait_for(spec.handler(arguments, context), timeout=self._config.tools.timeout_seconds)
         except TimeoutError:
             logger.warning("Tool %s timed out after %.1fs", spec.name, self._config.tools.timeout_seconds)
             return f"ERROR: the {spec.name} tool is unavailable right now."
@@ -643,6 +648,7 @@ class ChatbotService:
         history: list[ChatTurn],
         bot_name: str,
         on_interim: Callable[[str], Awaitable[None]] | None = None,
+        context: ToolContext | None = None,
     ) -> ChatbotReply | None:
         """Generate one reply.
 
@@ -660,7 +666,7 @@ class ChatbotService:
                 bot_name,
                 loop_break=self._find_loop(history),
             )
-            reply, interim, conversation = await self._run_tool_loop(base_messages, on_interim)
+            reply, interim, conversation = await self._run_tool_loop(base_messages, on_interim, context)
             if reply is None:
                 return None
 
