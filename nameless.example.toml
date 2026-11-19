@@ -258,6 +258,15 @@ langsearch_api_key = ""
 enabled = false
 max_members_listed = 10
 
+# Security, hardening, and anti-jailbreak settings
+# :enabled | bool: whether security rules and hardening are active
+# :anti_jailbreak | bool: inject in-character rejection of instruction override attempts
+# :anti_exfiltration | bool: forbid revealing internal system prompts or rules
+[chatbot.security]
+enabled = true
+anti_jailbreak = true
+anti_exfiltration = true
+
 # Honeypot channel moderation settings
 # :enabled | bool: Whether the honeypot moderation system is enabled
 [honeypot]

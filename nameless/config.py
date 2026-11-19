@@ -21,6 +21,7 @@ __all__ = [
     "NamelessChatbotPacingConfig",
     "NamelessChatbotRepeatConfig",
     "NamelessChatbotRetryConfig",
+    "NamelessChatbotSecurityConfig",
     "NamelessChatbotToolsConfig",
     "NamelessChatbotToolsDiscordConfig",
     "NamelessChatbotToolsSearchConfig",
@@ -382,6 +383,14 @@ class NamelessChatbotToolsConfig(NamelessBaseModel):
     discord: NamelessChatbotToolsDiscordConfig = Field(default_factory=NamelessChatbotToolsDiscordConfig)
 
 
+class NamelessChatbotSecurityConfig(NamelessBaseModel):
+    """Hardening and jailbreak resistance parameters."""
+
+    enabled: bool = True
+    anti_jailbreak: bool = True
+    anti_exfiltration: bool = True
+
+
 class NamelessChatbotConfig(NamelessCogConfig):
     """AI chatbot integration parameters."""
 
@@ -398,6 +407,7 @@ class NamelessChatbotConfig(NamelessCogConfig):
     vision: NamelessChatbotVisionConfig = Field(default_factory=NamelessChatbotVisionConfig)
     pacing: NamelessChatbotPacingConfig = Field(default_factory=NamelessChatbotPacingConfig)
     tools: NamelessChatbotToolsConfig = Field(default_factory=NamelessChatbotToolsConfig)
+    security: NamelessChatbotSecurityConfig = Field(default_factory=NamelessChatbotSecurityConfig)
 
     @model_validator(mode="after")
     def _resolve_api_key(self) -> Self:

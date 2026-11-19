@@ -10,6 +10,8 @@ __all__ = [
     "GuildChatbotState",
     "ImagePart",
     "TextPart",
+    "sanitize_chat_content",
+    "sanitize_chat_name",
 ]
 
 IMAGE_PLACEHOLDER = "[sent an image]"
@@ -43,6 +45,20 @@ class ChatTurn(TypedDict):
     content: str | list[ContentPart]
 
 
+def sanitize_chat_name(name: str) -> str:
+    """Normalize whitespace and strip linebreaks from an author or reply name."""
+    return " ".join(name.split())
+
+
+def sanitize_chat_content(content: str) -> str:
+    """Normalize newlines and indent continuation lines to prevent turn spoofing."""
+    normalized = content.replace("\r\n", "\n").replace("\r", "\n")
+    lines = normalized.split("\n")
+    if len(lines) <= 1:
+        return normalized
+    return "\n  ".join(lines)
+
+
 @dataclass(slots=True)
 class CachedMessage:
     message_id: int
@@ -56,9 +72,12 @@ class CachedMessage:
     attachment_urls: list[str] = field(default_factory=list[str])
 
     def to_chat_line(self) -> str:
-        reply_context = f" (replying to {self.reply_to_name})" if self.reply_to_name else ""
+        clean_author = sanitize_chat_name(self.author_name)
+        clean_reply = sanitize_chat_name(self.reply_to_name) if self.reply_to_name else ""
+        reply_context = f" (replying to {clean_reply})" if clean_reply else ""
         stamp = self.timestamp.astimezone().strftime("%H:%M")
-        return f"[{stamp}] {self.author_name}{reply_context}: {self.content}"
+        clean_content = sanitize_chat_content(self.content)
+        return f"[{stamp}] {clean_author}{reply_context}: {clean_content}"
 
     def to_content(self, *, include_images: bool = True) -> str | list[ContentPart]:
         """Text-only content, or text plus image parts when the line carries images.
