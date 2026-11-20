@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     )
     from openai.types.chat.completion_create_params import CompletionCreateParamsNonStreaming
 
+    from nameless.command.chatbot.images import UrlRefresher
     from nameless.command.chatbot.models import ChatTurn, ContentPart
 
 logger = logging.getLogger(__name__)
@@ -179,7 +180,11 @@ class ChatbotReply:
 
 
 class ChatbotService:
-    def __init__(self, config: NamelessChatbotConfig | None = None) -> None:
+    def __init__(
+        self,
+        config: NamelessChatbotConfig | None = None,
+        url_refresher: UrlRefresher | None = None,
+    ) -> None:
         cfg = config if config is not None else NamelessChatbotConfig()
 
         self._client = AsyncOpenAI(
@@ -197,7 +202,7 @@ class ChatbotService:
         self._temperature = cfg.api.temperature
         self._retry = cfg.api.retry
         self._config = cfg
-        self._images = ImageFetcher(cfg)
+        self._images = ImageFetcher(cfg, url_refresher=url_refresher)
         self._search = SearchChain(
             build_search_chain(cfg.tools.search, timeout=cfg.tools.timeout_seconds),
             max_results=cfg.tools.search.max_results,
@@ -212,6 +217,9 @@ class ChatbotService:
         await self._images.close()
         await self._search.close()
         await self._client.close()
+
+    def set_url_refresher(self, url_refresher: UrlRefresher | None) -> None:
+        self._images.set_url_refresher(url_refresher)
 
     def cached_image_size(self, url: str) -> int | None:
         """Length of a cached image data URI, or None when it is not cached."""

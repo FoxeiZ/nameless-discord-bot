@@ -22,6 +22,7 @@ from nameless.config import (
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    from discord.http import Route
     from discord.types.gateway import MessageUpdateEvent
 
 
@@ -1804,3 +1805,45 @@ async def test_chatbot_cog_does_not_repeat_an_interim_the_service_already_sent()
 
     # sent once, by the callback, while the service was working
     message.channel.send.assert_awaited_once_with("checking early")
+
+
+@pytest.mark.asyncio
+async def test_chatbot_cog_refreshes_attachment_url():
+    bot = MagicMock()
+    bot.config = NamelessConfig()
+    bot.http.request = AsyncMock(
+        return_value={
+            "refreshed_urls": [
+                {
+                    "original": "https://cdn.discordapp.com/attachments/1/2/pic.png?ex=old",
+                    "refreshed": "https://cdn.discordapp.com/attachments/1/2/pic.png?ex=new",
+                }
+            ]
+        }
+    )
+    cog = ChatbotCog(bot)
+
+    res = await cog._refresh_attachment_url("https://cdn.discordapp.com/attachments/1/2/pic.png?ex=old")
+    assert res == "https://cdn.discordapp.com/attachments/1/2/pic.png?ex=new"
+    bot.http.request.assert_awaited_once()
+    await_args = bot.http.request.await_args
+    assert await_args is not None
+    args: tuple[object, ...] = await_args.args
+    route_arg = cast("Route", args[0])
+    assert route_arg.method == "POST"
+    assert route_arg.path == "/attachments/refresh-urls"
+    kwargs = await_args.kwargs
+    assert kwargs.get("json") == {
+        "attachment_urls": ["https://cdn.discordapp.com/attachments/1/2/pic.png?ex=old"]
+    }
+
+
+@pytest.mark.asyncio
+async def test_chatbot_cog_refresh_attachment_url_handles_error():
+    bot = MagicMock()
+    bot.config = NamelessConfig()
+    bot.http.request = AsyncMock(side_effect=RuntimeError("discord network error"))
+    cog = ChatbotCog(bot)
+
+    res = await cog._refresh_attachment_url("https://cdn.discordapp.com/attachments/1/2/pic.png?ex=old")
+    assert res is None

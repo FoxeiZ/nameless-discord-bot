@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, cast, override
 import discord
 from discord import app_commands
 from discord.ext import commands
+from discord.http import Route
 
 from nameless.command.chatbot.buffer import ChannelChatBuffer, with_referenced_turn
 from nameless.command.chatbot.models import IMAGE_PLACEHOLDER, CachedMessage, GuildChatbotState
@@ -105,7 +106,10 @@ class ChatbotCog(commands.Cog):
             collect_attachments=chatbot_cfg.vision.vision,
             allowed_bot_ids=chatbot_cfg.allowed_bot_ids,
         )
-        self.service = ChatbotService(config=chatbot_cfg)
+        self.service = ChatbotService(
+            config=chatbot_cfg,
+            url_refresher=self._refresh_attachment_url,
+        )
         self._guild_cache: dict[int, GuildChatbotState] = {}
         self._last_unsolicited_reply: dict[int, float] = {}
         self._active_sessions: dict[int, tuple[int, float]] = {}
@@ -126,6 +130,27 @@ class ChatbotCog(commands.Cog):
             await asyncio.gather(*workers, return_exceptions=True)
         if hasattr(self, "service"):
             await self.service.close()
+
+    async def _refresh_attachment_url(self, url: str) -> str | None:
+        """Refresh an expired Discord attachment signature via the REST API."""
+        try:
+            route = Route("POST", "/attachments/refresh-urls")
+            payload = {"attachment_urls": [url]}
+            raw_data: object = await self.bot.http.request(route, json=payload)
+            if isinstance(raw_data, dict):
+                data = cast("dict[str, object]", raw_data)
+                refreshed_urls = data.get("refreshed_urls")
+                if isinstance(refreshed_urls, list) and refreshed_urls:
+                    urls_list = cast("list[object]", refreshed_urls)
+                    first = urls_list[0]
+                    if isinstance(first, dict):
+                        first_dict = cast("dict[str, object]", first)
+                        refreshed = first_dict.get("refreshed")
+                        if isinstance(refreshed, str) and refreshed:
+                            return refreshed
+        except Exception as exc:
+            logger.warning("Failed to refresh Discord attachment url %s: %s", url, exc)
+        return None
 
     async def _hydrate_channel(self, channel_id: int) -> None:
         """Load persisted history into the buffer once per process per channel.

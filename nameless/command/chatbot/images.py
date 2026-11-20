@@ -13,7 +13,9 @@ import asyncio
 import base64
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
+from urllib.parse import parse_qs, urlparse
 
 import cachetools
 import httpx
@@ -21,20 +23,62 @@ import httpx
 if TYPE_CHECKING:
     from nameless.config import NamelessChatbotConfig
 
-__all__ = ["ImageFetcher"]
+UrlRefresher = Callable[[str], Awaitable[str | None]]
+
+__all__ = [
+    "ImageFetcher",
+    "UrlRefresher",
+    "is_discord_attachment_expired",
+    "is_discord_attachment_url",
+]
 
 logger = logging.getLogger(__name__)
 
 _CACHE_MAX_SIZE = 128
 _FAILURE_CACHE_MAX_SIZE = 256
 _FAILURE_TTL_SECONDS = 300.0
+_DISCORD_ATTACHMENT_HOSTS = frozenset({"cdn.discordapp.com", "media.discordapp.net"})
+
+
+def is_discord_attachment_url(url: str) -> bool:
+    """Return whether the URL points to a Discord attachment host."""
+    try:
+        parsed = urlparse(url)
+        return parsed.netloc.lower() in _DISCORD_ATTACHMENT_HOSTS and parsed.path.startswith("/attachments/")
+    except Exception:
+        return False
+
+
+def is_discord_attachment_expired(
+    url: str,
+    *,
+    buffer_seconds: float = 60.0,
+    current_time: float | None = None,
+) -> bool:
+    """Return whether a Discord attachment signed URL is expired or close to expiry."""
+    try:
+        parsed = urlparse(url)
+        qs = parse_qs(parsed.query)
+        ex_param = qs.get("ex")
+        if not ex_param:
+            return False
+        expiry_timestamp = int(ex_param[0], 16)
+        now = time.time() if current_time is None else current_time
+        return (now + buffer_seconds) >= expiry_timestamp
+    except Exception:
+        return False
 
 
 class ImageFetcher:
     """Turn image URLs into data URIs the model endpoint accepts."""
 
-    def __init__(self, config: NamelessChatbotConfig) -> None:
+    def __init__(
+        self,
+        config: NamelessChatbotConfig,
+        url_refresher: UrlRefresher | None = None,
+    ) -> None:
         self._config = config
+        self._url_refresher = url_refresher
         self._cache: cachetools.TTLCache[str, str] = cachetools.TTLCache(
             maxsize=_CACHE_MAX_SIZE,
             ttl=max(config.session_timeout_seconds * 4, 300.0),
@@ -45,6 +89,9 @@ class ImageFetcher:
         )
         self._client: httpx.AsyncClient | None = None
         self._lock = asyncio.Lock()
+
+    def set_url_refresher(self, url_refresher: UrlRefresher | None) -> None:
+        self._url_refresher = url_refresher
 
     @property
     def client(self) -> httpx.AsyncClient:
@@ -74,12 +121,53 @@ class ImageFetcher:
             if url in self._failures:
                 return None
 
-            data_uri = await self._download(url)
+            data_uri: str | None = None
+            target_url = url
+            refreshed_url: str | None = None
+            refresh_attempted = False
+
+            # preemptively refresh expired Discord attachment signatures before making a doomed GET
+            if (
+                self._url_refresher is not None
+                and is_discord_attachment_url(url)
+                and is_discord_attachment_expired(url)
+            ):
+                refresh_attempted = True
+                logger.debug("Discord attachment URL %s has expired signature; refreshing", url)
+                try:
+                    refreshed_url = await self._url_refresher(url)
+                except Exception as exc:
+                    logger.warning("Failed to refresh expired Discord attachment %s: %s", url, exc)
+                if refreshed_url is not None:
+                    target_url = refreshed_url
+
+            data_uri = await self._download(target_url)
+
+            # fallback: if original unexpired download failed on a Discord attachment, attempt refresh once
+            if (
+                data_uri is None
+                and not refresh_attempted
+                and self._url_refresher is not None
+                and is_discord_attachment_url(url)
+            ):
+                logger.debug("Download failed for Discord attachment %s; attempting refresh fallback", url)
+                try:
+                    refreshed_url = await self._url_refresher(url)
+                except Exception as exc:
+                    logger.warning("Failed to refresh Discord attachment %s: %s", url, exc)
+                if refreshed_url is not None:
+                    data_uri = await self._download(refreshed_url)
+
             if data_uri is not None:
                 self._cache[url] = data_uri
                 self._failures.pop(url, None)
+                if refreshed_url is not None:
+                    self._cache[refreshed_url] = data_uri
+                    self._failures.pop(refreshed_url, None)
             else:
                 self._failures[url] = time.monotonic()
+                if refreshed_url is not None:
+                    self._failures[refreshed_url] = time.monotonic()
             return data_uri
 
     def cached_size(self, url: str) -> int | None:
