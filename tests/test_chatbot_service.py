@@ -278,6 +278,13 @@ def test_shared_rules_forbid_extending_the_same_bit(persona: str):
     assert "Do not extend a joke or a comparison twice" in prompt
 
 
+@pytest.mark.parametrize("persona", sorted(PERSONAS))
+def test_shared_rules_forbid_emoji_spam(persona: str):
+    prompt = resolve_system_prompt(NamelessChatbotConfig(persona=persona), "huahua")
+    assert "Keep emoji use minimal and sparing" in prompt
+    assert "skull emoji" in prompt
+
+
 def test_custom_system_prompt_bypasses_preset_rules():
     service = ChatbotService(NamelessChatbotConfig(system_prompt="be {bot_name} exactly"))
     prompt = service._system_prompt("huahua")

@@ -41,6 +41,7 @@ class ToolContext:
 ToolHandler = Callable[[dict[str, object], ToolContext | None], Awaitable[str]]
 
 _ERR_NO_SERVER = "ERROR: no server context here"
+_ERR_NO_CHANNEL = "ERROR: no channel context here"
 _ERR_FORBIDDEN = "ERROR: cannot read that member (missing permission)"
 _ERR_NO_MATCH = "ERROR: no member matches that name"
 
@@ -84,15 +85,53 @@ _USER_INFO_SCHEMA: FunctionParameters = {
     "required": ["user"],
 }
 
-_LIST_MEMBERS_DESCRIPTION = "List members in this Discord server (newest joiners first, capped)."
+_LIST_MEMBERS_DESCRIPTION = (
+    "List members in this Discord server (paginated, by newest or oldest joiners)."
+)
 
 _LIST_MEMBERS_SCHEMA: FunctionParameters = {
     "type": "object",
     "properties": {
         "limit": {
             "type": "integer",
-            "description": "Number of members to list (default 5, capped).",
-        }
+            "description": "Number of members per page (default 5, capped).",
+        },
+        "page": {
+            "type": "integer",
+            "description": "Page number (1-based, default 1).",
+        },
+        "order": {
+            "type": "string",
+            "enum": ["newest", "oldest"],
+            "description": "Sort order by join date: 'newest' (default) or 'oldest'.",
+        },
+    },
+}
+
+_CHANNEL_INFO_DESCRIPTION = (
+    "Get information about the current Discord channel (name, category, topic, slowmode, NSFW)."
+)
+
+_CHANNEL_INFO_SCHEMA: FunctionParameters = {
+    "type": "object",
+    "properties": {},
+}
+
+_SERVER_EMOJIS_DESCRIPTION = (
+    "List custom emojis available in this Discord server, optionally filtered by name."
+)
+
+_SERVER_EMOJIS_SCHEMA: FunctionParameters = {
+    "type": "object",
+    "properties": {
+        "query": {
+            "type": "string",
+            "description": "Optional search term to filter emoji names.",
+        },
+        "limit": {
+            "type": "integer",
+            "description": "Max emojis to return (default 5, capped at 6).",
+        },
     },
 }
 
@@ -206,20 +245,94 @@ def _make_list_members_handler(max_allowed: int) -> ToolHandler:
         raw_limit = arguments.get("limit")
         limit = min(raw_limit, max_allowed) if isinstance(raw_limit, int) and raw_limit > 0 else min(5, max_allowed)
 
+        raw_page = arguments.get("page")
+        page = raw_page if isinstance(raw_page, int) and raw_page > 0 else 1
+
+        order = arguments.get("order")
+        is_oldest = isinstance(order, str) and order.lower() == "oldest"
+
         sorted_members = sorted(
             guild.members,
             key=lambda m: m.joined_at or datetime.min.replace(tzinfo=UTC),
-            reverse=True,
+            reverse=not is_oldest,
         )
-        selected = sorted_members[:limit]
         total = guild.member_count or len(guild.members)
+        start = (page - 1) * limit
+        end = start + limit
+        selected = sorted_members[start:end]
+
+        if not selected and total > 0 and start >= total:
+            return f"Showing 0 of {total} members (page {page} is beyond total members)"
+
+        order_label = "oldest first" if is_oldest else "newest joiners first"
+        page_suffix = f" (page {page}, {order_label})" if page > 1 else f" ({order_label})"
         formatted = [
             f"'@{_clean_str(m.display_name)}' ({m.joined_at.strftime('%Y-%m-%d') if m.joined_at else 'unknown'})"
             for m in selected
         ]
-        return f"Showing {len(selected)} of {total} members (newest joiners first): {', '.join(formatted)}"
+        return f"Showing {len(selected)} of {total} members{page_suffix}: {', '.join(formatted)}"
 
     return _list_members_handler
+
+
+async def _channel_info_handler(arguments: dict[str, object], context: ToolContext | None = None) -> str:
+    if context is None or context.channel is None:
+        return _ERR_NO_CHANNEL
+
+    channel = context.channel
+    ch_name = getattr(channel, "name", "unknown")
+    category = getattr(channel, "category", None)
+    cat_name = _clean_str(category.name) if category is not None and getattr(category, "name", None) else "none"
+
+    raw_topic = getattr(channel, "topic", None)
+    topic = _clean_str(raw_topic) if isinstance(raw_topic, str) and raw_topic.strip() else "none"
+    if len(topic) > 60:
+        topic = f"{topic[:57]}..."
+
+    slowmode = getattr(channel, "slowmode_delay", 0)
+    is_nsfw = getattr(channel, "is_nsfw", lambda: False)
+    nsfw = is_nsfw() if callable(is_nsfw) else bool(getattr(channel, "nsfw", False))
+
+    ch_type = channel.__class__.__name__
+    return (
+        f"Channel: #{_clean_str(ch_name)} ({ch_type}) | category: {cat_name} | "
+        f"topic: {topic} | slowmode: {slowmode}s | nsfw: {str(nsfw).lower()}"
+    )
+
+
+async def _server_emojis_handler(arguments: dict[str, object], context: ToolContext | None = None) -> str:
+    if context is None or context.guild is None:
+        return _ERR_NO_SERVER
+
+    guild = context.guild
+    emojis = list(guild.emojis)
+    if not emojis:
+        return "Server emojis: none configured"
+
+    raw_query = arguments.get("query")
+    if isinstance(raw_query, str) and raw_query.strip():
+        q = raw_query.strip().lower()
+        emojis = [e for e in emojis if q in e.name.lower()]
+        if not emojis:
+            return f"Server emojis: no emojis match '{_clean_str(q)}'"
+
+    raw_limit = arguments.get("limit")
+    limit = min(raw_limit, 6) if isinstance(raw_limit, int) and raw_limit > 0 else 5
+
+    selected_tokens: list[str] = []
+    header = f"Server emojis ({len(emojis)} total):"
+    for e in emojis:
+        tag = f"<{'a' if e.animated else ''}:{e.name}:{e.id}>"
+        candidate = f"{header} {' '.join([*selected_tokens, tag])}"
+        if len(candidate) > 190 or len(selected_tokens) >= limit:
+            break
+        selected_tokens.append(tag)
+
+    if not selected_tokens and emojis:
+        first = emojis[0]
+        selected_tokens.append(f"<{'a' if first.animated else ''}:{first.name}:{first.id}>")
+
+    return f"Server emojis ({len(selected_tokens)} of {len(guild.emojis)}): {' '.join(selected_tokens)}"
 
 
 def build_tool_registry(
@@ -276,6 +389,20 @@ def build_tool_registry(
             description=_LIST_MEMBERS_DESCRIPTION,
             parameters=_LIST_MEMBERS_SCHEMA,
             handler=_make_list_members_handler(config.discord.max_members_listed),
+            announce=False,
+        )
+        registry["channel_info"] = ToolSpec(
+            name="channel_info",
+            description=_CHANNEL_INFO_DESCRIPTION,
+            parameters=_CHANNEL_INFO_SCHEMA,
+            handler=_channel_info_handler,
+            announce=False,
+        )
+        registry["server_emojis"] = ToolSpec(
+            name="server_emojis",
+            description=_SERVER_EMOJIS_DESCRIPTION,
+            parameters=_SERVER_EMOJIS_SCHEMA,
+            handler=_server_emojis_handler,
             announce=False,
         )
 
