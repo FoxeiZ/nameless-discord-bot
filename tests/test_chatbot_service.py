@@ -286,6 +286,13 @@ def test_shared_rules_forbid_emoji_spam(persona: str):
     assert "skull emoji" in prompt
 
 
+@pytest.mark.parametrize("persona", sorted(PERSONAS))
+def test_shared_rules_require_grounding_and_direct_answers(persona: str):
+    prompt = resolve_system_prompt(NamelessChatbotConfig(persona=persona), "huahua")
+    assert "Never invent fake plans" in prompt
+    assert "question directly" in prompt
+
+
 def test_custom_system_prompt_bypasses_preset_rules():
     service = ChatbotService(NamelessChatbotConfig(system_prompt="be {bot_name} exactly"))
     prompt = service._system_prompt("huahua")
