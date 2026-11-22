@@ -275,8 +275,8 @@ class NamelessChatbotApiConfig(NamelessBaseModel):
     temperature: float = 0.7
     max_tokens: int = 2048
     use_max_completion_tokens: bool = False
-    reasoning_effort: Literal["low", "medium", "high"] | None = None
-    enable_thinking: bool | None = None
+    reasoning_effort: Literal["low", "medium", "high", "none", ""] | None = ""
+    enable_thinking: bool = False
     extra_body: dict[str, object] = Field(default_factory=dict)
     request_timeout_seconds: float = Field(default=60.0, gt=0.0)
     retry: NamelessChatbotRetryConfig = Field(default_factory=NamelessChatbotRetryConfig)

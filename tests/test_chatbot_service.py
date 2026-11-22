@@ -1633,6 +1633,26 @@ async def test_request_injects_enable_thinking_into_extra_body():
 
 
 @pytest.mark.asyncio
+async def test_request_does_not_inject_thinking_when_disabled():
+    config = NamelessChatbotConfig(api=NamelessChatbotApiConfig(enable_thinking=False))
+    service = ChatbotService(config)
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        return_value=_text_response("hello"),
+    ) as mock_create:
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is not None
+    kwargs = mock_create.call_args.kwargs
+    assert "extra_body" not in kwargs
+    assert "reasoning_effort" not in kwargs
+    assert "max_tokens" in kwargs
+    assert "max_completion_tokens" not in kwargs
+
+
+@pytest.mark.asyncio
 async def test_length_guard_enforced_when_tools_disabled():
     config = NamelessChatbotConfig(
         pacing=NamelessChatbotPacingConfig(max_reply_chars=20),

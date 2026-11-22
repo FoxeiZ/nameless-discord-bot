@@ -144,7 +144,7 @@ system_prompt = """
 # :max_tokens | int: reply budget; a reasoning model spends tokens before emitting a tool call,
 #             so too low a value silently disables tool calls. 512 is the documented floor.
 # :use_max_completion_tokens | bool: send max_completion_tokens instead of max_tokens (required by o1/o3-mini)
-# :reasoning_effort | str: reasoning budget for reasoning models, one of low | medium | high
+# :reasoning_effort | str: reasoning budget for reasoning models, one of low | medium | high ("" or none disables)
 # :enable_thinking | bool: pass chat_template_kwargs.enable_thinking in extra_body (vLLM / Qwen / DeepSeek-R1)
 # :request_timeout_seconds | float: bound on one request to the provider. The SDK default is
 #             ten minutes, which outlives any chat reply, so a hung provider would leave the
@@ -156,8 +156,8 @@ model = "qwen-3.8-27b"
 temperature = 0.7
 max_tokens = 2048
 use_max_completion_tokens = false
-# reasoning_effort = "medium"
-# enable_thinking = true
+reasoning_effort = ""
+enable_thinking = false
 
 # :max_attempts | int: total attempts including the first; 1 disables retrying
 # :status_codes | list[int]: provider statuses worth retrying

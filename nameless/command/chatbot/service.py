@@ -312,9 +312,9 @@ class ChatbotService:
         Omitting ``tools`` entirely on the final round forces a text answer, which is
         how the loop ends rather than trusting the model to stop on its own.
         """
-        use_completion_tokens = self._config.api.use_max_completion_tokens or (
-            self._config.api.reasoning_effort is not None
-        )
+        effort = self._config.api.reasoning_effort
+        has_effort = effort not in (None, "", "none")
+        use_completion_tokens = self._config.api.use_max_completion_tokens or has_effort
         request_kwargs: dict[str, object] = {
             "model": self._model,
             "messages": messages,
@@ -327,19 +327,19 @@ class ChatbotService:
         else:
             request_kwargs["max_tokens"] = self._config.api.max_tokens
 
-        if self._config.api.reasoning_effort is not None:
-            request_kwargs["reasoning_effort"] = self._config.api.reasoning_effort
+        if has_effort:
+            request_kwargs["reasoning_effort"] = effort
 
         if with_tools and self._tools:
             request_kwargs["tools"] = [spec.to_openai() for spec in self._tools.values()]
 
         extra_body: dict[str, object] = dict(self._config.api.extra_body)
-        if self._config.api.enable_thinking is not None:
+        if self._config.api.enable_thinking:
             raw_kwargs = extra_body.get("chat_template_kwargs")
             chat_template_kwargs: dict[str, object] = (
                 dict(cast("dict[str, object]", raw_kwargs)) if isinstance(raw_kwargs, dict) else {}
             )
-            chat_template_kwargs["enable_thinking"] = self._config.api.enable_thinking
+            chat_template_kwargs["enable_thinking"] = True
             extra_body["chat_template_kwargs"] = chat_template_kwargs
 
         if extra_body:

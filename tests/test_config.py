@@ -176,8 +176,8 @@ def test_chatbot_max_tokens_default_covers_a_reasoning_tool_call() -> None:
 def test_chatbot_api_reasoning_defaults() -> None:
     cfg = NamelessConfig().chatbot.api
     assert cfg.use_max_completion_tokens is False
-    assert cfg.reasoning_effort is None
-    assert cfg.enable_thinking is None
+    assert cfg.reasoning_effort == ""
+    assert cfg.enable_thinking is False
     assert cfg.extra_body == {}
 
 
@@ -198,6 +198,11 @@ def test_chatbot_api_reasoning_valid_options() -> None:
     assert cfg.chatbot.api.reasoning_effort == "medium"
     assert cfg.chatbot.api.enable_thinking is True
     assert cfg.chatbot.api.extra_body == {"custom_param": 42}
+
+    # empty string and none represent disabled reasoning effort
+    for disabled in ("", "none", None):
+        cfg_disabled = NamelessConfig.model_validate({"chatbot": {"api": {"reasoning_effort": disabled}}})
+        assert cfg_disabled.chatbot.api.reasoning_effort == disabled
 
 
 def test_chatbot_api_reasoning_invalid_effort() -> None:
