@@ -265,7 +265,7 @@ class ChatbotService:
         """
         resolved = await self._resolve_content(turn["content"])
         if turn["role"] == "assistant":
-            return {"role": "assistant", "content": _flatten_text(resolved)}
+            return {"role": "assistant", "content": _sanitize_emojis(_flatten_text(resolved))}
         return {"role": "user", "content": resolved}
 
     async def _resolve_content(self, content: str | list[ContentPart]) -> list[ChatCompletionContentPartParam] | str:
@@ -417,7 +417,12 @@ class ChatbotService:
         if cleaned.upper().startswith("[SILENT]") or cleaned.upper().startswith("[PASS]"):
             logger.debug("Chatbot elected to remain silent")
             return None
-        return cleaned
+
+        sanitized = _sanitize_emojis(cleaned)
+        if not sanitized:
+            logger.debug("Chatbot reply was empty after emoji sanitization")
+            return None
+        return sanitized
 
     async def _run_tool_loop(
         self,
@@ -489,7 +494,10 @@ class ChatbotService:
         if not announcing:
             return None
         content = (message.content or "").strip()
-        return content or None
+        if not content:
+            return None
+        sanitized = _sanitize_emojis(content)
+        return sanitized or None
 
     async def _execute_tool_call(
         self,
@@ -723,6 +731,32 @@ def _strip_text_tool_call(text: str) -> str:
             stripped = stripped[:index].strip()
             break
     return stripped
+
+
+_SKULL_CLUSTER_RE = re.compile(r"\s*(?:[\U0001f480\u2620]\ufe0f?\s*)+")
+_PUNCTUATION_CHARS = ".,!?:;-—~"
+
+
+def _sanitize_emojis(text: str) -> str:
+    """Strip skull emoji spam and replace mid-sentence skulls with clean punctuation."""
+
+    def _sanitize_line(line: str) -> str:
+        def _replace_skull(match: re.Match[str]) -> str:
+            start, end = match.start(), match.end()
+            pre = line[:start].rstrip()
+            post = line[end:].lstrip()
+            if not pre or not post:
+                return ""
+            if pre[-1] in _PUNCTUATION_CHARS:
+                return " "
+            return " - "
+
+        res = _SKULL_CLUSTER_RE.sub(_replace_skull, line)
+        return res.strip()
+
+    lines = [_sanitize_line(line) for line in text.splitlines()]
+    res = "\n".join(lines).strip()
+    return re.sub(r"\n{3,}", "\n\n", res)
 
 
 def _parse_arguments(raw: str | None) -> dict[str, object] | None:

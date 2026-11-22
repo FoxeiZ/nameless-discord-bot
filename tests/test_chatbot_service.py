@@ -14,6 +14,7 @@ from nameless.command.chatbot.service import (
     _backoff_delay,
     _parse_duration,
     _retry_after_seconds,
+    _sanitize_emojis,
 )
 from nameless.command.chatbot.tools import ToolSpec, build_tool_registry
 from nameless.config import (
@@ -1078,6 +1079,59 @@ async def test_final_text_still_handles_the_silent_token():
     message.content = "[SILENT]"
 
     assert service._final_text(message, "stop") is None
+
+
+def test_sanitize_emojis_strips_trailing_skull():
+    assert _sanitize_emojis("feels like walking through soup \U0001f480") == "feels like walking through soup"
+    assert (
+        _sanitize_emojis("about 20.5\u00b0c, so just a sweaty room temperature situation \U0001f480")
+        == "about 20.5\u00b0c, so just a sweaty room temperature situation"
+    )
+    assert _sanitize_emojis("danger \u2620\ufe0f") == "danger"
+    assert _sanitize_emojis("danger \u2620") == "danger"
+
+
+def test_sanitize_emojis_replaces_mid_sentence_skull_with_separator():
+    assert _sanitize_emojis('plot twist, it\'s you \U0001f480 "foxeiz"') == 'plot twist, it\'s you - "foxeiz"'
+    assert _sanitize_emojis("roles at all \U0001f480 owner and roleless") == "roles at all - owner and roleless"
+
+
+def test_sanitize_emojis_respects_existing_punctuation():
+    assert _sanitize_emojis("wow! \U0001f480 cool") == "wow! cool"
+    assert _sanitize_emojis("came later.\U0001f480\nhatomoyo is fresh") == "came later.\nhatomoyo is fresh"
+
+
+def test_sanitize_emojis_preserves_legitimate_emojis():
+    assert _sanitize_emojis("nice to meet you! \u2728") == "nice to meet you! \u2728"
+    assert _sanitize_emojis("<:custom_emoji:123456789>") == "<:custom_emoji:123456789>"
+
+
+@pytest.mark.asyncio
+async def test_final_text_sanitizes_skull_emojis():
+    service = _service_with_tools(AsyncMock(return_value="RESULT"))
+    message = MagicMock()
+    message.content = "sweaty room temperature situation \U0001f480"
+
+    assert service._final_text(message, "stop") == "sweaty room temperature situation"
+
+
+@pytest.mark.asyncio
+async def test_final_text_suppresses_reply_when_only_skulls():
+    service = _service_with_tools(AsyncMock(return_value="RESULT"))
+    message = MagicMock()
+    message.content = "\U0001f480\U0001f480"
+
+    assert service._final_text(message, "stop") is None
+
+
+@pytest.mark.asyncio
+async def test_turn_param_sanitizes_assistant_skull_emojis():
+    service = ChatbotService()
+    turn: ChatTurn = {"role": "assistant", "content": "founding fossils \U0001f480"}
+
+    param = await service._turn_param(turn)
+    assert param.get("content") == "founding fossils"
+
 
 
 @pytest.mark.asyncio
