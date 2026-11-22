@@ -143,6 +143,9 @@ system_prompt = """
 # :temperature | float: sampling temperature
 # :max_tokens | int: reply budget; a reasoning model spends tokens before emitting a tool call,
 #             so too low a value silently disables tool calls. 512 is the documented floor.
+# :use_max_completion_tokens | bool: send max_completion_tokens instead of max_tokens (required by o1/o3-mini)
+# :reasoning_effort | str: reasoning budget for reasoning models, one of low | medium | high
+# :enable_thinking | bool: pass chat_template_kwargs.enable_thinking in extra_body (vLLM / Qwen / DeepSeek-R1)
 # :request_timeout_seconds | float: bound on one request to the provider. The SDK default is
 #             ten minutes, which outlives any chat reply, so a hung provider would leave the
 #             typing indicator spinning with no retry ever starting.
@@ -152,6 +155,9 @@ api_key = "${CHATBOT_API_KEY}"
 model = "qwen-3.8-27b"
 temperature = 0.7
 max_tokens = 2048
+use_max_completion_tokens = false
+# reasoning_effort = "medium"
+# enable_thinking = true
 
 # :max_attempts | int: total attempts including the first; 1 disables retrying
 # :status_codes | list[int]: provider statuses worth retrying
@@ -214,6 +220,7 @@ image_fetch_timeout = 10.0
 # :split_replies | bool: let the model send a few short lines and post each as its own message
 # :reply_debounce_seconds | float: quiet time before replying, so a burst gets one answer
 # :max_reply_messages | int: hard cap on messages per reply, counting the interim tool line
+# :max_reply_chars | int: soft cap on the final reply; over it the bot retries once, never truncates
 # :density_window_seconds | float: how far back to look when deciding the channel is crowded
 # :ping_when_crowded | bool: ping the addressed person when quoting in a crowded channel
 # :typing_extend_seconds | float: how much one typing event adds to the reply wait; 0 disables
@@ -223,6 +230,7 @@ image_fetch_timeout = 10.0
 split_replies = true
 reply_debounce_seconds = 4.0
 max_reply_messages = 3
+max_reply_chars = 600
 density_window_seconds = 60.0
 ping_when_crowded = false
 typing_extend_seconds = 8.0
@@ -232,14 +240,12 @@ typing_max_wait_seconds = 30.0
 # :enabled | bool: offer function-calling tools to the model; off leaves behaviour unchanged
 # :max_rounds | int: tool-call rounds allowed per reply before the loop forces a text answer
 # :timeout_seconds | float: hard deadline for one tool call
-# :max_reply_chars | int: soft cap on the final reply; over it the bot retries once, never truncates
 # :announce_tools | bool: master switch for the short in-voice line before a tool call; a tool can
 #             still opt out in code
 [chatbot.tools]
 enabled = false
 max_rounds = 3
 timeout_seconds = 10.0
-max_reply_chars = 600
 announce_tools = true
 
 # :provider_order | list[str]: search providers tried in order, each falls through to the next

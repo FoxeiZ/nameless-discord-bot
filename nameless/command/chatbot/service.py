@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping
 
     from openai.types.chat import (
+        ChatCompletion,
         ChatCompletionAssistantMessageParam,
         ChatCompletionContentPartParam,
         ChatCompletionMessage,
@@ -30,7 +31,6 @@ if TYPE_CHECKING:
         ChatCompletionToolMessageParam,
         ChatCompletionUserMessageParam,
     )
-    from openai.types.chat.completion_create_params import CompletionCreateParamsNonStreaming
 
     from nameless.command.chatbot.images import UrlRefresher
     from nameless.command.chatbot.models import ChatTurn, ContentPart
@@ -312,18 +312,41 @@ class ChatbotService:
         Omitting ``tools`` entirely on the final round forces a text answer, which is
         how the loop ends rather than trusting the model to stop on its own.
         """
-        params: CompletionCreateParamsNonStreaming = {
+        use_completion_tokens = self._config.api.use_max_completion_tokens or (
+            self._config.api.reasoning_effort is not None
+        )
+        request_kwargs: dict[str, object] = {
             "model": self._model,
             "messages": messages,
             "temperature": self._temperature,
-            "max_tokens": self._config.api.max_tokens,
             "frequency_penalty": self._config.repeat.frequency_penalty,
             "presence_penalty": self._config.repeat.presence_penalty,
         }
+        if use_completion_tokens:
+            request_kwargs["max_completion_tokens"] = self._config.api.max_tokens
+        else:
+            request_kwargs["max_tokens"] = self._config.api.max_tokens
+
+        if self._config.api.reasoning_effort is not None:
+            request_kwargs["reasoning_effort"] = self._config.api.reasoning_effort
+
         if with_tools and self._tools:
-            params["tools"] = [spec.to_openai() for spec in self._tools.values()]
+            request_kwargs["tools"] = [spec.to_openai() for spec in self._tools.values()]
+
+        extra_body: dict[str, object] = dict(self._config.api.extra_body)
+        if self._config.api.enable_thinking is not None:
+            raw_kwargs = extra_body.get("chat_template_kwargs")
+            chat_template_kwargs: dict[str, object] = (
+                dict(cast("dict[str, object]", raw_kwargs)) if isinstance(raw_kwargs, dict) else {}
+            )
+            chat_template_kwargs["enable_thinking"] = self._config.api.enable_thinking
+            extra_body["chat_template_kwargs"] = chat_template_kwargs
+
+        if extra_body:
+            request_kwargs["extra_body"] = extra_body
 
         attempts = self._retry.max_attempts
+        create_fn = cast("Callable[..., Awaitable[ChatCompletion]]", self._client.chat.completions.create)
         for attempt in range(attempts):
             logger.debug(
                 "Chatbot request to %s (attempt %d of %d, timeout %.1fs)",
@@ -333,7 +356,7 @@ class ChatbotService:
                 self._config.api.request_timeout_seconds,
             )
             try:
-                response = await self._client.chat.completions.create(**params)
+                response = await create_fn(**request_kwargs)
             except APIStatusError as exc:
                 delay = self._status_delay(exc, attempt) if exc.status_code in self._retry.status_codes else None
                 if delay is None or attempt + 1 >= attempts:
@@ -532,16 +555,9 @@ class ChatbotService:
         return self._final_text(message, finish)
 
     async def _guard_length(self, text: str, messages: list[ChatCompletionMessageParam]) -> str:
-        """Retry a too-long reply once, then accept it. Never truncate.
-
-        Only enforced when tools are enabled, so disabling the feature restores the
-        previous behaviour exactly.
-        """
-        if not self._config.tools.enabled:
-            return text
-
-        limit = self._config.tools.max_reply_chars
-        if len(text) <= limit:
+        """Retry a too-long reply once, then accept it. Never truncate."""
+        limit = self._config.pacing.max_reply_chars
+        if limit <= 0 or len(text) <= limit:
             return text
 
         logger.debug("Chatbot reply was %d chars, over the %d cap; retrying once", len(text), limit)

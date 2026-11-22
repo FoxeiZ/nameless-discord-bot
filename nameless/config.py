@@ -5,7 +5,7 @@ import os
 import re
 import tomllib
 from pathlib import Path
-from typing import Any, Self
+from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -274,6 +274,10 @@ class NamelessChatbotApiConfig(NamelessBaseModel):
     model: str = ""
     temperature: float = 0.7
     max_tokens: int = 2048
+    use_max_completion_tokens: bool = False
+    reasoning_effort: Literal["low", "medium", "high"] | None = None
+    enable_thinking: bool | None = None
+    extra_body: dict[str, object] = Field(default_factory=dict)
     request_timeout_seconds: float = Field(default=60.0, gt=0.0)
     retry: NamelessChatbotRetryConfig = Field(default_factory=NamelessChatbotRetryConfig)
 
@@ -340,6 +344,7 @@ class NamelessChatbotPacingConfig(NamelessBaseModel):
     split_replies: bool = True
     reply_debounce_seconds: float = Field(default=4.0, ge=0.0)
     max_reply_messages: int = Field(default=3, ge=1)
+    max_reply_chars: int = Field(default=600, ge=0)
     density_window_seconds: float = Field(default=60.0, gt=0.0)
     ping_when_crowded: bool = False
     typing_extend_seconds: float = Field(default=8.0, ge=0.0)
@@ -372,12 +377,11 @@ class NamelessChatbotToolsDiscordConfig(NamelessBaseModel):
 
 
 class NamelessChatbotToolsConfig(NamelessBaseModel):
-    """Function-calling tools, the bounded loop, and the reply-length guard."""
+    """Function-calling tools and the bounded loop."""
 
     enabled: bool = False
     max_rounds: int = Field(default=3, ge=1, le=10)
     timeout_seconds: float = 10.0
-    max_reply_chars: int = Field(default=600, ge=1)
     announce_tools: bool = True
     search: NamelessChatbotToolsSearchConfig = Field(default_factory=NamelessChatbotToolsSearchConfig)
     discord: NamelessChatbotToolsDiscordConfig = Field(default_factory=NamelessChatbotToolsDiscordConfig)

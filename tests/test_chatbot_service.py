@@ -576,13 +576,13 @@ def _service_with_tools(
     timeout_seconds: float = 10.0,
 ) -> ChatbotService:
     config = NamelessChatbotConfig(
+        pacing=NamelessChatbotPacingConfig(max_reply_chars=max_reply_chars),
         tools=NamelessChatbotToolsConfig(
             enabled=True,
             max_rounds=max_rounds,
-            max_reply_chars=max_reply_chars,
             announce_tools=announce_tools,
             timeout_seconds=timeout_seconds,
-        )
+        ),
     )
     service = ChatbotService(config)
     service._tools = {
@@ -781,8 +781,9 @@ async def test_length_guard_accepts_a_still_long_second_reply():
 
 
 @pytest.mark.asyncio
-async def test_length_guard_is_inert_when_tools_are_disabled():
-    service = ChatbotService(NamelessChatbotConfig())
+async def test_length_guard_is_inert_when_max_reply_chars_is_zero():
+    config = NamelessChatbotConfig(pacing=NamelessChatbotPacingConfig(max_reply_chars=0))
+    service = ChatbotService(config)
 
     with patch.object(
         service._client.chat.completions,
@@ -1547,3 +1548,109 @@ async def test_the_last_attempt_failure_is_logged():
     assert reply is None
     messages = [call.args[0] % call.args[1:] for call in mock_logger.warning.call_args_list if call.args]
     assert any("giving up" in message.lower() for message in messages), messages
+
+
+@pytest.mark.asyncio
+async def test_request_uses_max_tokens_by_default():
+    service = ChatbotService(NamelessChatbotConfig())
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        return_value=_text_response("hello"),
+    ) as mock_create:
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is not None
+    kwargs = mock_create.call_args.kwargs
+    assert kwargs.get("max_tokens") == 2048
+    assert "max_completion_tokens" not in kwargs
+    assert "reasoning_effort" not in kwargs
+    assert "extra_body" not in kwargs
+
+
+@pytest.mark.asyncio
+async def test_request_uses_max_completion_tokens_when_flag_enabled():
+    config = NamelessChatbotConfig(api=NamelessChatbotApiConfig(use_max_completion_tokens=True, max_tokens=1500))
+    service = ChatbotService(config)
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        return_value=_text_response("hello"),
+    ) as mock_create:
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is not None
+    kwargs = mock_create.call_args.kwargs
+    assert kwargs.get("max_completion_tokens") == 1500
+    assert "max_tokens" not in kwargs
+
+
+@pytest.mark.asyncio
+async def test_request_uses_max_completion_tokens_and_reasoning_effort():
+    config = NamelessChatbotConfig(api=NamelessChatbotApiConfig(reasoning_effort="high", max_tokens=4096))
+    service = ChatbotService(config)
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        return_value=_text_response("hello"),
+    ) as mock_create:
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is not None
+    kwargs = mock_create.call_args.kwargs
+    assert kwargs.get("max_completion_tokens") == 4096
+    assert kwargs.get("reasoning_effort") == "high"
+    assert kwargs.get("temperature") == 0.7
+    assert "max_tokens" not in kwargs
+
+
+@pytest.mark.asyncio
+async def test_request_injects_enable_thinking_into_extra_body():
+    config = NamelessChatbotConfig(
+        api=NamelessChatbotApiConfig(
+            enable_thinking=True,
+            extra_body={"custom_option": 123},
+        )
+    )
+    service = ChatbotService(config)
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        return_value=_text_response("hello"),
+    ) as mock_create:
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is not None
+    kwargs = mock_create.call_args.kwargs
+    assert kwargs.get("extra_body") == {
+        "custom_option": 123,
+        "chat_template_kwargs": {"enable_thinking": True},
+    }
+
+
+@pytest.mark.asyncio
+async def test_length_guard_enforced_when_tools_disabled():
+    config = NamelessChatbotConfig(
+        pacing=NamelessChatbotPacingConfig(max_reply_chars=20),
+        tools=NamelessChatbotToolsConfig(enabled=False),
+    )
+    service = ChatbotService(config)
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=[
+            _text_response("x" * 100),
+            _text_response("short now"),
+        ],
+    ) as mock_create:
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is not None
+    assert reply.text == "short now"
+    assert mock_create.await_count == 2
+

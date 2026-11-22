@@ -103,7 +103,6 @@ def test_tools_config_defaults():
     assert cfg.enabled is False
     assert cfg.max_rounds == 3
     assert cfg.timeout_seconds == 10.0
-    assert cfg.max_reply_chars == 600
     assert cfg.announce_tools is True
     assert cfg.discord.enabled is False
     assert cfg.discord.max_members_listed == 10
