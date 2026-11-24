@@ -13,6 +13,7 @@ import pomice
 from discord import app_commands
 from discord.ext import commands
 
+from nameless.command.music.node import ResumableNode
 from nameless.config import LavalinkNode
 from nameless.custom.ui import NamelessPaginatedView
 
@@ -148,7 +149,8 @@ class MusicCommands(commands.GroupCog, name="music"):
             pending_nodes.clear()
 
             for try_node in nodes_to_retry:
-                node = pomice.Node(
+                resume_key = f"nameless-{try_node.identifier}" if music_config.resume_timeout > 0 else None
+                node = ResumableNode(
                     pool=pomice.NodePool,
                     bot=self.bot,
                     host=try_node.host,
@@ -156,9 +158,7 @@ class MusicCommands(commands.GroupCog, name="music"):
                     password=try_node.password,
                     identifier=try_node.identifier,
                     secure=try_node.secure,
-                    # pomice._configure_resuming returns early without resume_key, making resume_timeout inert;
-                    # pomice 2.11.1 reconnects without sending Session-Id, so cross-restart resume stays out of scope
-                    resume_key=f"nameless-{try_node.identifier}",
+                    resume_key=resume_key,
                     resume_timeout=music_config.resume_timeout,
                     spotify_client_id=spotify_client_id,
                     spotify_client_secret=spotify_client_secret,

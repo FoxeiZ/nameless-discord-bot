@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections import deque
 from dataclasses import dataclass
@@ -10,9 +11,12 @@ import discord
 import pomice
 import pytest
 from nameless.command.music import MusicCommands
+from nameless.command.music.node import ResumableNode
 from nameless.command.music.player.custom_player import CustomPlayer, CustomQueue
 from nameless.config import LavalinkNode, NamelessConfig
 from pomice.utils import LavalinkVersion
+from websockets import exceptions as ws_exceptions
+from websockets.frames import Close
 
 
 @dataclass
@@ -127,12 +131,151 @@ async def test_connect_nodes_passes_resume_key_and_timeout() -> None:
         async def connect(self) -> FakeNode:
             return self
 
-    with patch("pomice.Node", side_effect=FakeNode):
+    with patch("nameless.command.music.ResumableNode", side_effect=FakeNode):
         await cog.connect_nodes(max_retries=0)
 
     assert len(captured_kwargs) == 1
     assert captured_kwargs[0]["resume_key"] == "nameless-primary"
     assert captured_kwargs[0]["resume_timeout"] == 120
+
+    config.music.resume_timeout = 0
+    captured_kwargs.clear()
+    with patch("nameless.command.music.ResumableNode", side_effect=FakeNode):
+        await cog.connect_nodes(max_retries=0)
+
+    assert len(captured_kwargs) == 1
+    assert captured_kwargs[0]["resume_key"] is None
+    assert captured_kwargs[0]["resume_timeout"] == 0
+
+
+@pytest.mark.asyncio
+async def test_resumable_node_sends_session_id_on_v4_reconnect_and_restores_headers() -> None:
+    bot = _make_bot()
+    bot.user = MagicMock(id=987654)
+    node = ResumableNode(
+        pool=pomice.NodePool,
+        bot=bot,
+        host="127.0.0.1",
+        port=2333,
+        password="secret",
+        identifier="reconnect-test",
+        resume_key="nameless-reconnect-test",
+        resume_timeout=60,
+    )
+    node._version = LavalinkVersion(4, 0, 0)
+    node._session_id = "session-abc"
+    node._session = MagicMock()
+    node._task = MagicMock()
+
+    seen_headers: list[dict[str, str]] = []
+
+    async def fake_ws_connect(_uri: str, *, extra_headers: dict[str, str], ping_interval: int) -> MagicMock:
+        seen_headers.append(dict(extra_headers))
+        return MagicMock()
+
+    with patch("pomice.pool.client.connect", side_effect=fake_ws_connect):
+        await node.connect(reconnect=True)
+
+    assert len(seen_headers) == 1
+    assert seen_headers[0]["Session-Id"] == "session-abc"
+    assert "Session-Id" not in node._headers
+
+    # disabling resume_timeout omits Session-Id even on reconnect
+    node._resume_timeout = 0
+    seen_headers.clear()
+    with patch("pomice.pool.client.connect", side_effect=fake_ws_connect):
+        await node.connect(reconnect=True)
+
+    assert len(seen_headers) == 1
+    assert "Session-Id" not in seen_headers[0]
+
+
+@pytest.mark.asyncio
+async def test_resumable_node_listen_preserves_players_on_resumable_disconnect() -> None:
+    bot = _make_bot()
+    bot.user = MagicMock(id=987654)
+    loop = asyncio.get_running_loop()
+    node = ResumableNode(
+        pool=pomice.NodePool,
+        bot=bot,
+        host="127.0.0.1",
+        port=2333,
+        password="secret",
+        identifier="listen-test",
+        resume_key="nameless-listen-test",
+        resume_timeout=60,
+        loop=loop,
+    )
+    node._version = LavalinkVersion(4, 0, 0)
+    node._session_id = "session-keep"
+    node._available = True
+
+    player = MagicMock()
+    player.destroy = AsyncMock()
+    node._players[111] = player
+
+    ws_closed = ws_exceptions.ConnectionClosed(Close(1006, "dropped"), None)
+    mock_ws = MagicMock()
+    mock_ws.recv = AsyncMock(side_effect=[ws_closed, asyncio.CancelledError()])
+    mock_ws.close = AsyncMock()
+    node._websocket = mock_ws
+
+    connected_state = False
+
+    async def fake_connect(*, reconnect: bool = False) -> pomice.Node:
+        nonlocal connected_state
+        assert reconnect is True
+        connected_state = True
+        return node
+
+    with (
+        patch.object(ResumableNode, "is_connected", new=property(lambda _self: connected_state)),
+        patch.object(node, "connect", side_effect=fake_connect) as mock_reconnect,
+        patch("nameless.command.music.node.asyncio.sleep", new=AsyncMock()),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await node._listen()
+
+    await asyncio.sleep(0)
+    mock_reconnect.assert_awaited_once_with(reconnect=True)
+    player.destroy.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_resumable_node_handle_ready_refreshes_on_resume_and_cleans_up_on_fresh_session() -> None:
+    bot = _make_bot()
+    bot.user = MagicMock(id=987654)
+    loop = asyncio.get_running_loop()
+    node = ResumableNode(
+        pool=pomice.NodePool,
+        bot=bot,
+        host="127.0.0.1",
+        port=2333,
+        password="secret",
+        identifier="ready-test",
+        resume_key="nameless-ready-test",
+        resume_timeout=60,
+        loop=loop,
+    )
+    node._version = LavalinkVersion(4, 0, 0)
+    node._session_id = "session-old"
+
+    player = MagicMock()
+    player._refresh_endpoint_uri = AsyncMock()
+    player.destroy = AsyncMock()
+    node._players[222] = player
+
+    with patch.object(node, "_configure_resuming", new=AsyncMock()):
+        await node._handle_ws_msg({"op": "ready", "resumed": True, "sessionId": "session-old"})
+
+    player._refresh_endpoint_uri.assert_awaited_once_with("session-old")
+    player.destroy.assert_not_awaited()
+
+    with patch.object(node, "_configure_resuming", new=AsyncMock()):
+        await node._handle_ws_msg({"op": "ready", "resumed": False, "sessionId": "session-new"})
+        await asyncio.sleep(0)
+
+    player.destroy.assert_awaited_once()
 
 
 @pytest.mark.asyncio
