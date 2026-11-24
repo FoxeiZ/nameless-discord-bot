@@ -6,6 +6,8 @@ import discord
 import pomice
 from discord.ui import Button, View
 
+from nameless.command.music.ui.options import PlayerOptionsMenuView
+
 if TYPE_CHECKING:
     from ..player import CustomPlayer
 
@@ -98,15 +100,15 @@ class MusicControlView(View):
         self.player.queue.shuffle()
         await interaction.followup.send("🔀 Queue shuffled", ephemeral=True)
 
-    # @discord.ui.button(label="Options", emoji="⚙️", style=discord.ButtonStyle.secondary, custom_id="options", row=1)
-    # async def show_options(self, interaction: discord.Interaction, _: Button[Self]):
-    #     menu_view = PlayerOptionsMenuView(self.player)
-    #     embed = discord.Embed(
-    #         title="⚙️ Player Options",
-    #         description="Choose an option below to configure the player.",
-    #         color=discord.Color.blue(),
-    #     )
-    #     await interaction.response.send_message(embed=embed, view=menu_view, ephemeral=True)
+    @discord.ui.button(label="Options", emoji="⚙️", style=discord.ButtonStyle.secondary, custom_id="options", row=1)
+    async def show_options(self, interaction: discord.Interaction, _: Button[Self]):
+        menu_view = PlayerOptionsMenuView(self.player)
+        embed = discord.Embed(
+            title="⚙️ Player Options",
+            description="Choose an option below to configure the player.",
+            color=discord.Color.blue(),
+        )
+        await interaction.response.send_message(embed=embed, view=menu_view, ephemeral=True)
 
     @discord.ui.button(
         label="Refresh Auto-Queue",

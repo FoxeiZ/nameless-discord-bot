@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 import pytest
 from nameless.command.chatbot.cog import ChatbotCog
 from nameless.command.music import MusicCommands
+from nameless.command.music import setup as music_setup
 from nameless.command.music.service import LavalinkService
 from nameless.command.music_downloader import MusicDownloaderCommand
 from nameless.config import (
@@ -23,6 +26,9 @@ from nameless.config import (
     NamelessToggleConfig,
 )
 from nameless.nameless import Nameless
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def _create_mock_bot(config: NamelessConfig | None = None) -> MagicMock:
@@ -85,38 +91,65 @@ async def test_register_commands_loads_jishaku_in_dev_mode() -> None:
 @pytest.mark.asyncio
 async def test_lavalink_service_lifecycle() -> None:
     settings = LavalinkHostSettings(auto_start=True, auto_update=False)
-    cfg = NamelessConfig(lavalink_host_settings=settings)
+    cfg = NamelessConfig(music=NamelessMusicConfig(host_settings=settings))
     bot = _create_mock_bot(cfg)
 
-    with (
-        patch("nameless.command.music.player.lavalink.main", new_callable=AsyncMock) as mock_main,
-        patch("nameless.command.music.player.lavalink.stop", new_callable=AsyncMock) as mock_stop,
-    ):
-        service = LavalinkService(bot, settings)
-        assert not service.is_running
+    service = LavalinkService(bot, settings)
+    assert not service.is_running
 
+    async def fake_start_process() -> None:
+        await service._stop_event.wait()
+
+    with (
+        patch.object(service, "_ensure_config", new_callable=AsyncMock) as mock_config,
+        patch.object(service, "_ensure_jar", new_callable=AsyncMock) as mock_jar,
+        patch.object(service, "_check_plugin_version", new_callable=AsyncMock) as mock_plugin,
+        patch.object(service, "_start_process", side_effect=fake_start_process) as mock_process,
+    ):
         task = service.start_background()
         assert task is not None
         await asyncio.sleep(0.01)
 
-        mock_main.assert_awaited_once_with(bot.loop, False)
+        mock_config.assert_awaited_once()
+        mock_jar.assert_awaited_once()
+        mock_plugin.assert_awaited_once_with(False)
+        mock_process.assert_awaited_once()
         assert service.is_running
 
         await service.stop()
-        mock_stop.assert_awaited_once()
         assert not service.is_running
+        assert task.done()
 
 
 @pytest.mark.asyncio
 async def test_lavalink_service_noop_when_autostart_disabled() -> None:
     settings = LavalinkHostSettings(auto_start=False)
-    cfg = NamelessConfig(lavalink_host_settings=settings)
+    cfg = NamelessConfig(music=NamelessMusicConfig(host_settings=settings))
     bot = _create_mock_bot(cfg)
 
     service = LavalinkService(bot, settings)
     task = service.start_background()
     assert task is None
     assert not service.is_running
+
+
+@pytest.mark.asyncio
+async def test_lavalink_service_stopped_on_bot_close() -> None:
+    cfg = NamelessConfig()
+    bot = _create_mock_bot(cfg)
+    mock_service = MagicMock(spec=LavalinkService)
+    mock_service.stop = AsyncMock()
+    mock_cog = MagicMock(spec=MusicCommands)
+    mock_cog.lavalink_service = mock_service
+    bot.get_cog.return_value = mock_cog
+
+    with (
+        patch("nameless.nameless.db.dispose", new_callable=AsyncMock),
+        patch("discord.ext.commands.Bot.close", new_callable=AsyncMock),
+    ):
+        await Nameless.close(bot)
+
+    mock_service.stop.assert_awaited_once()
 
 
 def test_chatbot_cog_dependency_injection() -> None:
@@ -157,4 +190,53 @@ async def test_music_cog_uses_injected_lavalink_service() -> None:
     with patch.object(MusicCommands, "connect_nodes", new_callable=AsyncMock):
         cog = MusicCommands(bot, lavalink_service=mock_service)
         assert cog.lavalink_service is mock_service
-        assert cog._lavalink_nodes == list(cfg.lavalinks)
+        assert cog._lavalink_nodes == list(cfg.music.nodes)
+
+
+@pytest.mark.asyncio
+async def test_music_setup_forwards_default_autostart_node() -> None:
+    settings = LavalinkHostSettings(auto_start=True)
+    cfg = NamelessConfig(music=NamelessMusicConfig(host_settings=settings, nodes=[]))
+    bot = _create_mock_bot(cfg)
+
+    with (
+        patch.object(LavalinkService, "start_background", return_value=None) as mock_start,
+        patch.object(MusicCommands, "connect_nodes", new_callable=AsyncMock),
+    ):
+        await music_setup(bot)
+
+    mock_start.assert_called_once()
+    added_cog = bot.add_cog.call_args.args[0]
+    assert isinstance(added_cog, MusicCommands)
+    assert len(added_cog._lavalink_nodes) == 1
+    assert added_cog._lavalink_nodes[0].identifier == "default-node"
+
+
+@pytest.mark.asyncio
+async def test_lavalink_service_stop_is_idempotent() -> None:
+    cfg = NamelessConfig(music=NamelessMusicConfig(host_settings=LavalinkHostSettings(auto_start=False)))
+    bot = _create_mock_bot(cfg)
+    service = LavalinkService(bot)
+
+    await service.stop()
+    await service.stop()
+    assert not service.is_running
+
+
+@pytest.mark.asyncio
+async def test_lavalink_service_plugin_check_survives_network_error(tmp_path: Path) -> None:
+    cfg = NamelessConfig()
+    bot = _create_mock_bot(cfg)
+    service = LavalinkService(bot)
+
+    config_file = tmp_path / "application.yml"
+    config_file.write_text('plugins: ["dev.lavalink.youtube:youtube-plugin:1.13.0"]', encoding="utf-8")
+
+    with (
+        patch("nameless.command.music.service.LAVALINK_CONFIG", config_file),
+        patch("nameless.command.music.service.CWD", tmp_path),
+        patch("aiohttp.ClientSession.get", side_effect=aiohttp.ClientError("offline")),
+    ):
+        result = await service._check_plugin_version(auto_update=False)
+
+    assert result is True

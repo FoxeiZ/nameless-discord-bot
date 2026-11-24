@@ -6,6 +6,7 @@ from .repositories import (
     ChatbotSettingsRepository,
     ChatbotUserPrivacyRepository,
     GuildRepository,
+    PlayerSettingsRepository,
     UserRepository,
 )
 
@@ -14,6 +15,7 @@ __all__ = [
     "ChatbotSettingsRepository",
     "ChatbotUserPrivacyRepository",
     "GuildRepository",
+    "PlayerSettingsRepository",
     "UserRepository",
     "dispose",
     "get_session_context",

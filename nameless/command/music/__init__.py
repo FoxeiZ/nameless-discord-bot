@@ -5,7 +5,7 @@ import contextlib
 import io
 import logging
 import random
-from typing import TYPE_CHECKING, cast, final, override
+from typing import TYPE_CHECKING, Literal, cast, final, override
 
 import aiohttp.client_exceptions
 import discord
@@ -26,6 +26,7 @@ from .exceptions import (
     NoTracksFoundError,
     TrackNotSeekableError,
 )
+from .player import CustomPlayer
 from .player_manager import PlayerManager
 from .service import LavalinkService
 from .ui.embeds import (
@@ -45,9 +46,9 @@ from .ui.track_selector import TrackSelector
 from .ui.vote_skip import VoteSkipView
 
 if TYPE_CHECKING:
-    from nameless.nameless import Nameless
+    from collections.abc import Sequence
 
-    from .player import CustomPlayer
+    from nameless.nameless import Nameless
 
 
 __all__ = ["MusicCommands"]
@@ -57,6 +58,30 @@ SOURCE_MAPPING = {
     "soundcloud": pomice.SearchType.scsearch,
     "ytmusic": pomice.SearchType.ytmsearch,
 }
+
+
+def _describe_resolved_source(
+    results: list[pomice.Track] | pomice.Playlist | None,
+    requested_source: str,
+) -> str:
+    """Return a concise source label for logging resolved track or playlist results."""
+    first_track: pomice.Track | None = None
+    if isinstance(results, pomice.Playlist):
+        if results.tracks:
+            first_track = results.tracks[0]
+        else:
+            return results.playlist_type.value
+    elif results:
+        first_track = results[0]
+
+    if first_track is None:
+        return requested_source
+
+    track_info = cast("dict[str, object]", first_track.info)
+    source_name = track_info.get("sourceName")
+    if isinstance(source_name, str) and source_name:
+        return source_name
+    return first_track.track_type.value
 
 
 @final
@@ -79,7 +104,12 @@ class MusicCommands(commands.GroupCog, name="music"):
         _connect_task: asyncio.Task[None] | None
         _lavalink_nodes: list[LavalinkNode]
 
-    def __init__(self, bot: Nameless, lavalink_service: LavalinkService | None = None):
+    def __init__(
+        self,
+        bot: Nameless,
+        lavalink_service: LavalinkService | None = None,
+        nodes: Sequence[LavalinkNode] | None = None,
+    ):
         self.bot = bot
         self.lavalink_service = lavalink_service
 
@@ -88,7 +118,7 @@ class MusicCommands(commands.GroupCog, name="music"):
         self.cache = TrackCache()
 
         self.node_pool = pomice.NodePool()
-        self._lavalink_nodes = list(bot.config.lavalinks)
+        self._lavalink_nodes = list(nodes) if nodes is not None else list(bot.config.music.nodes)
         self._connect_task = self.bot.loop.create_task(self.connect_nodes())
 
     async def connect_nodes(self, max_retries: int = 5, retry_delay: int = 5) -> None:
@@ -97,6 +127,13 @@ class MusicCommands(commands.GroupCog, name="music"):
         logging.info("Discord ready. Connecting to Lavalink nodes...")
 
         pending_nodes = self._lavalink_nodes.copy()
+        music_config = self.bot.config.music
+        spotify_client_id = music_config.spotify_client_id or None
+        spotify_client_secret = music_config.spotify_client_secret or None
+        if bool(spotify_client_id) != bool(spotify_client_secret):
+            logging.warning(
+                "Spotify client credentials are only partially configured; Spotify URL resolution remains disabled"
+            )
 
         for retry_attempt in range(max_retries + 1):
             if not pending_nodes:
@@ -119,6 +156,13 @@ class MusicCommands(commands.GroupCog, name="music"):
                     password=try_node.password,
                     identifier=try_node.identifier,
                     secure=try_node.secure,
+                    # pomice._configure_resuming returns early without resume_key, making resume_timeout inert;
+                    # pomice 2.11.1 reconnects without sending Session-Id, so cross-restart resume stays out of scope
+                    resume_key=f"nameless-{try_node.identifier}",
+                    resume_timeout=music_config.resume_timeout,
+                    spotify_client_id=spotify_client_id,
+                    spotify_client_secret=spotify_client_secret,
+                    apple_music=music_config.apple_music,
                     fallback=True,
                 )
                 try:
@@ -207,6 +251,87 @@ class MusicCommands(commands.GroupCog, name="music"):
             embed = create_error_embed("Playback Error", f"An error occurred: {cause}")
             await player.send_to_trigger_channel(embed=embed, make_controller=False)
 
+    async def _destroy_player_safely(self, player: CustomPlayer) -> None:
+        player.cancel_disconnect_timer()
+        with contextlib.suppress(KeyError):
+            await player.destroy()
+
+    @commands.Cog.listener()
+    async def on_pomice_websocket_closed(self, payload: pomice.WebSocketClosedPayload) -> None:
+        guild = payload.guild
+        if guild is None:
+            logging.warning(
+                "Voice websocket closed for unknown guild (code=%s, by_remote=%s)",
+                payload.code,
+                payload.by_remote,
+            )
+            return
+
+        player = await self.player_manager.get_player_by_guild_id(guild.id)
+
+        if payload.code == 4014:
+            logging.info(
+                "Voice websocket disconnected in guild %s (code=4014, by_remote=%s)",
+                guild.id,
+                payload.by_remote,
+            )
+            if player is not None:
+                await self._destroy_player_safely(player)
+                embed = create_info_embed("Disconnected", "Voice connection was closed.")
+                await player.send_to_trigger_channel(embed=embed, make_controller=False)
+            return
+
+        if payload.code in (4006, 4015):
+            reason_label = "Voice session expired" if payload.code == 4006 else "Voice server crashed"
+            logging.warning(
+                "%s in guild %s (code=%s, by_remote=%s); attempting recovery",
+                reason_label,
+                guild.id,
+                payload.code,
+                payload.by_remote,
+            )
+            if player is None:
+                return
+
+            voice_channel = player.channel
+            has_active_playback = player.current is not None or not player.queue.is_empty
+            if not isinstance(voice_channel, (discord.VoiceChannel, discord.StageChannel)) or not has_active_playback:
+                await self._destroy_player_safely(player)
+                embed = create_info_embed("Voice Connection Lost", f"{reason_label}; playback stopped.")
+                await player.send_to_trigger_channel(embed=embed, make_controller=False)
+                return
+
+            auto_pause_enabled = player.is_auto_pause_enabled
+            try:
+                await self.player_manager.create_snapshot(player)
+                await self._destroy_player_safely(player)
+                reconnected = await voice_channel.connect(self_deaf=True, cls=CustomPlayer)
+                reconnected_player = cast("CustomPlayer", guild.voice_client or reconnected)
+                reconnected_player.set_auto_pause(auto_pause_enabled)
+                await self.player_manager.restore_snapshot(reconnected_player)
+                logging.info("Recovered voice session in guild %s after close code %s", guild.id, payload.code)
+            except Exception as exc:
+                logging.error(
+                    "Failed to recover voice session in guild %s after close code %s: %s",
+                    guild.id,
+                    payload.code,
+                    exc,
+                    exc_info=True,
+                )
+                embed = create_error_embed(
+                    "Voice Connection Lost",
+                    f"{reason_label} and automatic reconnection failed.",
+                )
+                await player.send_to_trigger_channel(embed=embed, make_controller=False)
+            return
+
+        logging.warning(
+            "Unhandled voice websocket close in guild %s (code=%s, by_remote=%s)",
+            guild.id,
+            payload.code,
+            payload.by_remote,
+        )
+
     @commands.Cog.listener()
     async def on_voice_state_update(
         self,
@@ -275,6 +400,17 @@ class MusicCommands(commands.GroupCog, name="music"):
 
         search_type = SOURCE_MAPPING.get(source, pomice.SearchType.ytsearch)
         results = await player.get_tracks(query, search_type=search_type)
+
+        if results:
+            resolved_source = _describe_resolved_source(results, source)
+            result_count = len(results.tracks) if isinstance(results, pomice.Playlist) else len(results)
+            logging.info(
+                "Resolved %d track(s) in guild %s via source '%s' (requested='%s')",
+                result_count,
+                player.guild.id if player.guild else "Unknown",
+                resolved_source,
+                source,
+            )
 
         if isinstance(results, list):
             self.cache.set(query, source, results)
@@ -515,6 +651,22 @@ class MusicCommands(commands.GroupCog, name="music"):
 
     @commands.hybrid_command()
     @app_commands.guild_only()
+    async def stop(self, ctx: commands.Context[Nameless]) -> None:
+        player = await self.player_manager.get_or_create_player(ctx)
+
+        await player.stop()
+        player.queue.clear()
+
+        embed = create_success_embed("Stopped", "Playback stopped and queue cleared")
+        await ctx.send(embed=embed)
+
+    @commands.hybrid_group(name="filter", with_app_command=True)
+    async def filter(self, ctx: commands.Context[Nameless]):
+        if ctx.invoked_subcommand is None:
+            await ctx.send_help(ctx.command)
+
+    @filter.command(name="speed")
+    @app_commands.guild_only()
     @app_commands.describe(speed="Playback speed (0.5 - 2.0)")
     async def speed(self, ctx: commands.Context[Nameless], speed: float) -> None:
         if not 0.5 <= speed <= 2.0:
@@ -527,11 +679,6 @@ class MusicCommands(commands.GroupCog, name="music"):
         embed = create_success_embed("Speed Changed", f"Playback speed set to **{speed}x**")
         await ctx.send(embed=embed)
 
-    @commands.hybrid_group(name="filter", with_app_command=True)
-    async def filter(self, ctx: commands.Context[Nameless]):
-        if ctx.invoked_subcommand is None:
-            await ctx.send_help(ctx.command)
-
     @filter.command()
     @app_commands.guild_only()
     async def equalizer(self, ctx: commands.Context[Nameless]) -> None:
@@ -539,17 +686,152 @@ class MusicCommands(commands.GroupCog, name="music"):
 
         embed = create_eq_preview_embed(player)
         view = EQSettingsView(player)
-        await ctx.send(embed=embed, view=view)
+        msg = await ctx.send(embed=embed, view=view)
+        view.message = msg
 
-    @filter.command()
+    @filter.command(name="reset")
     @app_commands.guild_only()
-    async def stop(self, ctx: commands.Context[Nameless]) -> None:
+    async def reset(self, ctx: commands.Context[Nameless]) -> None:
         player = await self.player_manager.get_or_create_player(ctx)
+        await player.reset_all_filters()
+        embed = create_success_embed("Filters Reset", "All active audio filters have been cleared")
+        await ctx.send(embed=embed)
 
-        await player.stop()
-        player.queue.clear()
+    @filter.command(name="preset")
+    @app_commands.guild_only()
+    @app_commands.describe(preset="The audio filter preset to apply")
+    async def preset(
+        self,
+        ctx: commands.Context[Nameless],
+        preset: Literal["bassboost", "nightcore", "vaporwave", "lofi", "8d", "metal", "piano", "flat"],
+    ) -> None:
+        player = await self.player_manager.get_or_create_player(ctx)
+        applied = await player.apply_preset(preset)
+        embed = create_success_embed(
+            "Preset Applied",
+            f"Filter preset **{applied.name}** applied: {applied.description}",
+        )
+        await ctx.send(embed=embed)
 
-        embed = create_success_embed("Stopped", "Playback stopped and queue cleared")
+    @filter.command(name="rotation")
+    @app_commands.guild_only()
+    @app_commands.describe(hertz="Rotation frequency in Hz (default 0.2 for 8D audio, 0 to disable)")
+    async def rotation(self, ctx: commands.Context[Nameless], hertz: float = 0.2) -> None:
+        player = await self.player_manager.get_or_create_player(ctx)
+        await player.set_rotation(hertz)
+        status = f"Rotation set to **{hertz} Hz**" if hertz > 0 else "Rotation filter disabled"
+        embed = create_success_embed("Rotation Filter", status)
+        await ctx.send(embed=embed)
+
+    @filter.command(name="karaoke")
+    @app_commands.guild_only()
+    @app_commands.describe(
+        level="Vocal suppression level (default 1.0, 0 to disable)",
+        mono_level="Mono level (default 1.0)",
+    )
+    async def karaoke(self, ctx: commands.Context[Nameless], level: float = 1.0, mono_level: float = 1.0) -> None:
+        player = await self.player_manager.get_or_create_player(ctx)
+        await player.set_karaoke(level=level, mono_level=mono_level)
+        status = f"Karaoke level set to **{level}**" if level > 0 else "Karaoke filter disabled"
+        embed = create_success_embed("Karaoke Filter", status)
+        await ctx.send(embed=embed)
+
+    @filter.command(name="lowpass")
+    @app_commands.guild_only()
+    @app_commands.describe(smoothing="Lowpass smoothing factor (default 20.0, 0 to disable)")
+    async def lowpass(self, ctx: commands.Context[Nameless], smoothing: float = 20.0) -> None:
+        player = await self.player_manager.get_or_create_player(ctx)
+        await player.set_lowpass(smoothing=smoothing)
+        status = f"Lowpass smoothing set to **{smoothing}**" if smoothing > 0 else "Lowpass filter disabled"
+        embed = create_success_embed("Lowpass Filter", status)
+        await ctx.send(embed=embed)
+
+    @filter.command(name="tremolo")
+    @app_commands.guild_only()
+    @app_commands.describe(
+        frequency="Tremolo frequency (> 0, default 2.0)",
+        depth="Tremolo depth (0.0 - 1.0, 0 to disable)",
+    )
+    async def tremolo(self, ctx: commands.Context[Nameless], frequency: float = 2.0, depth: float = 0.5) -> None:
+        if frequency <= 0 or depth > 1.0:
+            await ctx.send(
+                embed=create_error_embed("Invalid Filter", "Frequency must be > 0 and depth must be <= 1.0.")
+            )
+            return
+
+        player = await self.player_manager.get_or_create_player(ctx)
+        await player.set_tremolo(frequency=frequency, depth=depth)
+        status = (
+            f"Tremolo set to frequency **{frequency}**, depth **{depth}**" if depth > 0 else "Tremolo filter disabled"
+        )
+        embed = create_success_embed("Tremolo Filter", status)
+        await ctx.send(embed=embed)
+
+    @filter.command(name="vibrato")
+    @app_commands.guild_only()
+    @app_commands.describe(
+        frequency="Vibrato frequency (> 0 and <= 14.0, default 2.0)",
+        depth="Vibrato depth (0.0 - 1.0, 0 to disable)",
+    )
+    async def vibrato(self, ctx: commands.Context[Nameless], frequency: float = 2.0, depth: float = 0.5) -> None:
+        if not 0 < frequency <= 14.0 or depth > 1.0:
+            await ctx.send(
+                embed=create_error_embed("Invalid Filter", "Frequency must be in (0, 14.0] and depth must be <= 1.0.")
+            )
+            return
+
+        player = await self.player_manager.get_or_create_player(ctx)
+        await player.set_vibrato(frequency=frequency, depth=depth)
+        status = (
+            f"Vibrato set to frequency **{frequency}**, depth **{depth}**" if depth > 0 else "Vibrato filter disabled"
+        )
+        embed = create_success_embed("Vibrato Filter", status)
+        await ctx.send(embed=embed)
+
+    @filter.command(name="distortion")
+    @app_commands.guild_only()
+    @app_commands.describe(scale="Distortion scale (default 1.0, 0 to disable)")
+    async def distortion(self, ctx: commands.Context[Nameless], scale: float = 1.0) -> None:
+        player = await self.player_manager.get_or_create_player(ctx)
+        await player.set_distortion(scale=scale)
+        status = f"Distortion scale set to **{scale}**" if scale > 0 else "Distortion filter disabled"
+        embed = create_success_embed("Distortion Filter", status)
+        await ctx.send(embed=embed)
+
+    @filter.command(name="channelmix")
+    @app_commands.guild_only()
+    @app_commands.describe(
+        left_to_left="Left to left volume (0.0 - 1.0, default 1.0)",
+        right_to_right="Right to right volume (0.0 - 1.0, default 1.0)",
+        left_to_right="Left to right cross (0.0 - 1.0, default 0.0)",
+        right_to_left="Right to left cross (0.0 - 1.0, default 0.0)",
+    )
+    async def channelmix(
+        self,
+        ctx: commands.Context[Nameless],
+        left_to_left: float = 1.0,
+        right_to_right: float = 1.0,
+        left_to_right: float = 0.0,
+        right_to_left: float = 0.0,
+    ) -> None:
+        if any(not 0.0 <= val <= 1.0 for val in (left_to_left, right_to_right, left_to_right, right_to_left)):
+            await ctx.send(
+                embed=create_error_embed("Invalid Filter", "All ChannelMix values must be between 0.0 and 1.0.")
+            )
+            return
+
+        player = await self.player_manager.get_or_create_player(ctx)
+        await player.set_channel_mix(
+            left_to_left=left_to_left,
+            right_to_right=right_to_right,
+            left_to_right=left_to_right,
+            right_to_left=right_to_left,
+        )
+        embed = create_success_embed(
+            "ChannelMix Filter",
+            f"Channel mix set to L->L: **{left_to_left}**, R->R: **{right_to_right}**, "
+            f"L->R: **{left_to_right}**, R->L: **{right_to_left}**",
+        )
         await ctx.send(embed=embed)
 
     @commands.hybrid_command(aliases=["q"])
@@ -871,22 +1153,24 @@ class MusicCommands(commands.GroupCog, name="music"):
         await ctx.send(embed=embed)
 
     @override
-    async def cog_unload(self):
+    async def cog_unload(self) -> None:
         if self._connect_task:
             self._connect_task.cancel()
             self._connect_task = None
         with contextlib.suppress(aiohttp.client_exceptions.ClientConnectorError, ConnectionRefusedError):
             await self.node_pool.disconnect()
+        if self.lavalink_service is not None:
+            await self.lavalink_service.stop()
 
 
 REQUIRES_FULL_RESTART = True
 
 
 async def setup(bot: Nameless) -> None:
-    lavalink_host_settings = bot.config.lavalink_host_settings
+    lavalink_host_settings = bot.config.music.host_settings
     autostart_lavalink = lavalink_host_settings.auto_start
 
-    lavalinks = list(bot.config.lavalinks)
+    lavalinks = list(bot.config.music.nodes)
     if autostart_lavalink:
         default_node = LavalinkNode(
             host="localhost",
@@ -904,7 +1188,7 @@ async def setup(bot: Nameless) -> None:
     elif not lavalinks:
         logging.warning("No lavalink nodes configured and auto-start is disabled. Music commands will not work.")
 
-    await bot.add_cog(MusicCommands(bot, lavalink_service=service))
+    await bot.add_cog(MusicCommands(bot, lavalink_service=service, nodes=lavalinks))
     logging.info("Enhanced music commands loaded successfully!")
 
 

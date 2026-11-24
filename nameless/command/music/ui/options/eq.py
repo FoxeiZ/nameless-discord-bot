@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import contextlib
 from typing import TYPE_CHECKING, Self, final, override
 
 import discord
 from discord.ui import Select, View
 
-from ..embeds import create_eq_preview_embed
+from nameless.command.music.ui.embeds import create_eq_preview_embed
 
 if TYPE_CHECKING:
     from nameless.command.music.player import CustomPlayer
@@ -17,14 +18,27 @@ class EQSettingsView(View):
         super().__init__(timeout=timeout)
         self.player = player
         self.message: discord.Message | None = None
-        self.add_item(EQBandSelect(player, self))
+        self.band_select = EQBandSelect(player, self)
+        self.add_item(self.band_select)
 
-    async def update_embed(self, interaction: discord.Interaction) -> None:
-        if not self.message:
-            self.message = interaction.message
-
+    async def update_embed(self, interaction: discord.Interaction | None = None) -> None:
+        self.band_select.refresh_options()
         embed = create_eq_preview_embed(self.player)
-        await interaction.edit_original_response(embed=embed, view=self)
+
+        if self.message:
+            with contextlib.suppress(discord.NotFound, discord.HTTPException):
+                await self.message.edit(embed=embed, view=self)
+                return
+
+        if interaction is not None:
+            if not self.message and interaction.message:
+                self.message = interaction.message
+            if self.message:
+                with contextlib.suppress(discord.NotFound, discord.HTTPException):
+                    await self.message.edit(embed=embed, view=self)
+                    return
+            with contextlib.suppress(discord.NotFound, discord.HTTPException):
+                await interaction.edit_original_response(embed=embed, view=self)
 
     @override
     async def on_timeout(self):
@@ -39,16 +53,25 @@ class EQBandSelect(Select[EQSettingsView]):
         self.player = player
         self.parent_view = parent_view
 
+        options = self._build_options()
+        super().__init__(
+            placeholder="Select a band to adjust...",
+            min_values=1,
+            max_values=1,
+            options=options,
+            custom_id="eq_band_select",
+        )
+
+    def _build_options(self) -> list[discord.SelectOption]:
         options = [
             discord.SelectOption(
                 label=f"Band {i}",
                 value=str(i),
-                description=f"Current: {player.eq_bands.get(i, 0.0):+.2f}",
+                description=f"Current: {self.player.eq_bands.get(i, 0.0):+.2f}",
                 emoji="🎚️",
             )
             for i in range(15)
         ]
-
         options.append(
             discord.SelectOption(
                 label="Reset All Bands",
@@ -57,14 +80,10 @@ class EQBandSelect(Select[EQSettingsView]):
                 emoji="🔄",
             )
         )
+        return options
 
-        super().__init__(
-            placeholder="Select a band to adjust...",
-            min_values=1,
-            max_values=1,
-            options=options,
-            custom_id="eq_band_select",
-        )
+    def refresh_options(self) -> None:
+        self.options = self._build_options()
 
     @override
     async def callback(self, interaction: discord.Interaction):
@@ -76,6 +95,8 @@ class EQBandSelect(Select[EQSettingsView]):
             await self.parent_view.update_embed(interaction)
             await interaction.followup.send("EQ reset to flat", ephemeral=True)
         else:
+            if not self.parent_view.message and interaction.message:
+                self.parent_view.message = interaction.message
             band = int(selected)
             modal = EQBandInputModal(self.player, band, self.parent_view)
             await interaction.response.send_modal(modal)
@@ -105,17 +126,15 @@ class EQBandInputModal(discord.ui.Modal):
     async def on_submit(self, interaction: discord.Interaction):
         try:
             gain = float(self.gain_input.value.strip())
-
-            if not -0.25 <= gain <= 1.0:
-                await interaction.response.send_message("Gain must be between -0.25 and 1.0", ephemeral=True)
-                return
-
-            await self.player.set_eq_band(self.band, gain)
-
-            await interaction.response.defer(ephemeral=True)
-            await self.parent_view.update_embed(interaction)
-
-            await interaction.followup.send(f"✅ Band {self.band} set to {gain:+.2f}", ephemeral=True)
-
         except ValueError:
             await interaction.response.send_message("Please enter a valid number", ephemeral=True)
+            return
+
+        if not -0.25 <= gain <= 1.0:
+            await interaction.response.send_message("Gain must be between -0.25 and 1.0", ephemeral=True)
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        await self.player.set_eq_band(self.band, gain)
+        await self.parent_view.update_embed()
+        await interaction.followup.send(f"✅ Band {self.band} set to {gain:+.2f}", ephemeral=True)

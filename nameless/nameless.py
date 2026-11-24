@@ -4,8 +4,9 @@ import importlib
 import logging
 import os
 import pkgutil
+import signal
 from datetime import UTC, datetime
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 import discord
 from discord import ActivityType, Permissions, app_commands
@@ -13,11 +14,20 @@ from discord.ext import commands
 
 import nameless.command
 from nameless.command.music.exceptions import MusicError
+from nameless.command.music.service import LavalinkService
 from nameless.config import NamelessConfig, nameless_config
 from nameless.db import db
 from nameless.db.migrations import upgrade_to_head
 
+if TYPE_CHECKING:
+    from types import FrameType
+
 __all__ = ["Nameless"]
+
+
+def _forward_sigbreak_to_sigint(_signum: int, _frame: FrameType | None) -> None:
+    """Convert Windows CTRL_BREAK_EVENT into SIGINT so asyncio runs graceful shutdown."""
+    signal.raise_signal(signal.SIGINT)
 
 
 class Nameless(commands.Bot):
@@ -186,12 +196,23 @@ class Nameless(commands.Bot):
     def start_bot(self, *, is_debug: bool = False) -> None:
         """Start the bot."""
         logging.info(f"This bot will now start in {'debug' if is_debug else 'production'} mode.")
+        sigbreak = getattr(signal, "SIGBREAK", None)
+        if isinstance(sigbreak, int):
+            signal.signal(sigbreak, _forward_sigbreak_to_sigint)
         self.run(os.getenv("TOKEN", ""), log_handler=None)
 
     @override
     async def close(self) -> None:
         logging.warning("Shutting down...")
         self.is_shutting_down = True
+
+        cog = self.get_cog("music")
+        service = getattr(cog, "lavalink_service", None)
+        if isinstance(service, LavalinkService):
+            try:
+                await service.stop()
+            except Exception:
+                logging.exception("Error while stopping Lavalink service during shutdown")
 
         try:
             await db.dispose()

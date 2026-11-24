@@ -12,7 +12,9 @@ always begins from a clean import with no stale classes or half-closed clients.
 
 from __future__ import annotations
 
+import contextlib
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -87,21 +89,61 @@ class SourceChangeHandler(FileSystemEventHandler):
 
 
 def spawn() -> subprocess.Popen[bytes]:
-    """Start the bot as a child process, inheriting this terminal."""
+    """Start the bot as a child process in its own process group."""
     # args are module constants, never user input
-    return subprocess.Popen([sys.executable, str(ENTRYPOINT)], cwd=str(PROJECT_ROOT))  # noqa: S603
+    if sys.platform == "win32":
+        return subprocess.Popen(  # noqa: S603
+            [sys.executable, str(ENTRYPOINT)],
+            cwd=str(PROJECT_ROOT),
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+        )
+    return subprocess.Popen(  # noqa: S603
+        [sys.executable, str(ENTRYPOINT)],
+        cwd=str(PROJECT_ROOT),
+        start_new_session=True,
+    )
+
+
+def _kill_process_tree(child: subprocess.Popen[bytes]) -> None:
+    """Force-terminate the child and any descendant processes such as Lavalink."""
+    if sys.platform == "win32":
+        with contextlib.suppress(OSError):
+            subprocess.run(  # noqa: S603
+                ["taskkill", "/F", "/T", "/PID", str(child.pid)],  # noqa: S607
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+    else:
+        killpg = getattr(os, "killpg", None)
+        sigkill = getattr(signal, "SIGKILL", None)
+        if callable(killpg) and isinstance(sigkill, int):
+            with contextlib.suppress(OSError):
+                killpg(child.pid, sigkill)
+
+    if child.poll() is None:
+        with contextlib.suppress(OSError):
+            child.kill()
 
 
 def terminate(child: subprocess.Popen[bytes]) -> None:
-    """Stop the child, escalating if it ignores the polite request."""
+    """Stop the child gracefully so Nameless.close() runs, escalating to a tree kill."""
     if child.poll() is not None:
         return
 
-    child.terminate()
+    # on Windows, Popen.terminate() calls TerminateProcess and skips Python cleanup;
+    # sending CTRL_BREAK_EVENT to the child's process group lets Nameless.close()
+    # stop embedded child services like Lavalink cleanly
+    graceful_signal = signal.CTRL_BREAK_EVENT if sys.platform == "win32" else signal.SIGINT
+    try:
+        child.send_signal(graceful_signal)
+    except OSError:
+        child.terminate()
+
     try:
         child.wait(timeout=10)
     except subprocess.TimeoutExpired:
-        child.kill()
+        _kill_process_tree(child)
         child.wait(timeout=5)
 
 

@@ -299,7 +299,7 @@ async def test_player_manager_snapshots() -> None:
 async def test_on_voice_state_update_bot_disconnect() -> None:
     bot = MagicMock()
     bot.user.id = 100
-    bot.config.lavalinks = []
+    bot.config.music.nodes = []
 
     cog = MusicCommands.__new__(MusicCommands)
     cog.bot = bot

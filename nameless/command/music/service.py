@@ -3,10 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
-from typing import TYPE_CHECKING
+import os
+import re
+import shutil
+import signal
+import zipfile
+from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
-from nameless.command.music.player import lavalink
+import aiohttp
 
 if TYPE_CHECKING:
     from nameless.config import LavalinkHostSettings
@@ -15,6 +22,15 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 __all__ = ["LavalinkService"]
+
+CWD = Path(__file__).parent / "bin"
+LAVALINK_URL = "https://github.com/lavalink-devs/Lavalink/releases/latest/download/Lavalink.jar"
+LAVALINK_BIN = CWD / "Lavalink.jar"
+LAVALINK_CONFIG = CWD / "application.yml"
+DEFAULT_LAVALINK_CONFIG = CWD / "application.example.yml"
+
+OAUTH_PATTERN = re.compile(r"YoutubeOauth2Handler\s+[-:]\s+(?P<message>.*)", re.IGNORECASE)
+OAUTH_CODE_PATTERN = re.compile(r"\b[A-Z0-9]{3}-[A-Z0-9]{3}-[A-Z0-9]{4}\b")
 
 
 class LavalinkService:
@@ -26,8 +42,11 @@ class LavalinkService:
         settings: LavalinkHostSettings | None = None,
     ) -> None:
         self.bot = bot
-        self.settings = settings or bot.config.lavalink_host_settings
+        self.settings = settings or bot.config.music.host_settings
+        self._process: asyncio.subprocess.Process | None = None
         self._start_task: asyncio.Task[None] | None = None
+        self._monitor_tasks: list[asyncio.Task[None]] = []
+        self._stop_event = asyncio.Event()
         self._is_running = False
 
     @property
@@ -45,6 +64,7 @@ class LavalinkService:
             logger.warning("Lavalink background service is already starting or running.")
             return self._start_task
 
+        self._stop_event.clear()
         self._start_task = self.bot.loop.create_task(self._run_lavalink())
         return self._start_task
 
@@ -52,28 +72,300 @@ class LavalinkService:
         """Execute Lavalink download, check, and process initiation."""
         logger.info("Starting Lavalink server in background...")
         try:
-            await lavalink.main(self.bot.loop, self.settings.auto_update)
+            await self._ensure_config()
+            await self._ensure_jar()
+            await self._check_plugin_version(self.settings.auto_update)
             self._is_running = True
             logger.info("Lavalink server process initiated.")
+            await self._start_process()
         except asyncio.CancelledError:
             logger.info("Lavalink start task cancelled.")
             raise
-        except ImportError:
-            logger.warning("Could not import lavalink module. Lavalink auto-start disabled.")
         except Exception:
             logger.exception("Failed to start Lavalink server")
+        finally:
+            self._is_running = False
+
+    async def _start_process(self) -> None:
+        """Start and supervise the Lavalink server subprocess."""
+        while not self._stop_event.is_set():
+            self._process = await asyncio.create_subprocess_exec(
+                "java",
+                "-jar",
+                LAVALINK_BIN.name,
+                cwd=CWD,
+                stdout=asyncio.subprocess.PIPE,
+                stdin=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+
+            for task in self._monitor_tasks:
+                if not task.done():
+                    task.cancel()
+            self._monitor_tasks.clear()
+
+            if self._process.stdout is not None:
+                self._monitor_tasks.append(
+                    self.bot.loop.create_task(self._monitor_lavalink_output(self._process.stdout))
+                )
+
+            await self._process.wait()
+            if self._stop_event.is_set():
+                break
+
+            logger.warning("Lavalink server stopped. Restarting in 5 seconds...")
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(self._stop_event.wait(), timeout=5)
 
     async def stop(self) -> None:
         """Stop the Lavalink server and cancel background start tasks."""
+        self._stop_event.set()
+
+        def _send_signal(p: asyncio.subprocess.Process) -> None:
+            if os.name != "nt":
+                p.send_signal(signal.SIGINT)
+            else:
+                p.send_signal(signal.CTRL_C_EVENT)
+
+        with contextlib.suppress(ProcessLookupError, ConnectionResetError, ConnectionRefusedError):
+            if self._process is not None and self._process.returncode is None:
+                p = self._process
+                for cb, timeout in [
+                    (lambda: _send_signal(p), 10),
+                    (p.terminate, 10),
+                    (p.kill, 1),
+                ]:
+                    with contextlib.suppress(Exception):
+                        cb()
+                    with contextlib.suppress(asyncio.TimeoutError):
+                        await asyncio.wait_for(p.wait(), timeout=timeout)
+                    if p.returncode is not None:
+                        break
+                self._process = None
+
+        for monitor_task in self._monitor_tasks:
+            if not monitor_task.done():
+                monitor_task.cancel()
+        self._monitor_tasks.clear()
+
         if self._start_task is not None and not self._start_task.done():
             self._start_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._start_task
             self._start_task = None
 
-        if self.settings.auto_start or self._is_running:
-            logger.info("Stopping Lavalink server process...")
+        self._is_running = False
+        logger.info("Lavalink server stopped.")
+
+    async def _monitor_lavalink_output(self, stream: asyncio.StreamReader) -> None:
+        """Monitor stdout stream from Lavalink process for OAuth2 prompts and errors."""
+        while True:
+            line = await stream.readline()
+            if not line:
+                break
+
             try:
-                await lavalink.stop()
-                self._is_running = False
-                logger.info("Lavalink server stopped.")
-            except Exception:
-                logger.exception("Error while stopping Lavalink server")
+                decoded = line.decode("utf-8").strip()
+                match = OAUTH_PATTERN.search(decoded)
+                if match:
+                    message = match.group("message").lower()
+                    if (
+                        "code" in message and re.search(OAUTH_CODE_PATTERN, message)
+                    ) or "refreshed successfully" in message:
+                        logger.warning("Lavalink YouTube OAuth2: %s", message)
+                    elif "token retrieved successfully" in message:
+                        logger.info("Lavalink YouTube OAuth2: %s", message)
+                        logger.info(
+                            "Lavalink YouTube OAuth2 setup complete. You may now close the browser window.",
+                        )
+                        logger.info(
+                            "Remember to save your OAuth2 credentials in .env to avoid reauthorization on restart."
+                        )
+                    else:
+                        logger.info("Lavalink YouTube OAuth2: %s", message)
+                elif "status code for oauth2 token fetch" in decoded:
+                    logger.error("Lavalink YouTube OAuth2: %s", decoded)
+                    logger.error(
+                        "Lavalink will not restart until this is resolved. "
+                        "Please check your network connection and ensure your credentials are correct.",
+                    )
+                    self._stop_event.set()
+            except Exception as e:
+                logger.debug("Failed to parse Lavalink output: %s", e)
+
+    @staticmethod
+    def _test_jar_sync(file: Path) -> bool:
+        """Test if the provided file is a valid jar archive."""
+        try:
+            with zipfile.ZipFile(file, "r") as zip_ref:
+                return zip_ref.testzip() is None
+        except (zipfile.BadZipFile, OSError):
+            return False
+
+    async def _test_jar(self, file: Path) -> bool:
+        return await asyncio.to_thread(self._test_jar_sync, file)
+
+    async def _ensure_config(self) -> None:
+        """Ensure application.yml exists by copying from example template if missing."""
+        if not LAVALINK_CONFIG.exists() and DEFAULT_LAVALINK_CONFIG.exists():
+            await asyncio.to_thread(shutil.copyfile, DEFAULT_LAVALINK_CONFIG, LAVALINK_CONFIG)
+
+    async def _check_plugin_version(self, auto_update: bool = False) -> bool:
+        """Check for latest version of youtube-source plugin."""
+        target = "dev.lavalink.youtube:youtube-plugin:"
+        if not LAVALINK_CONFIG.exists():
+            return True
+        config = await asyncio.to_thread(LAVALINK_CONFIG.read_text, "utf-8")
+        target_idx = config.find(target)
+        if target_idx == -1:
+            return True
+        start_index = target_idx + len(target)
+        end_index = config.find('"', start_index)
+        if end_index == -1:
+            return True
+        version = config[start_index:end_index]
+
+        if not version:
+            logger.error("Failed to check Lavalink plugin version. Version not found.")
+            return True
+
+        plugin_jar = CWD / "plugins" / f"youtube-plugin-{version}.jar"
+        if not plugin_jar.exists() or not await self._test_jar(plugin_jar):
+            logger.warning("Lavalink youtube-source plugin not found or invalid. It will be redownloaded on startup.")
+            plugin_jar.unlink(missing_ok=True)
+
+        try:
+            async with (
+                aiohttp.ClientSession() as session,
+                session.get("https://api.github.com/repos/lavalink-devs/youtube-source/releases/latest") as git_req,
+            ):
+                if git_req.status != 200:
+                    logger.error(
+                        "Failed to check Lavalink plugin version. Request failed with status %d.",
+                        git_req.status,
+                    )
+                    return True
+                payload: object = await git_req.json()
+                latest_version = "0.0.0"
+                if isinstance(payload, dict):
+                    tag_name = cast("dict[str, object]", payload).get("tag_name")
+                    if isinstance(tag_name, str):
+                        latest_version = tag_name
+        except aiohttp.ClientError as e:
+            logger.warning("Skipping youtube-source plugin version check due to network error: %s", e)
+            return True
+
+        if version == latest_version:
+            return True
+
+        logger.warning(
+            "youtube-source plugin version is outdated. Current: %s, Latest: %s",
+            version,
+            latest_version,
+        )
+
+        if auto_update:
+            new_config = config.replace(target + version, target + latest_version)
+            await asyncio.to_thread(LAVALINK_CONFIG.write_text, new_config, "utf-8")
+            logger.info("Updated youtube-source plugin to version %s", latest_version)
+            return True
+
+        return False
+
+    async def _check_lavalink_version(self) -> bool:
+        """Check whether the installed Lavalink.jar matches the latest release."""
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "java",
+                "-jar",
+                LAVALINK_BIN.name,
+                "-v",
+                cwd=CWD,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            status_code = await proc.wait()
+            if status_code != 0:
+                logger.error("Failed to check Lavalink version.")
+                return False
+
+            stdout = proc.stdout
+            if not stdout:
+                logger.error("Failed to check Lavalink version. stdout is empty.")
+                return False
+
+            version = ""
+            raw = await stdout.read()
+            decoded = raw.decode("utf-8")
+            for line in decoded.splitlines():
+                if "Version: " in line:
+                    version = line.split("Version: ")[1].strip()
+
+            if not version:
+                logger.error("Failed to check Lavalink version. Version not found.")
+                return False
+
+            try:
+                async with (
+                    aiohttp.ClientSession() as session,
+                    session.get("https://api.github.com/repos/lavalink-devs/Lavalink/releases/latest") as git_req,
+                ):
+                    if git_req.status != 200:
+                        logger.error(
+                            "Failed to check Lavalink releases. Request failed with status %d.",
+                            git_req.status,
+                        )
+                        return True
+                    payload: object = await git_req.json()
+                    latest_version = "0.0.0"
+                    if isinstance(payload, dict):
+                        tag_name = cast("dict[str, object]", payload).get("tag_name")
+                        if isinstance(tag_name, str):
+                            latest_version = tag_name
+            except aiohttp.ClientError as e:
+                logger.warning("Skipping Lavalink version check due to network error: %s", e)
+                return True
+
+            if version == latest_version:
+                return True
+
+            logger.warning(
+                "Lavalink version is outdated. Current: %s, Latest: %s",
+                version,
+                latest_version,
+            )
+            return False
+
+        except FileNotFoundError:
+            return False
+        except Exception as e:
+            logger.error(
+                "An error occurred while checking Lavalink version [%s]: %s",
+                e.__class__.__name__,
+                e,
+            )
+            return False
+
+    async def _download_lavalink(self) -> None:
+        """Download Lavalink.jar from official repository."""
+        LAVALINK_BIN.parent.mkdir(parents=True, exist_ok=True)
+        async with (
+            aiohttp.ClientSession() as session,
+            session.get(LAVALINK_URL, allow_redirects=True) as resp,
+        ):
+            resp.raise_for_status()
+            data = await resp.read()
+            await asyncio.to_thread(LAVALINK_BIN.write_bytes, data)
+
+    async def _ensure_jar(self) -> None:
+        """Ensure Lavalink.jar is present and up to date."""
+        if not LAVALINK_BIN.exists() or not await self._test_jar(LAVALINK_BIN):
+            logger.warning("Lavalink.jar not found or invalid. Downloading...")
+            await self._download_lavalink()
+        elif not await self._check_lavalink_version():
+            if self.settings.auto_update:
+                logger.info("Updating Lavalink...")
+                await self._download_lavalink()
+                logger.info("Lavalink updated.")
+            else:
+                logger.warning("Please update Lavalink to the latest version.")

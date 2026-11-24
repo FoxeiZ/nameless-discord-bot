@@ -13,6 +13,7 @@ import discord
 import httpx
 import pomice
 
+from nameless.command.music.player.presets import FilterPreset, apply_preset_to_player
 from nameless.custom.track_cache import track_info_cache
 
 from ..exceptions import AutoplayPopulateError
@@ -613,6 +614,9 @@ class CustomPlayer(pomice.Player):
         self._autoplay_enabled = not self._autoplay_enabled
         return self._autoplay_enabled
 
+    def set_autoplay(self, value: bool) -> None:
+        self._autoplay_enabled = value
+
     async def refresh_auto_queue(self, *, replace: bool = False, track: pomice.Track | None = None) -> None:
         """
         :param replace: replace existing auto_queue instead of extending it
@@ -685,9 +689,9 @@ class CustomPlayer(pomice.Player):
             rate=self._rate,
         )
         if self.filters.has_filter(filter_tag="timescale"):
-            await self.edit_filter(filter_tag="timescale", edited_filter=timescale)
+            await self.edit_filter(filter_tag="timescale", edited_filter=timescale, fast_apply=True)
         else:
-            await self.add_filter(timescale)
+            await self.add_filter(timescale, fast_apply=True)
 
     async def set_speed(self, speed: float) -> None:
         if not 0.1 <= speed <= 3.0:
@@ -712,7 +716,7 @@ class CustomPlayer(pomice.Player):
         self.pitch = 1.0
         self._rate = 1.0
         if self.filters.has_filter(filter_tag="timescale"):
-            await self.remove_filter(filter_tag="timescale")
+            await self.remove_filter(filter_tag="timescale", fast_apply=True)
 
     async def set_eq_band(self, band: int, gain: float) -> None:
         if not 0 <= band <= 14:
@@ -726,16 +730,172 @@ class CustomPlayer(pomice.Player):
     async def reset_eq(self) -> None:
         self.eq_bands.clear()
         if self.filters.has_filter(filter_tag="equalizer"):
-            await self.remove_filter(filter_tag="equalizer")
+            await self.remove_filter(filter_tag="equalizer", fast_apply=True)
 
     async def _update_equalizer(self) -> None:
         levels = [(band, gain) for band, gain in self.eq_bands.items()]
         eq_filter = pomice.Equalizer(tag="equalizer", levels=levels)
 
         if self.filters.has_filter(filter_tag="equalizer"):
-            await self.edit_filter(filter_tag="equalizer", edited_filter=eq_filter)
+            await self.edit_filter(filter_tag="equalizer", edited_filter=eq_filter, fast_apply=True)
         else:
-            await self.add_filter(eq_filter)
+            await self.add_filter(eq_filter, fast_apply=True)
+
+    async def set_rotation(self, hertz: float = 0.2) -> None:
+        if hertz <= 0:
+            if self.filters.has_filter(filter_tag="rotation"):
+                await self.remove_filter(filter_tag="rotation", fast_apply=True)
+            return
+
+        rot_filter = pomice.Rotation(tag="rotation", rotation_hertz=hertz)
+        if self.filters.has_filter(filter_tag="rotation"):
+            await self.edit_filter(filter_tag="rotation", edited_filter=rot_filter, fast_apply=True)
+        else:
+            await self.add_filter(rot_filter, fast_apply=True)
+
+    async def set_karaoke(
+        self,
+        level: float = 1.0,
+        mono_level: float = 1.0,
+        filter_band: float = 220.0,
+        filter_width: float = 100.0,
+    ) -> None:
+        if level <= 0:
+            if self.filters.has_filter(filter_tag="karaoke"):
+                await self.remove_filter(filter_tag="karaoke", fast_apply=True)
+            return
+
+        karaoke_filter = pomice.Karaoke(
+            tag="karaoke",
+            level=level,
+            mono_level=mono_level,
+            filter_band=filter_band,
+            filter_width=filter_width,
+        )
+        if self.filters.has_filter(filter_tag="karaoke"):
+            await self.edit_filter(filter_tag="karaoke", edited_filter=karaoke_filter, fast_apply=True)
+        else:
+            await self.add_filter(karaoke_filter, fast_apply=True)
+
+    async def set_lowpass(self, smoothing: float = 20.0) -> None:
+        if smoothing <= 0:
+            if self.filters.has_filter(filter_tag="lowpass"):
+                await self.remove_filter(filter_tag="lowpass", fast_apply=True)
+            return
+
+        lowpass_filter = pomice.LowPass(tag="lowpass", smoothing=smoothing)
+        if self.filters.has_filter(filter_tag="lowpass"):
+            await self.edit_filter(filter_tag="lowpass", edited_filter=lowpass_filter, fast_apply=True)
+        else:
+            await self.add_filter(lowpass_filter, fast_apply=True)
+
+    async def set_tremolo(self, frequency: float = 2.0, depth: float = 0.5) -> None:
+        if frequency <= 0:
+            raise ValueError("Tremolo frequency must be greater than 0")
+        if depth > 1.0:
+            raise ValueError("Tremolo depth must be between 0.0 and 1.0")
+        if depth <= 0:
+            if self.filters.has_filter(filter_tag="tremolo"):
+                await self.remove_filter(filter_tag="tremolo", fast_apply=True)
+            return
+
+        tremolo_filter = pomice.Tremolo(tag="tremolo", frequency=frequency, depth=depth)
+        if self.filters.has_filter(filter_tag="tremolo"):
+            await self.edit_filter(filter_tag="tremolo", edited_filter=tremolo_filter, fast_apply=True)
+        else:
+            await self.add_filter(tremolo_filter, fast_apply=True)
+
+    async def set_vibrato(self, frequency: float = 2.0, depth: float = 0.5) -> None:
+        if not 0 < frequency <= 14.0:
+            raise ValueError("Vibrato frequency must be greater than 0 and at most 14.0")
+        if depth > 1.0:
+            raise ValueError("Vibrato depth must be between 0.0 and 1.0")
+        if depth <= 0:
+            if self.filters.has_filter(filter_tag="vibrato"):
+                await self.remove_filter(filter_tag="vibrato", fast_apply=True)
+            return
+
+        vibrato_filter = pomice.Vibrato(tag="vibrato", frequency=frequency, depth=depth)
+        if self.filters.has_filter(filter_tag="vibrato"):
+            await self.edit_filter(filter_tag="vibrato", edited_filter=vibrato_filter, fast_apply=True)
+        else:
+            await self.add_filter(vibrato_filter, fast_apply=True)
+
+    async def set_distortion(
+        self,
+        scale: float = 1.0,
+        sin_offset: float = 0.0,
+        sin_scale: float = 1.0,
+        cos_offset: float = 0.0,
+        cos_scale: float = 1.0,
+        tan_offset: float = 0.0,
+        tan_scale: float = 1.0,
+        offset: float = 0.0,
+    ) -> None:
+        if scale <= 0:
+            if self.filters.has_filter(filter_tag="distortion"):
+                await self.remove_filter(filter_tag="distortion", fast_apply=True)
+            return
+
+        distortion_filter = pomice.Distortion(
+            tag="distortion",
+            sin_offset=sin_offset,
+            sin_scale=sin_scale,
+            cos_offset=cos_offset,
+            cos_scale=cos_scale,
+            tan_offset=tan_offset,
+            tan_scale=tan_scale,
+            offset=offset,
+            scale=scale,
+        )
+        if self.filters.has_filter(filter_tag="distortion"):
+            await self.edit_filter(filter_tag="distortion", edited_filter=distortion_filter, fast_apply=True)
+        else:
+            await self.add_filter(distortion_filter, fast_apply=True)
+
+    async def set_channel_mix(
+        self,
+        left_to_left: float = 1.0,
+        right_to_right: float = 1.0,
+        left_to_right: float = 0.0,
+        right_to_left: float = 0.0,
+    ) -> None:
+        for param_name, value in (
+            ("left_to_left", left_to_left),
+            ("right_to_right", right_to_right),
+            ("left_to_right", left_to_right),
+            ("right_to_left", right_to_left),
+        ):
+            if not 0.0 <= value <= 1.0:
+                raise ValueError(f"{param_name} must be between 0.0 and 1.0")
+
+        if left_to_left == 1.0 and right_to_right == 1.0 and left_to_right == 0.0 and right_to_left == 0.0:
+            if self.filters.has_filter(filter_tag="channelmix"):
+                await self.remove_filter(filter_tag="channelmix", fast_apply=True)
+            return
+
+        channel_mix_filter = pomice.ChannelMix(
+            tag="channelmix",
+            left_to_left=left_to_left,
+            right_to_right=right_to_right,
+            left_to_right=left_to_right,
+            right_to_left=right_to_left,
+        )
+        if self.filters.has_filter(filter_tag="channelmix"):
+            await self.edit_filter(filter_tag="channelmix", edited_filter=channel_mix_filter, fast_apply=True)
+        else:
+            await self.add_filter(channel_mix_filter, fast_apply=True)
+
+    async def reset_all_filters(self) -> None:
+        self.speed = 1.0
+        self.pitch = 1.0
+        self._rate = 1.0
+        self.eq_bands.clear()
+        if not self.filters.empty:
+            await self.reset_filters(fast_apply=True)
+
+    async def apply_preset(self, preset_name: str) -> FilterPreset:
+        return await apply_preset_to_player(self, preset_name)
 
     @track_info_cache
     async def get_track(

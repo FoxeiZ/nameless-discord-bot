@@ -425,6 +425,20 @@ class NamelessMusicConfig(NamelessCogConfig):
 
     auto_pause: bool = True
     auto_disconnect_timeout: int = 300
+    resume_timeout: int = Field(default=60, ge=0)
+    spotify_client_id: str = ""
+    spotify_client_secret: str = ""
+    apple_music: bool = False
+    host_settings: LavalinkHostSettings = Field(default_factory=LavalinkHostSettings)
+    nodes: list[LavalinkNode] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _resolve_spotify_credentials(self) -> Self:
+        if not self.spotify_client_id:
+            self.spotify_client_id = os.getenv("SPOTIFY_CLIENT_ID") or ""
+        if not self.spotify_client_secret:
+            self.spotify_client_secret = os.getenv("SPOTIFY_CLIENT_SECRET") or ""
+        return self
 
 
 class NamelessConfig(NamelessBaseModel):
@@ -435,8 +449,6 @@ class NamelessConfig(NamelessBaseModel):
     dev: NamelessDevConfig = Field(default_factory=NamelessDevConfig)
     database: NamelessDatabaseConfig = Field(default_factory=NamelessDatabaseConfig)
     blacklist: NamelessBlacklist = Field(default_factory=NamelessBlacklist)
-    lavalinks: list[LavalinkNode] = Field(default_factory=list)
-    lavalink_host_settings: LavalinkHostSettings = Field(default_factory=LavalinkHostSettings)
     webradio: NamelessWebRadio = Field(default_factory=NamelessWebRadio)
     telegram: NamelessTelegramConfig = Field(default_factory=NamelessTelegramConfig)
     music_downloader: NamelessMusicDownloaderConfig = Field(default_factory=NamelessMusicDownloaderConfig)

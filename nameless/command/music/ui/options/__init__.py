@@ -5,14 +5,16 @@ from typing import TYPE_CHECKING, final, override
 import discord
 from discord.ui import Select, View
 
-from ..embeds import create_eq_preview_embed
-from .eq import EQSettingsView
-from .general import GeneralSettingsModal
+from nameless.command.music.player.presets import PRESETS
+from nameless.command.music.ui.embeds import create_eq_preview_embed
+from nameless.command.music.ui.options.eq import EQSettingsView
+from nameless.command.music.ui.options.general import GeneralSettingsModal
 
 __all__ = (
     "EQSettingsView",
     "GeneralSettingsModal",
     "PlayerOptionsMenuView",
+    "PresetSelectView",
 )
 
 if TYPE_CHECKING:
@@ -28,7 +30,6 @@ class PlayerOptionsMenuView(View):
 
     @override
     async def on_timeout(self):
-        """Disable all items when the view times out."""
         for item in self.children:
             if isinstance(item, Select):
                 item.disabled = True
@@ -42,7 +43,6 @@ class PlayerOptionsSelect(Select[PlayerOptionsMenuView]):
         autoplay_status = "ON" if player.is_autoplay_enabled else "OFF"
         autoplay_emoji = "✅" if player.is_autoplay_enabled else "❌"
 
-        # up to 25 options
         options = [
             discord.SelectOption(
                 label="General Settings",
@@ -62,6 +62,12 @@ class PlayerOptionsSelect(Select[PlayerOptionsMenuView]):
                 description="Audio equalizer settings",
                 emoji="🎚️",
             ),
+            discord.SelectOption(
+                label="Filter Presets",
+                value="presets",
+                description="Apply audio presets (Bassboost, Nightcore, etc.)",
+                emoji="✨",
+            ),
         ]
 
         super().__init__(
@@ -74,7 +80,6 @@ class PlayerOptionsSelect(Select[PlayerOptionsMenuView]):
 
     @override
     async def callback(self, interaction: discord.Interaction):
-        """Handle dropdown selection."""
         selected = self.values[0]
 
         if selected == "general":
@@ -98,9 +103,74 @@ class PlayerOptionsSelect(Select[PlayerOptionsMenuView]):
 
             if interaction.message:
                 await interaction.message.edit(view=self.view)
-                await self.player.update_now_playing_embed(interaction.message, interaction.user)
+            await self.player.update_now_playing_embed(user=interaction.user)
 
         elif selected == "eq":
             embed = create_eq_preview_embed(self.player)
             view = EQSettingsView(self.player)
             await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
+            view.message = await interaction.original_response()
+
+        elif selected == "presets":
+            embed = discord.Embed(
+                title="✨ Filter Presets",
+                description="Choose an audio filter preset from the dropdown below to apply.",
+                color=discord.Color.blue(),
+            )
+            view = PresetSelectView(self.player)
+            await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
+            view.message = await interaction.original_response()
+
+
+@final
+class PresetSelectView(View):
+    def __init__(self, player: CustomPlayer, timeout: float = 180.0):
+        super().__init__(timeout=timeout)
+        self.player = player
+        self.message: discord.Message | None = None
+        self.add_item(PresetSelect(player, self))
+
+    @override
+    async def on_timeout(self):
+        for item in self.children:
+            if isinstance(item, Select):
+                item.disabled = True
+
+
+@final
+class PresetSelect(Select[PresetSelectView]):
+    def __init__(self, player: CustomPlayer, parent_view: PresetSelectView):
+        self.player = player
+        self.parent_view = parent_view
+
+        options = [
+            discord.SelectOption(
+                label=preset.name.capitalize(),
+                value=preset.name,
+                description=preset.description[:100],
+                emoji="🎵",
+            )
+            for preset in PRESETS.values()
+        ]
+
+        super().__init__(
+            placeholder="Select a filter preset to apply...",
+            min_values=1,
+            max_values=1,
+            options=options,
+            custom_id="filter_preset_select",
+        )
+
+    @override
+    async def callback(self, interaction: discord.Interaction):
+        selected = self.values[0]
+        await interaction.response.defer(ephemeral=True)
+
+        applied = await self.player.apply_preset(selected)
+        embed = discord.Embed(
+            title="✨ Filter Preset Applied",
+            description=f"Preset **{applied.name}** active\n{applied.description}",
+            color=discord.Color.green(),
+        )
+        await interaction.followup.send(embed=embed, ephemeral=True)
+        await self.player.update_now_playing_embed(user=interaction.user)

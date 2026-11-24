@@ -41,13 +41,15 @@ class PlayerOptionModal(discord.ui.Modal, ABC):
             return
 
         try:
+            await interaction.response.defer(ephemeral=True)
             success_message = await self.apply_changes(interaction)
-            await interaction.response.send_message(success_message, ephemeral=True)
-
-            if interaction.message:
-                await self.player.update_now_playing_embed(interaction.message, interaction.user)
+            await interaction.followup.send(success_message, ephemeral=True)
+            await self.player.update_now_playing_embed(user=interaction.user)
         except Exception as e:
-            await interaction.response.send_message(f"❌ Error: {e}", ephemeral=True)
+            if interaction.response.is_done():
+                await interaction.followup.send(f"❌ Error: {e}", ephemeral=True)
+            else:
+                await interaction.response.send_message(f"❌ Error: {e}", ephemeral=True)
 
     @override
     async def on_error(self, interaction: discord.Interaction, error: Exception):

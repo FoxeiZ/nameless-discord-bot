@@ -39,26 +39,6 @@ dummy_guild_id = 0
 category_tracker_id = 0
 command_channel_id = 0
 
-# Automatically spin up our own Lavalink nodes
-# :auto_start | bool: Whether to automatically start the Lavalink nodes on bot startup
-# :auto_update | bool: Whether to automatically update the Lavalink jar files on bot startup
-[lavalink_host_settings]
-auto_start = true
-auto_update = true
-
-# Lavalink nodes configuration
-# This is an example configuration. Replace with your own Lavalink nodes.
-# Note: You can have multiple [[lavalinks]] sections.
-# :host | str: The hostname or IP address of the Lavalink server
-# :port | int: The port number of the Lavalink server
-# :password | str: The password for the Lavalink server
-# :secure | bool: Whether to use SSL/TLS to connect to the Lavalink server
-# [[lavalinks]]
-# host = "lavalink.namelessdev.xyz"
-# port = 443
-# password = "this-server-is-not-real"
-# secure = true
-
 # docs update later
 [telegram]
 enabled = false
@@ -71,10 +51,38 @@ chat_id = ""
 # :enabled | bool: Whether music playback commands and player are enabled
 # :auto_pause | bool: Pause playback when every human leaves the voice channel
 # :auto_disconnect_timeout | int: Seconds of inactivity before the player disconnects
+# :resume_timeout | int: Seconds Lavalink keeps a resumable session alive after disconnect
+# :spotify_client_id | str: Optional Spotify API client ID for Spotify URL resolution
+# :spotify_client_secret | str: Optional Spotify API client secret for Spotify URL resolution
+# :apple_music | bool: Whether to enable Pomice Apple Music URL resolution
 [music]
 enabled = true
 auto_pause = true
 auto_disconnect_timeout = 300
+resume_timeout = 60
+spotify_client_id = "${SPOTIFY_CLIENT_ID:-}"
+spotify_client_secret = "${SPOTIFY_CLIENT_SECRET:-}"
+apple_music = false
+
+# Automatically spin up our own Lavalink nodes
+# :auto_start | bool: Whether to automatically start the Lavalink nodes on bot startup
+# :auto_update | bool: Whether to automatically update the Lavalink jar files on bot startup
+[music.host_settings]
+auto_start = true
+auto_update = true
+
+# Lavalink nodes configuration
+# This is an example configuration. Replace with your own Lavalink nodes.
+# Note: You can have multiple [[music.nodes]] sections.
+# :host | str: The hostname or IP address of the Lavalink server
+# :port | int: The port number of the Lavalink server
+# :password | str: The password for the Lavalink server
+# :secure | bool: Whether to use SSL/TLS to connect to the Lavalink server
+# [[music.nodes]]
+# host = "lavalink.namelessdev.xyz"
+# port = 443
+# password = "this-server-is-not-real"
+# secure = true
 
 # Music downloader settings
 # :enabled | bool: whether the download command is registered
@@ -144,7 +152,7 @@ system_prompt = """
 # :max_tokens | int: reply budget; a reasoning model spends tokens before emitting a tool call,
 #             so too low a value silently disables tool calls. 512 is the documented floor.
 # :use_max_completion_tokens | bool: send max_completion_tokens instead of max_tokens (required by o1/o3-mini)
-# :reasoning_effort | str: reasoning budget for reasoning models, one of low | medium | high ("" or none disables)
+# :reasoning_effort | str: reasoning budget for reasoning models, one of low | medium | high | "" or none for disables
 # :enable_thinking | bool: pass chat_template_kwargs.enable_thinking in extra_body (vLLM / Qwen / DeepSeek-R1)
 # :request_timeout_seconds | float: bound on one request to the provider. The SDK default is
 #             ten minutes, which outlives any chat reply, so a hung provider would leave the

@@ -11,6 +11,7 @@ from nameless.config import (
     NamelessConfig,
     NamelessDatabaseConfig,
     NamelessDownloaderLinksConfig,
+    NamelessMusicConfig,
     NamelessMusicDownloaderConfig,
     interpolate_env_vars,
     load_config,
@@ -313,3 +314,67 @@ def test_chatbot_pacing_rejects_a_non_positive_density_window() -> None:
 def test_unknown_key_in_the_tools_section_is_rejected() -> None:
     with pytest.raises(ValidationError):
         NamelessConfig.model_validate({"chatbot": {"tools": {"max_round": 3}}})
+
+
+def test_music_host_settings_and_nodes_nesting() -> None:
+    cfg = NamelessConfig.model_validate(
+        {
+            "music": {
+                "host_settings": {"auto_start": True, "auto_update": False},
+                "nodes": [{"host": "127.0.0.1", "port": 2333, "password": "pass"}],
+            }
+        }
+    )
+    assert cfg.music.host_settings.auto_start is True
+    assert cfg.music.host_settings.auto_update is False
+    assert len(cfg.music.nodes) == 1
+    assert cfg.music.nodes[0].identifier == "127.0.0.1:2333"
+
+
+def test_legacy_root_lavalink_keys_rejected() -> None:
+    with pytest.raises(ValidationError):
+        NamelessConfig.model_validate({"lavalink_host_settings": {"auto_start": True}})
+
+    with pytest.raises(ValidationError):
+        NamelessConfig.model_validate({"lavalinks": [{"host": "127.0.0.1", "port": 2333, "password": "pass"}]})
+
+
+def test_music_source_provider_defaults_and_override() -> None:
+    defaults = NamelessMusicConfig()
+    assert defaults.spotify_client_id == ""
+    assert defaults.spotify_client_secret == ""
+    assert defaults.apple_music is False
+
+    cfg = NamelessConfig.model_validate(
+        {
+            "music": {
+                "spotify_client_id": "sp-client-id",
+                "spotify_client_secret": "sp-client-secret",
+                "apple_music": True,
+            }
+        }
+    )
+    assert cfg.music.spotify_client_id == "sp-client-id"
+    assert cfg.music.spotify_client_secret == "sp-client-secret"
+    assert cfg.music.apple_music is True
+
+
+def test_music_spotify_credentials_fall_back_to_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SPOTIFY_CLIENT_ID", "env-spotify-id")
+    monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "env-spotify-secret")
+
+    cfg = NamelessMusicConfig()
+
+    assert cfg.spotify_client_id == "env-spotify-id"
+    assert cfg.spotify_client_secret == "env-spotify-secret"
+
+
+def test_music_resume_timeout_defaults_and_validation() -> None:
+    defaults = NamelessMusicConfig()
+    assert defaults.resume_timeout == 60
+
+    overridden = NamelessConfig.model_validate({"music": {"resume_timeout": 180}})
+    assert overridden.music.resume_timeout == 180
+
+    with pytest.raises(ValidationError):
+        NamelessConfig.model_validate({"music": {"resume_timeout": -1}})

@@ -14,5 +14,9 @@ class PlayerSettings(BaseUUIDModel, table=True):
     """Persisted player state for a guild."""
 
     GuildId: int = Field(foreign_key="guild.Id", unique=True)
+    default_volume: int = Field(default=100, nullable=False)
+    default_eq_preset: str | None = Field(default=None)
+    auto_pause: bool = Field(default=True, nullable=False)
+    autoplay: bool = Field(default=True, nullable=False)
 
     Guild: Optional["Guild"] = Relationship(back_populates="PlayerSettings")

@@ -9,6 +9,7 @@ from nameless.db.repositories.chatbot import (
     ChatbotUserPrivacyRepository,
 )
 from nameless.db.repositories.guild import GuildRepository, UserRepository
+from nameless.db.repositories.music import PlayerSettingsRepository
 
 __all__ = [
     "BaseRepository",
@@ -16,5 +17,6 @@ __all__ = [
     "ChatbotSettingsRepository",
     "ChatbotUserPrivacyRepository",
     "GuildRepository",
+    "PlayerSettingsRepository",
     "UserRepository",
 ]

@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, Literal, cast, overload
 import discord
 from discord.ext import commands
 
+from nameless.db import PlayerSettingsRepository, db
+
 from .exceptions import ConnectionFailedError, NotInVoiceError
 from .player import CustomPlayer
 
@@ -282,6 +284,7 @@ class PlayerManager:
             player = cast("CustomPlayer", ctx.guild.voice_client)
             player.trigger_channel = ctx.channel
             self._apply_player_defaults(player)
+            await self._apply_guild_settings(player)
             player.start_disconnect_timer()
 
             if ctx.guild:
@@ -302,6 +305,38 @@ class PlayerManager:
         music_config = self.bot.config.music
         player.set_auto_pause(music_config.auto_pause)
         player.set_auto_disconnect(True, music_config.auto_disconnect_timeout)
+
+    async def _apply_guild_settings(self, player: CustomPlayer) -> None:
+        """Load persisted guild player settings and apply them to a new player."""
+        try:
+            async with db.get_session_context(commit=False) as session:
+                repo = PlayerSettingsRepository(session)
+                settings = await repo.get_by_guild_id(player.guild.id)
+        except RuntimeError as exc:
+            if "not initialized" in str(exc).lower():
+                logging.debug("Database not initialized; using config defaults for guild %s", player.guild.id)
+                return
+            raise
+
+        if settings is None:
+            return
+
+        player.set_auto_pause(settings.auto_pause)
+        player.set_autoplay(settings.autoplay)
+
+        current_volume = player.volume if hasattr(player, "_volume") else 100
+        if settings.default_volume != current_volume:
+            await player.set_volume(settings.default_volume)
+
+        if settings.default_eq_preset:
+            try:
+                await player.apply_preset(settings.default_eq_preset)
+            except ValueError:
+                logging.warning(
+                    "Ignoring unknown persisted EQ preset %r for guild %s",
+                    settings.default_eq_preset,
+                    player.guild.id,
+                )
 
     def _get_custom_player_class(self):
         return CustomPlayer
