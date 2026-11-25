@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from sqlalchemy import desc, func
 from sqlmodel import select
 
 from nameless.command.music.player.sponsorblock import (
@@ -11,7 +13,7 @@ from nameless.command.music.player.sponsorblock import (
     VALID_SPONSORBLOCK_MODES,
     serialize_sponsorblock_categories,
 )
-from nameless.db.models.music import PlayerSettings
+from nameless.db.models.music import MusicPlayEvent, PlayerSettings
 from nameless.db.repositories.base import BaseRepository
 from nameless.db.repositories.guild import GuildRepository
 
@@ -19,6 +21,35 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from sqlalchemy.ext.asyncio import AsyncSession
+
+
+@dataclass(frozen=True, slots=True)
+class TrackPlayStat:
+    """Aggregated play count for a single track."""
+
+    title: str
+    author: str
+    play_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class ArtistPlayStat:
+    """Aggregated play count for a single artist."""
+
+    author: str
+    play_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class MusicListeningStats:
+    """Aggregated listening metrics for a guild or user scope."""
+
+    total_plays: int
+    unique_tracks: int
+    total_duration_ms: int
+    sponsorblock_saved_ms: int
+    top_tracks: tuple[TrackPlayStat, ...]
+    top_artists: tuple[ArtistPlayStat, ...]
 
 
 class PlayerSettingsRepository(BaseRepository[PlayerSettings]):
@@ -128,3 +159,126 @@ class PlayerSettingsRepository(BaseRepository[PlayerSettings]):
         if settings is None or settings.Id is None:
             return False
         return await self.delete(settings.Id)
+
+
+class MusicStatsRepository(BaseRepository[MusicPlayEvent]):
+    """Recording and aggregation queries for music listening statistics."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        super().__init__(session, MusicPlayEvent)
+
+    async def record_play_event(
+        self,
+        *,
+        guild_id: int,
+        user_id: int | None,
+        track_title: str,
+        track_author: str,
+        track_identifier: str,
+        source_name: str = "unknown",
+        duration_ms: int = 0,
+        sponsorblock_saved_ms: int = 0,
+    ) -> MusicPlayEvent:
+        """Persist a single track playback event."""
+        event = MusicPlayEvent(
+            guild_id=guild_id,
+            user_id=user_id,
+            track_title=track_title or "Unknown",
+            track_author=track_author or "Unknown",
+            track_identifier=track_identifier or "",
+            source_name=source_name or "unknown",
+            duration_ms=max(0, duration_ms),
+            sponsorblock_saved_ms=max(0, sponsorblock_saved_ms),
+        )
+        return await self.create(event)
+
+    async def add_sponsorblock_saved(self, event_id: int, duration_ms: int) -> None:
+        """Increment SponsorBlock time saved for a recorded play event."""
+        if duration_ms <= 0:
+            return
+        event = await self.get_by_id(event_id)
+        if event is None:
+            return
+        event.sponsorblock_saved_ms += duration_ms
+        self.session.add(event)
+        await self.session.commit()
+
+    async def _collect_stats(
+        self,
+        *,
+        guild_id: int,
+        user_id: int | None = None,
+        top_limit: int = 5,
+    ) -> MusicListeningStats:
+        filters = [MusicPlayEvent.guild_id == guild_id]
+        if user_id is not None:
+            filters.append(MusicPlayEvent.user_id == user_id)
+
+        totals_stmt = select(
+            func.count(MusicPlayEvent.Id),  # type: ignore[arg-type]
+            func.count(func.distinct(MusicPlayEvent.track_identifier)),
+            func.coalesce(func.sum(MusicPlayEvent.duration_ms), 0),
+            func.coalesce(func.sum(MusicPlayEvent.sponsorblock_saved_ms), 0),
+        ).where(*filters)
+        totals_row = (await self.session.execute(totals_stmt)).one()
+        total_plays = int(totals_row[0] or 0)
+        unique_tracks = int(totals_row[1] or 0)
+        total_duration_ms = int(totals_row[2] or 0)
+        sponsorblock_saved_ms = int(totals_row[3] or 0)
+
+        if total_plays == 0:
+            return MusicListeningStats(
+                total_plays=0,
+                unique_tracks=0,
+                total_duration_ms=0,
+                sponsorblock_saved_ms=0,
+                top_tracks=(),
+                top_artists=(),
+            )
+
+        play_count_expr = func.count(MusicPlayEvent.Id)  # type: ignore[arg-type]
+        top_tracks_stmt = (
+            select(
+                MusicPlayEvent.track_title,
+                MusicPlayEvent.track_author,
+                play_count_expr.label("play_count"),
+            )
+            .where(*filters)
+            .group_by(MusicPlayEvent.track_identifier, MusicPlayEvent.track_title, MusicPlayEvent.track_author)
+            .order_by(desc(play_count_expr), MusicPlayEvent.track_title)
+            .limit(top_limit)
+        )
+        top_tracks_rows = (await self.session.execute(top_tracks_stmt)).all()
+        top_tracks = tuple(
+            TrackPlayStat(title=str(row[0]), author=str(row[1]), play_count=int(row[2])) for row in top_tracks_rows
+        )
+
+        top_artists_stmt = (
+            select(
+                MusicPlayEvent.track_author,
+                play_count_expr.label("play_count"),
+            )
+            .where(*filters)
+            .group_by(MusicPlayEvent.track_author)
+            .order_by(desc(play_count_expr), MusicPlayEvent.track_author)
+            .limit(top_limit)
+        )
+        top_artists_rows = (await self.session.execute(top_artists_stmt)).all()
+        top_artists = tuple(ArtistPlayStat(author=str(row[0]), play_count=int(row[1])) for row in top_artists_rows)
+
+        return MusicListeningStats(
+            total_plays=total_plays,
+            unique_tracks=unique_tracks,
+            total_duration_ms=total_duration_ms,
+            sponsorblock_saved_ms=sponsorblock_saved_ms,
+            top_tracks=top_tracks,
+            top_artists=top_artists,
+        )
+
+    async def get_guild_stats(self, guild_id: int, *, top_limit: int = 5) -> MusicListeningStats:
+        """Return aggregated listening stats across an entire guild."""
+        return await self._collect_stats(guild_id=guild_id, top_limit=top_limit)
+
+    async def get_user_stats(self, guild_id: int, user_id: int, *, top_limit: int = 5) -> MusicListeningStats:
+        """Return aggregated listening stats for a specific user inside a guild."""
+        return await self._collect_stats(guild_id=guild_id, user_id=user_id, top_limit=top_limit)

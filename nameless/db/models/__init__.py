@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from nameless.db.models.chatbot import ChatbotMessage, ChatbotSettings, ChatbotUserPrivacy
 from nameless.db.models.guild import Guild
-from nameless.db.models.music import PlayerSettings
+from nameless.db.models.music import MusicPlayEvent, PlayerSettings
 from nameless.db.models.user import User
 
 __all__ = [
@@ -16,6 +16,7 @@ __all__ = [
     "ChatbotSettings",
     "ChatbotUserPrivacy",
     "Guild",
+    "MusicPlayEvent",
     "PlayerSettings",
     "User",
 ]

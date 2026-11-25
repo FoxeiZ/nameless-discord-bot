@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
     from nameless.command.music.player import CustomPlayer
     from nameless.command.music.telemetry import NodeTelemetrySnapshot
+    from nameless.db.repositories.music import MusicListeningStats
 
 
 def resolve_artist_name(name: str) -> str:
@@ -517,4 +518,131 @@ def create_sponsorblock_embed(
         else "Applied to the active session only (database storage unavailable)."
     )
     embed.set_footer(text=footer)
+    return embed
+
+
+def create_listening_stats_embed(
+    stats: MusicListeningStats | None,
+    *,
+    scope_label: str,
+    is_personal: bool = False,
+) -> discord.Embed:
+    """Build a user-friendly embed for guild or personal listening statistics."""
+    title = f"🎧 {scope_label}'s Listening Stats" if is_personal else f"🎵 {scope_label} Music Stats"
+    embed = discord.Embed(
+        title=title,
+        color=discord.Color.blue(),
+        timestamp=datetime.datetime.now(datetime.UTC),
+    )
+
+    if stats is None:
+        embed.description = "Listening history storage is currently unavailable."
+        return embed
+
+    if stats.total_plays == 0:
+        embed.description = (
+            "No tracks recorded for you in this server yet."
+            if is_personal
+            else "No tracks have been played in this server yet."
+        )
+        return embed
+
+    embed.add_field(name="Total Plays", value=f"**{stats.total_plays}**", inline=True)
+    embed.add_field(name="Unique Tracks", value=f"**{stats.unique_tracks}**", inline=True)
+    embed.add_field(name="Total Playtime", value=f"**{format_compact_duration(stats.total_duration_ms)}**", inline=True)
+    embed.add_field(
+        name="SponsorBlock Saved",
+        value=f"**{format_compact_duration(stats.sponsorblock_saved_ms)}**",
+        inline=True,
+    )
+
+    if stats.top_tracks:
+        track_lines = [
+            f"`{idx}.` **{escape_markdown(item.title)}** — {resolve_artist_name(item.author)} ({item.play_count}x)"
+            for idx, item in enumerate(stats.top_tracks, start=1)
+        ]
+        embed.add_field(
+            name="Top Tracks",
+            value="\n".join(track_lines)[:1024],
+            inline=False,
+        )
+
+    if stats.top_artists:
+        artist_lines = [
+            f"`{idx}.` **{resolve_artist_name(item.author)}** ({item.play_count}x)"
+            for idx, item in enumerate(stats.top_artists, start=1)
+        ]
+        embed.add_field(
+            name="Top Artists",
+            value="\n".join(artist_lines)[:1024],
+            inline=False,
+        )
+
+    embed.set_footer(text="Use /music stats view:overview, view:guild, view:me, or view:node.")
+    return embed
+
+
+def create_music_overview_embed(
+    *,
+    guild_name: str,
+    snapshots: Sequence[NodeTelemetrySnapshot],
+    gateway_latency_ms: float | None,
+    guild_stats: MusicListeningStats | None,
+    active_player: CustomPlayer | None,
+) -> discord.Embed:
+    """Build a concise user-facing overview combining node health, session state, and guild stats."""
+    health_color = _resolve_node_health_color(snapshots)
+    online_count = sum(1 for snap in snapshots if snap.connected and snap.available)
+    gateway_text = f"{gateway_latency_ms:.0f} ms" if gateway_latency_ms is not None else "N/A"
+
+    if not snapshots:
+        node_status = "No nodes registered"
+    elif health_color == discord.Color.green():
+        node_status = f"Healthy ({online_count}/{len(snapshots)} online)"
+    elif health_color == discord.Color.gold():
+        node_status = f"Degraded ({online_count}/{len(snapshots)} online)"
+    else:
+        node_status = f"Offline ({online_count}/{len(snapshots)} online)"
+
+    embed = discord.Embed(
+        title=f"🎶 {guild_name} Music Overview",
+        description=f"Audio Engine: **{node_status}** | Discord Gateway: **{gateway_text}**",
+        color=health_color,
+        timestamp=datetime.datetime.now(datetime.UTC),
+    )
+
+    if active_player is not None and active_player.current is not None:
+        current_title = escape_markdown(active_player.current.title or "Unknown")
+        session_value = f"**{current_title}** ({len(active_player.queue)} queued)"
+    elif active_player is not None:
+        session_value = f"Connected and idle ({len(active_player.queue)} queued)"
+    else:
+        session_value = "Not connected to voice"
+    embed.add_field(name="Current Session", value=session_value, inline=False)
+
+    if guild_stats is None:
+        embed.add_field(name="Server Listening", value="History storage unavailable", inline=False)
+    elif guild_stats.total_plays == 0:
+        embed.add_field(name="Server Listening", value="No plays recorded yet", inline=False)
+    else:
+        embed.add_field(name="Server Plays", value=f"**{guild_stats.total_plays}**", inline=True)
+        embed.add_field(
+            name="Total Playtime",
+            value=f"**{format_compact_duration(guild_stats.total_duration_ms)}**",
+            inline=True,
+        )
+        embed.add_field(
+            name="SponsorBlock Saved",
+            value=f"**{format_compact_duration(guild_stats.sponsorblock_saved_ms)}**",
+            inline=True,
+        )
+        if guild_stats.top_tracks:
+            top = guild_stats.top_tracks[0]
+            embed.add_field(
+                name="Most Played Track",
+                value=f"**{escape_markdown(top.title)}** by {resolve_artist_name(top.author)} ({top.play_count}x)",
+                inline=False,
+            )
+
+    embed.set_footer(text="Use /music stats view:guild, view:me, or view:node for full details.")
     return embed

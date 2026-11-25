@@ -412,7 +412,7 @@ async def test_stats_command_and_queue_export_flag() -> None:
     )
 
     with patch("nameless.command.music.collect_node_telemetry", new=AsyncMock(return_value=fake_snapshot)):
-        await MusicCommands.stats.callback(cog, ctx)
+        await MusicCommands.stats.callback(cog, ctx, view="node")
 
     ctx.defer.assert_awaited_once()
     ctx.send.assert_awaited_once()

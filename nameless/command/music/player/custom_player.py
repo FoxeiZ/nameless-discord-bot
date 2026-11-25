@@ -448,6 +448,7 @@ class CustomPlayer(pomice.Player):
         self._sponsorblock_categories: tuple[str, ...] = resolve_sponsorblock_categories(DEFAULT_SPONSORBLOCK_MODE)
         self._segments_skipped: int = 0
         self._sponsorblock_saved_ms: int = 0
+        self._current_play_event_id: int | None = None
 
         # filter
         ## timescale
@@ -523,6 +524,13 @@ class CustomPlayer(pomice.Player):
     @property
     def sponsorblock_saved_ms(self) -> int:
         return getattr(self, "_sponsorblock_saved_ms", 0)
+
+    @property
+    def current_play_event_id(self) -> int | None:
+        return getattr(self, "_current_play_event_id", None)
+
+    def set_current_play_event_id(self, event_id: int | None) -> None:
+        self._current_play_event_id = event_id
 
     def record_segment_skipped(self, segment: SponsorBlockSegment) -> None:
         self._segments_skipped = self.segments_skipped + 1
@@ -639,6 +647,7 @@ class CustomPlayer(pomice.Player):
         self.cancel_disconnect_timer()
         self._auto_paused_by_empty_vc = False
         self.reset_sponsorblock_stats()
+        self._current_play_event_id = None
         super().cleanup()
 
     @override
@@ -1015,6 +1024,7 @@ class CustomPlayer(pomice.Player):
     @override
     async def play(self, track: pomice.Track, *, start: int = 0, end: int = 0, ignore_if_playing: bool = False):
         self.reset_sponsorblock_stats()
+        self._current_play_event_id = None
         current = await super().play(track, start=start, end=end, ignore_if_playing=ignore_if_playing)
         self._previous = current
         return current

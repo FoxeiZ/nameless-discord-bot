@@ -23,7 +23,7 @@ from nameless.command.music.player.sponsorblock import (
 from nameless.command.music.telemetry import collect_node_telemetry
 from nameless.config import LavalinkNode
 from nameless.custom.ui import NamelessPaginatedView
-from nameless.db import PlayerSettingsRepository, db
+from nameless.db import MusicStatsRepository, PlayerSettingsRepository, db
 
 from .cache import TrackCache
 from .exceptions import (
@@ -45,6 +45,8 @@ from .ui.embeds import (
     create_error_embed_from_exception,
     create_guild_defaults_embed,
     create_info_embed,
+    create_listening_stats_embed,
+    create_music_overview_embed,
     create_node_stats_embed,
     create_now_playing_embed,
     create_playlist_embed,
@@ -60,6 +62,7 @@ from .ui.vote_skip import VoteSkipView
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from typing import Any
 
     from nameless.nameless import Nameless
 
@@ -215,10 +218,70 @@ class MusicCommands(commands.GroupCog, name="music"):
         if self._connect_task:
             self._connect_task = None
 
+    async def _record_track_play_event(self, player: CustomPlayer, track: pomice.Track) -> None:
+        guild = getattr(player, "guild", None)
+        if guild is None:
+            return
+
+        requester = getattr(track, "requester", None)
+        requester_id: int | None = None
+        if requester is not None and not getattr(requester, "bot", False):
+            raw_uid = getattr(requester, "id", None)
+            if isinstance(raw_uid, int):
+                requester_id = raw_uid
+
+        raw_info = getattr(track, "info", None)
+        source_name: str | None = None
+        if isinstance(raw_info, dict):
+            raw_source = cast("dict[str, object]", raw_info).get("sourceName")
+            if isinstance(raw_source, str) and raw_source:
+                source_name = raw_source
+        if not source_name:
+            track_type = getattr(track, "track_type", None)
+            source_name = str(getattr(track_type, "value", "unknown"))
+
+        try:
+            async with db.get_session_context() as session:
+                repo = MusicStatsRepository(session)
+                event = await repo.record_play_event(
+                    guild_id=guild.id,
+                    user_id=requester_id,
+                    track_title=track.title or "Unknown",
+                    track_author=track.author or "Unknown",
+                    track_identifier=track.identifier or "",
+                    source_name=source_name,
+                    duration_ms=max(0, int(track.length or 0)),
+                )
+            player.set_current_play_event_id(event.Id)
+        except RuntimeError as exc:
+            if "not initialized" in str(exc).lower():
+                logging.debug("Database not initialized; skipping play event recording for guild %s", guild.id)
+                return
+            logging.warning("Failed to record play event for guild %s: %s", guild.id, exc)
+        except Exception as exc:
+            logging.warning("Failed to record play event for guild %s: %s", guild.id, exc)
+
+    async def _record_sponsorblock_saved(self, player: CustomPlayer, duration_ms: int) -> None:
+        event_id = player.current_play_event_id
+        if event_id is None or duration_ms <= 0:
+            return
+
+        try:
+            async with db.get_session_context() as session:
+                repo = MusicStatsRepository(session)
+                await repo.add_sponsorblock_saved(event_id, duration_ms)
+        except RuntimeError as exc:
+            if "not initialized" in str(exc).lower():
+                return
+            logging.warning("Failed to update SponsorBlock saved time for event %s: %s", event_id, exc)
+        except Exception as exc:
+            logging.warning("Failed to update SponsorBlock saved time for event %s: %s", event_id, exc)
+
     @commands.Cog.listener()
     async def on_pomice_track_start(self, player: CustomPlayer, track: pomice.Track):
         player.cancel_disconnect_timer()
         player.reset_sponsorblock_stats()
+        await self._record_track_play_event(player, track)
 
         if not player.np_message_allowed or player.queue.loop_mode == pomice.LoopMode.TRACK:
             return
@@ -280,6 +343,7 @@ class MusicCommands(commands.GroupCog, name="music"):
         )
         player.record_segment_skipped(segment)
         await player.update_now_playing_embed()
+        await self._record_sponsorblock_saved(player, segment.duration_ms)
 
     async def _destroy_player_safely(self, player: CustomPlayer) -> None:
         player.cancel_disconnect_timer()
@@ -639,7 +703,7 @@ class MusicCommands(commands.GroupCog, name="music"):
         )
         await ctx.send(embed=embed)
 
-    async def _build_node_stats_embed(self) -> discord.Embed:
+    async def _collect_telemetry_and_gateway(self) -> tuple[list[Any], float | None]:
         nodes = list(self.node_pool.nodes.values())
         snapshots = list(await asyncio.gather(*(collect_node_telemetry(node) for node in nodes))) if nodes else []
         raw_latency = getattr(self.bot, "latency", float("nan"))
@@ -648,17 +712,74 @@ class MusicCommands(commands.GroupCog, name="music"):
             if isinstance(raw_latency, (int, float)) and math.isfinite(raw_latency) and raw_latency >= 0
             else None
         )
+        return snapshots, gateway_latency_ms
+
+    async def _build_node_stats_embed(self) -> discord.Embed:
+        snapshots, gateway_latency_ms = await self._collect_telemetry_and_gateway()
         return create_node_stats_embed(snapshots, gateway_latency_ms=gateway_latency_ms)
 
     @commands.hybrid_command()
     @app_commands.guild_only()
-    async def stats(self, ctx: commands.Context[Nameless]) -> None:
+    @app_commands.describe(view="Stats view: overview (default), guild, me, or node (full telemetry)")
+    async def stats(
+        self,
+        ctx: commands.Context[Nameless],
+        view: Literal["overview", "guild", "me", "node"] = "overview",
+    ) -> None:
         await ctx.defer()
 
-        embed = await self._build_node_stats_embed()
-        view = NodeTelemetryView(self._build_node_stats_embed, timeout=60.0)
-        message = await ctx.send(embed=embed, view=view)
-        view.message = message
+        if view == "node":
+            embed = await self._build_node_stats_embed()
+            telemetry_view = NodeTelemetryView(self._build_node_stats_embed, timeout=60.0)
+            message = await ctx.send(embed=embed, view=telemetry_view)
+            telemetry_view.message = message
+            return
+
+        if ctx.guild is None:
+            raise commands.CommandError("This command can only be used in a server!")
+
+        if view == "guild":
+            guild_stats = None
+            try:
+                async with db.get_session_context(commit=False) as session:
+                    guild_stats = await MusicStatsRepository(session).get_guild_stats(ctx.guild.id)
+            except RuntimeError as exc:
+                if "not initialized" not in str(exc).lower():
+                    raise
+            embed = create_listening_stats_embed(guild_stats, scope_label=ctx.guild.name, is_personal=False)
+            await ctx.send(embed=embed)
+            return
+
+        if view == "me":
+            user_stats = None
+            try:
+                async with db.get_session_context(commit=False) as session:
+                    user_stats = await MusicStatsRepository(session).get_user_stats(ctx.guild.id, ctx.author.id)
+            except RuntimeError as exc:
+                if "not initialized" not in str(exc).lower():
+                    raise
+            embed = create_listening_stats_embed(user_stats, scope_label=ctx.author.display_name, is_personal=True)
+            await ctx.send(embed=embed)
+            return
+
+        snapshots, gateway_latency_ms = await self._collect_telemetry_and_gateway()
+        guild_stats = None
+        try:
+            async with db.get_session_context(commit=False) as session:
+                guild_stats = await MusicStatsRepository(session).get_guild_stats(ctx.guild.id, top_limit=1)
+        except RuntimeError as exc:
+            if "not initialized" not in str(exc).lower():
+                raise
+
+        active_player = await self.player_manager.get_player_by_guild_id(ctx.guild.id)
+        embed = create_music_overview_embed(
+            guild_name=ctx.guild.name,
+            snapshots=snapshots,
+            gateway_latency_ms=gateway_latency_ms,
+            guild_stats=guild_stats,
+            active_player=active_player,
+        )
+        await ctx.send(embed=embed)
 
     @commands.hybrid_command()
     @app_commands.guild_only()
