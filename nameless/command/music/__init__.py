@@ -371,10 +371,14 @@ class MusicCommands(commands.GroupCog, name="music"):
         )
         await player.update_now_playing_embed()
 
-    async def _destroy_player_safely(self, player: CustomPlayer) -> None:
+    async def _destroy_player_safely(self, player: CustomPlayer) -> bool:
+        if getattr(player, "_is_destroying", False) is True:
+            return False
+        player._is_destroying = True
         player.cancel_disconnect_timer()
         with contextlib.suppress(KeyError):
             await player.destroy()
+        return True
 
     @commands.Cog.listener()
     async def on_pomice_websocket_closed(self, payload: pomice.WebSocketClosedPayload) -> None:
@@ -403,8 +407,7 @@ class MusicCommands(commands.GroupCog, name="music"):
                 guild.id,
                 payload.by_remote,
             )
-            if player is not None:
-                await self._destroy_player_safely(player)
+            if player is not None and await self._destroy_player_safely(player):
                 embed = create_info_embed("Disconnected", "Voice connection was closed.")
                 await player.send_to_trigger_channel(embed=embed, make_controller=False)
             return
@@ -424,9 +427,9 @@ class MusicCommands(commands.GroupCog, name="music"):
             voice_channel = player.channel
             has_active_playback = player.current is not None or not player.queue.is_empty
             if not isinstance(voice_channel, (discord.VoiceChannel, discord.StageChannel)) or not has_active_playback:
-                await self._destroy_player_safely(player)
-                embed = create_info_embed("Voice Connection Lost", f"{reason_label}; playback stopped.")
-                await player.send_to_trigger_channel(embed=embed, make_controller=False)
+                if await self._destroy_player_safely(player):
+                    embed = create_info_embed("Voice Connection Lost", f"{reason_label}; playback stopped.")
+                    await player.send_to_trigger_channel(embed=embed, make_controller=False)
                 return
 
             auto_pause_enabled = player.is_auto_pause_enabled
@@ -478,8 +481,7 @@ class MusicCommands(commands.GroupCog, name="music"):
             return
 
         if member.id == self.bot.user.id:
-            if not after.channel:
-                await self._destroy_player_safely(player)
+            if not after.channel and await self._destroy_player_safely(player):
                 embed = create_info_embed("Disconnected", "I have been disconnected from the voice channel.")
                 await player.send_to_trigger_channel(embed=embed, make_controller=False)
             return

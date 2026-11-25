@@ -535,3 +535,27 @@ def test_custom_player_cleanup_is_safe_when_channel_is_none() -> None:
     assert player.sponsorblock_saved_ms == 0
     assert player._current_play_event_id is None
     handle.cancel_disconnect_timer.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_4014_and_voice_state_disconnect_send_single_notice() -> None:
+    bot = _make_bot()
+    bot.user = MagicMock(id=987654)
+    cog = MusicCommands(bot)
+
+    guild = MagicMock(spec=discord.Guild, id=1234)
+    voice_channel = MagicMock(spec=discord.VoiceChannel, id=5678)
+    handle = _make_runtime_player(guild, voice_channel)
+    cog.player_manager.get_player_by_guild_id = AsyncMock(return_value=handle.player)
+
+    bot_member = MagicMock(spec=discord.Member, id=987654, guild=guild)
+    before = MagicMock(spec=discord.VoiceState, channel=voice_channel)
+    after = MagicMock(spec=discord.VoiceState, channel=None)
+
+    await asyncio.gather(
+        cog.on_pomice_websocket_closed(_make_payload(guild, 4014)),
+        cog.on_voice_state_update(bot_member, before, after),
+    )
+
+    handle.destroy.assert_awaited_once()
+    handle.send_to_trigger_channel.assert_awaited_once()

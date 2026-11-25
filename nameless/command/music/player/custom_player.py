@@ -455,8 +455,11 @@ class CustomQueue(pomice.Queue):
 
 
 class CustomPlayer(pomice.Player):
+    _is_destroying: bool = False
+
     def __init__(self, *args: Any, **kwargs: Any):
         super().__init__(*args, **kwargs)
+        self._is_destroying = False
 
         self.np_message_allowed: bool = True
         self.trigger_channel: Messageable | None = None
@@ -710,6 +713,7 @@ class CustomPlayer(pomice.Player):
 
     @override
     async def destroy(self) -> None:
+        self._is_destroying = True
         self.cancel_disconnect_timer()
         await self.disable_last_control_view()
         await super().destroy()
