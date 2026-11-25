@@ -401,10 +401,11 @@ class MusicCommands(commands.GroupCog, name="music"):
             )
             return
 
-        if payload.code == 4014:
+        if payload.code in (4014, 4022):
             logging.info(
-                "Voice websocket disconnected in guild %s (code=4014, by_remote=%s)",
+                "Voice websocket disconnected in guild %s (code=%s, by_remote=%s)",
                 guild.id,
+                payload.code,
                 payload.by_remote,
             )
             if player is not None and await self._destroy_player_safely(player):

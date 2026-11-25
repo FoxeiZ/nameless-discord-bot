@@ -649,7 +649,7 @@ class CustomPlayer(pomice.Player):
         self._auto_queue.clear()
 
     def start_disconnect_timer(self) -> None:
-        if not self._auto_disconnect_enabled:
+        if not self._auto_disconnect_enabled or self._is_destroying:
             return
 
         self.cancel_disconnect_timer()
@@ -659,8 +659,12 @@ class CustomPlayer(pomice.Player):
         if not self._auto_disconnect_enabled:
             return
 
+        current_task = asyncio.current_task()
         try:
             await asyncio.sleep(self._auto_disconnect_timeout)
+            if self._is_destroying or not self.is_connected or getattr(self, "channel", None) is None:
+                return
+
             is_empty_channel = False
             if self.channel:
                 is_empty_channel = not any(not m.bot for m in self.channel.members)
@@ -672,7 +676,8 @@ class CustomPlayer(pomice.Player):
         except asyncio.CancelledError:
             pass
         finally:
-            self._inactive_disconnect_task = None
+            if self._inactive_disconnect_task is current_task:
+                self._inactive_disconnect_task = None
 
     def cancel_disconnect_timer(self) -> None:
         if self._inactive_disconnect_task and not self._inactive_disconnect_task.done():
@@ -716,7 +721,8 @@ class CustomPlayer(pomice.Player):
         self._is_destroying = True
         self.cancel_disconnect_timer()
         await self.disable_last_control_view()
-        await super().destroy()
+        with contextlib.suppress(KeyError):
+            await super().destroy()
         self.cleanup()
 
     async def _get_youtube_recommendations(self, track: pomice.Track) -> list[str] | None:

@@ -559,3 +559,84 @@ async def test_4014_and_voice_state_disconnect_send_single_notice() -> None:
 
     handle.destroy.assert_awaited_once()
     handle.send_to_trigger_channel.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_websocket_closed_4022_destroys_player_without_reconnecting(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    bot = _make_bot()
+    cog = MusicCommands(bot)
+
+    guild = MagicMock(spec=discord.Guild, id=4022)
+    voice_channel = MagicMock(spec=discord.VoiceChannel, id=5022)
+    voice_channel.connect = AsyncMock()
+    handle = _make_runtime_player(guild, voice_channel)
+    cog.player_manager.get_player_by_guild_id = AsyncMock(return_value=handle.player)
+
+    with caplog.at_level(logging.WARNING):
+        await cog.on_pomice_websocket_closed(_make_payload(guild, 4022, by_remote=True))
+
+    handle.destroy.assert_awaited_once()
+    handle.send_to_trigger_channel.assert_awaited_once()
+    voice_channel.connect.assert_not_awaited()
+    assert "Unhandled voice websocket close" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_disconnect_timer_replacement_does_not_leak_untracked_task() -> None:
+    guild = MagicMock(spec=discord.Guild, id=9001)
+    voice_channel = MagicMock(spec=discord.VoiceChannel, id=9002)
+    voice_channel.members = []
+    handle = _make_runtime_player(guild, voice_channel)
+    player = handle.player
+    # bind the real timer methods so we exercise actual task lifecycle
+    player.start_disconnect_timer = CustomPlayer.start_disconnect_timer.__get__(player, CustomPlayer)
+    player.cancel_disconnect_timer = CustomPlayer.cancel_disconnect_timer.__get__(player, CustomPlayer)
+    player._auto_disconnect_enabled = True
+    player._auto_disconnect_timeout = 60
+
+    player.start_disconnect_timer()
+    first_task = player._inactive_disconnect_task
+    assert first_task is not None
+    # let the first timer task enter asyncio.sleep
+    await asyncio.sleep(0)
+
+    # replacing the timer cancels the first task and stores a second task
+    player.start_disconnect_timer()
+    second_task = player._inactive_disconnect_task
+    assert second_task is not None
+    assert second_task is not first_task
+
+    # let the cancelled first task run its finally block
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    # the first task's finally block must NOT clobber the second task's handle
+    assert player._inactive_disconnect_task is second_task
+
+    player.cancel_disconnect_timer()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert second_task.done()
+    assert player._inactive_disconnect_task is None
+    handle.destroy.assert_not_awaited()
+    handle.send_to_trigger_channel.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_disconnect_after_timeout_skips_already_destroying_player() -> None:
+    guild = MagicMock(spec=discord.Guild, id=9003)
+    voice_channel = MagicMock(spec=discord.VoiceChannel, id=9004)
+    voice_channel.members = []
+    handle = _make_runtime_player(guild, voice_channel)
+    player = handle.player
+    player._auto_disconnect_enabled = True
+    player._auto_disconnect_timeout = 0
+    player._is_destroying = True
+
+    with patch("nameless.command.music.player.custom_player.asyncio.sleep", new=AsyncMock()):
+        await player._disconnect_after_timeout()
+
+    handle.send_to_trigger_channel.assert_not_awaited()
+    handle.destroy.assert_not_awaited()
