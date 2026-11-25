@@ -8,7 +8,7 @@ import math
 import random
 from typing import TYPE_CHECKING, Literal, cast, final, override
 
-import aiohttp.client_exceptions
+import aiohttp
 import discord
 import pomice
 from discord import app_commands
@@ -1568,7 +1568,13 @@ class MusicCommands(commands.GroupCog, name="music"):
         if self._connect_task:
             self._connect_task.cancel()
             self._connect_task = None
-        with contextlib.suppress(aiohttp.client_exceptions.ClientConnectorError, ConnectionRefusedError):
+        with contextlib.suppress(
+            aiohttp.ClientError,
+            OSError,
+            KeyError,
+            pomice.NodeException,
+            pomice.PomiceException,
+        ):
             await self.node_pool.disconnect()
         if self.lavalink_service is not None:
             await self.lavalink_service.stop()

@@ -89,14 +89,20 @@ class LavalinkService:
     async def _start_process(self) -> None:
         """Start and supervise the Lavalink server subprocess."""
         while not self._stop_event.is_set():
+            spawn_kwargs: dict[str, object] = {
+                "cwd": CWD,
+                "stdout": asyncio.subprocess.PIPE,
+                "stdin": asyncio.subprocess.DEVNULL,
+                "stderr": asyncio.subprocess.STDOUT,
+            }
+            if os.name != "nt":
+                spawn_kwargs["start_new_session"] = True
+
             self._process = await asyncio.create_subprocess_exec(
                 "java",
                 "-jar",
                 LAVALINK_BIN.name,
-                cwd=CWD,
-                stdout=asyncio.subprocess.PIPE,
-                stdin=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
+                **spawn_kwargs,  # type: ignore[arg-type]
             )
 
             for task in self._monitor_tasks:
@@ -117,36 +123,71 @@ class LavalinkService:
             with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(self._stop_event.wait(), timeout=5)
 
+    async def _terminate_process(self, proc: asyncio.subprocess.Process) -> None:
+        """Terminate the Lavalink process and any child processes (such as Windows java shims)."""
+        if proc.returncode is not None:
+            return
+
+        if os.name == "nt":
+            # on Windows, PATH 'java' is often Oracle's javapath shim which spawns the real JDK
+            # java.exe as a child process; proc.terminate() only kills the shim and orphans the JVM,
+            # while CTRL_C_EVENT is ignored inside dev.py's CREATE_NEW_PROCESS_GROUP
+            with contextlib.suppress(OSError):
+                killer = await asyncio.create_subprocess_exec(
+                    "taskkill",
+                    "/F",
+                    "/T",
+                    "/PID",
+                    str(proc.pid),
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL,
+                )
+                with contextlib.suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(killer.wait(), timeout=5)
+
+            if proc.returncode is None:
+                with contextlib.suppress(ProcessLookupError, OSError):
+                    proc.kill()
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(proc.wait(), timeout=5)
+            return
+
+        killpg = getattr(os, "killpg", None)
+        sigint = getattr(signal, "SIGINT", None)
+        sigterm = getattr(signal, "SIGTERM", None)
+        sigkill = getattr(signal, "SIGKILL", None)
+        steps: list[tuple[int | None, float]] = [(sigint, 5.0), (sigterm, 5.0), (sigkill, 1.0)]
+        for sig, timeout in steps:
+            if callable(killpg) and isinstance(sig, int):
+                with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                    killpg(proc.pid, sig)
+            elif sig == sigkill:
+                with contextlib.suppress(ProcessLookupError, OSError):
+                    proc.kill()
+            else:
+                with contextlib.suppress(ProcessLookupError, OSError):
+                    proc.terminate()
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(proc.wait(), timeout=timeout)
+            if proc.returncode is not None:
+                break
+
     async def stop(self) -> None:
         """Stop the Lavalink server and cancel background start tasks."""
         self._stop_event.set()
 
-        def _send_signal(p: asyncio.subprocess.Process) -> None:
-            if os.name != "nt":
-                p.send_signal(signal.SIGINT)
-            else:
-                p.send_signal(signal.CTRL_C_EVENT)
-
         with contextlib.suppress(ProcessLookupError, ConnectionResetError, ConnectionRefusedError):
             if self._process is not None and self._process.returncode is None:
-                p = self._process
-                for cb, timeout in [
-                    (lambda: _send_signal(p), 10),
-                    (p.terminate, 10),
-                    (p.kill, 1),
-                ]:
-                    with contextlib.suppress(Exception):
-                        cb()
-                    with contextlib.suppress(asyncio.TimeoutError):
-                        await asyncio.wait_for(p.wait(), timeout=timeout)
-                    if p.returncode is not None:
-                        break
-                self._process = None
+                await self._terminate_process(self._process)
+            self._process = None
 
-        for monitor_task in self._monitor_tasks:
+        monitor_tasks = list(self._monitor_tasks)
+        self._monitor_tasks.clear()
+        for monitor_task in monitor_tasks:
             if not monitor_task.done():
                 monitor_task.cancel()
-        self._monitor_tasks.clear()
+        if monitor_tasks:
+            await asyncio.gather(*monitor_tasks, return_exceptions=True)
 
         if self._start_task is not None and not self._start_task.done():
             self._start_task.cancel()
@@ -189,6 +230,13 @@ class LavalinkService:
                         "Lavalink will not restart until this is resolved. "
                         "Please check your network connection and ensure your credentials are correct.",
                     )
+                    self._stop_event.set()
+                elif "PortInUseException" in decoded or "was already in use" in decoded:
+                    logger.error(
+                        "Lavalink failed to start because its configured port is already in use: %s",
+                        decoded,
+                    )
+                    logger.error("Stopping Lavalink auto-restart. Stop the conflicting process or update server.port.")
                     self._stop_event.set()
             except Exception as e:
                 logger.debug("Failed to parse Lavalink output: %s", e)

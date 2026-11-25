@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
+import pomice
 import pytest
 from nameless.command.chatbot.cog import ChatbotCog
 from nameless.command.music import MusicCommands
@@ -240,3 +241,70 @@ async def test_lavalink_service_plugin_check_survives_network_error(tmp_path: Pa
         result = await service._check_plugin_version(auto_update=False)
 
     assert result is True
+
+
+@pytest.mark.asyncio
+async def test_lavalink_service_stop_kills_windows_process_tree() -> None:
+    cfg = NamelessConfig()
+    bot = _create_mock_bot(cfg)
+    service = LavalinkService(bot)
+
+    fake_proc = MagicMock(spec=asyncio.subprocess.Process)
+    fake_proc.pid = 7984
+    fake_proc.returncode = None
+    fake_proc.wait = AsyncMock(side_effect=lambda: setattr(fake_proc, "returncode", 0) or 0)
+    fake_proc.kill = MagicMock()
+    service._process = fake_proc
+
+    fake_killer = MagicMock(spec=asyncio.subprocess.Process)
+    fake_killer.wait = AsyncMock(return_value=0)
+
+    with (
+        patch("nameless.command.music.service.os.name", "nt"),
+        patch(
+            "nameless.command.music.service.asyncio.create_subprocess_exec",
+            new=AsyncMock(return_value=fake_killer),
+        ) as mock_exec,
+    ):
+        await service.stop()
+
+    mock_exec.assert_awaited_once_with(
+        "taskkill",
+        "/F",
+        "/T",
+        "/PID",
+        "7984",
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    fake_proc.send_signal.assert_not_called()
+    assert service._process is None
+
+
+@pytest.mark.asyncio
+async def test_lavalink_service_monitor_halts_restart_on_port_in_use() -> None:
+    cfg = NamelessConfig()
+    bot = _create_mock_bot(cfg)
+    service = LavalinkService(bot)
+
+    reader = asyncio.StreamReader()
+    reader.feed_data(b"Web server failed to start. Port 18233 was already in use.\n")
+    reader.feed_eof()
+
+    await service._monitor_lavalink_output(reader)
+    assert service._stop_event.is_set() is True
+
+
+@pytest.mark.asyncio
+async def test_music_cog_unload_suppresses_disconnect_errors() -> None:
+    mock_service = MagicMock(spec=LavalinkService)
+    mock_service.stop = AsyncMock()
+
+    cog = MusicCommands.__new__(MusicCommands)
+    cog._connect_task = None
+    cog.node_pool = MagicMock()
+    cog.node_pool.disconnect = AsyncMock(side_effect=pomice.NodeRestException("node already closed"))
+    cog.lavalink_service = mock_service
+
+    await cog.cog_unload()
+    mock_service.stop.assert_awaited_once()
