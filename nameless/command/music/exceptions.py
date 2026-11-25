@@ -52,7 +52,7 @@ class ConnectionFailedError(MusicError):
 
 class AutoplayDisabledError(MusicError):
     def __init__(self):
-        super().__init__("Autoplay is currently disabled. Enable it with `/music autoplay enable`.")
+        super().__init__("Autoplay is currently disabled. Enable it with `/music settings autoplay`.")
 
 
 class AutoplayPopulateError(MusicError):

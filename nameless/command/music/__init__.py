@@ -18,6 +18,7 @@ from nameless.command.music.node import ResumableNode
 from nameless.command.music.telemetry import collect_node_telemetry
 from nameless.config import LavalinkNode
 from nameless.custom.ui import NamelessPaginatedView
+from nameless.db import PlayerSettingsRepository, db
 
 from .cache import TrackCache
 from .exceptions import (
@@ -37,6 +38,7 @@ from .ui.embeds import (
     create_eq_preview_embed,
     create_error_embed,
     create_error_embed_from_exception,
+    create_guild_defaults_embed,
     create_info_embed,
     create_node_stats_embed,
     create_now_playing_embed,
@@ -1111,31 +1113,91 @@ class MusicCommands(commands.GroupCog, name="music"):
         embed = create_success_embed("Seeked", f"Seeked to **{pos_str}**")
         await ctx.send(embed=embed)
 
-    @commands.hybrid_group(name="autoplay", with_app_command=True)
-    async def autoplay(self, ctx: commands.Context[Nameless]):
+    async def _load_or_update_guild_defaults(
+        self,
+        guild_id: int,
+        *,
+        volume: int | None = None,
+        eq_preset: str | None = None,
+        auto_pause: bool | None = None,
+        autoplay: bool | None = None,
+    ) -> tuple[int, str | None, bool, bool, bool]:
+        has_updates = any(val is not None for val in (volume, eq_preset, auto_pause, autoplay))
+
+        try:
+            if not has_updates:
+                async with db.get_session_context(commit=False) as session:
+                    repo = PlayerSettingsRepository(session)
+                    persisted = await repo.get_by_guild_id(guild_id)
+                if persisted is None:
+                    return 100, None, self.bot.config.music.auto_pause, True, False
+                return (
+                    persisted.default_volume,
+                    persisted.default_eq_preset,
+                    persisted.auto_pause,
+                    persisted.autoplay,
+                    False,
+                )
+
+            async with db.get_session_context() as session:
+                repo = PlayerSettingsRepository(session)
+                settings = await repo.get_or_create_settings(
+                    guild_id,
+                    auto_pause=self.bot.config.music.auto_pause,
+                )
+                if volume is not None:
+                    settings = await repo.set_default_volume(guild_id, volume)
+                if eq_preset is not None:
+                    preset_value = None if eq_preset == "none" else eq_preset
+                    settings = await repo.set_default_eq_preset(guild_id, preset_value)
+                if auto_pause is not None:
+                    settings = await repo.set_auto_pause(guild_id, auto_pause)
+                if autoplay is not None:
+                    settings = await repo.set_autoplay(guild_id, autoplay)
+
+                return (
+                    settings.default_volume,
+                    settings.default_eq_preset,
+                    settings.auto_pause,
+                    settings.autoplay,
+                    True,
+                )
+        except RuntimeError as exc:
+            if "not initialized" in str(exc).lower():
+                raise commands.CommandError("Guild settings storage is currently unavailable.") from exc
+            raise
+
+    @commands.hybrid_group(name="settings", with_app_command=True)
+    async def settings(self, ctx: commands.Context[Nameless]) -> None:
         if ctx.invoked_subcommand is None:
             await ctx.send_help(ctx.command)
 
-    @autoplay.command(name="toggle")
+    @settings.command(name="autoplay")
     @app_commands.guild_only()
-    async def autoplay_toggle(self, ctx: commands.Context[Nameless]) -> None:
+    @app_commands.describe(enabled="Enable or disable autoplay for this session (omit to toggle)")
+    async def settings_autoplay(self, ctx: commands.Context[Nameless], enabled: bool | None = None) -> None:
         player = await self.player_manager.get_or_create_player(ctx)
 
-        player.toggle_autoplay()
+        if enabled is None:
+            player.toggle_autoplay()
+        else:
+            player.set_autoplay(enabled)
+
         if player.is_autoplay_enabled:
             await player.refresh_auto_queue()
 
-        # Update the last control message if it exists
+        # update the last control message if it exists
         await player.update_now_playing_embed()
 
         embed = create_success_embed(
-            "Autoplay Toggled", f"Autoplay mode has been {'enabled' if player.is_autoplay_enabled else 'disabled'}"
+            "Autoplay Updated",
+            f"Autoplay mode has been {'enabled' if player.is_autoplay_enabled else 'disabled'}",
         )
         await ctx.send(embed=embed)
 
-    @autoplay.command(name="refresh")
+    @settings.command(name="autoplay_refresh")
     @app_commands.guild_only()
-    async def autoplay_refresh(self, ctx: commands.Context[Nameless]) -> None:
+    async def settings_autoplay_refresh(self, ctx: commands.Context[Nameless]) -> None:
         await ctx.defer()
 
         player = await self.player_manager.get_or_create_player(ctx)
@@ -1150,48 +1212,103 @@ class MusicCommands(commands.GroupCog, name="music"):
 
         await player.refresh_auto_queue()
 
-        # Update the last control message if it exists
+        # update the last control message if it exists
         await player.update_now_playing_embed()
 
         embed = create_success_embed("Autoplay Refreshed", "Autoplay queue has been refreshed")
         await ctx.send(embed=embed)
 
-    @commands.hybrid_group(name="auto_disconnect")
-    async def auto_disconnect(self, ctx: commands.Context[Nameless]):
-        if ctx.invoked_subcommand is None:
-            await ctx.send_help(ctx.command)
-
-    # scaffold
-    @auto_disconnect.command(name="set")
+    @settings.command(name="auto_disconnect")
     @app_commands.guild_only()
-    @app_commands.describe(timeout="Timeout in seconds (0 to disable)")
-    async def set_auto_disconnect(self, ctx: commands.Context[Nameless], timeout: int) -> None:
-        if timeout < 0:
+    @app_commands.describe(
+        enabled="Enable or disable auto-disconnect (omit to toggle or infer from timeout)",
+        timeout="Inactivity timeout in seconds (0 to disable)",
+    )
+    async def settings_auto_disconnect(
+        self,
+        ctx: commands.Context[Nameless],
+        enabled: bool | None = None,
+        timeout: int | None = None,
+    ) -> None:
+        if timeout is not None and timeout < 0:
             raise InvalidParameterError("timeout", f"{timeout}. Must be 0 or positive.")
+        if enabled is True and timeout == 0:
+            raise InvalidParameterError("timeout", "0. Timeout must be positive when enabling auto-disconnect.")
 
         player = await self.player_manager.get_or_create_player(ctx)
-        if timeout == 0:
+        if enabled is None and timeout is None:
+            player.set_auto_disconnect(not player.is_auto_disconnect_enabled)
+        elif timeout == 0:
             player.set_auto_disconnect(False, 0)
-            embed = create_success_embed(
-                "Auto-Disconnect Disabled",
-                "Auto-disconnect has been disabled",
-            )
+        elif enabled is False:
+            player.set_auto_disconnect(False, timeout)
         else:
             player.set_auto_disconnect(True, timeout)
+
+        if player.is_auto_disconnect_enabled:
             embed = create_success_embed(
-                "Auto-Disconnect Set",
-                f"Auto-disconnect timeout set to **{timeout} seconds**",
+                "Auto-Disconnect Updated",
+                f"Auto-disconnect is **enabled** (timeout: **{player._auto_disconnect_timeout} seconds**)",
+            )
+        else:
+            embed = create_success_embed(
+                "Auto-Disconnect Updated",
+                "Auto-disconnect has been **disabled**",
             )
         await ctx.send(embed=embed)
 
-    @auto_disconnect.command(name="toggle")
+    @settings.command(name="defaults")
     @app_commands.guild_only()
-    async def toggle_auto_disconnect(self, ctx: commands.Context[Nameless]) -> None:
-        player = await self.player_manager.get_or_create_player(ctx)
-        player.set_auto_disconnect(not player.is_auto_disconnect_enabled)
-        embed = create_success_embed(
-            "Auto-Disconnect Toggled",
-            f"Auto-disconnect has been {'enabled' if player.is_auto_disconnect_enabled else 'disabled'}",
+    @app_commands.describe(
+        volume="Default playback volume (0-200)",
+        eq_preset="Default filter preset for new sessions ('none' clears preset)",
+        auto_pause="Automatically pause when the voice channel empties",
+        autoplay="Enable autoplay by default for new sessions",
+    )
+    async def settings_defaults(
+        self,
+        ctx: commands.Context[Nameless],
+        volume: int | None = None,
+        eq_preset: Literal[
+            "none",
+            "flat",
+            "bassboost",
+            "nightcore",
+            "vaporwave",
+            "lofi",
+            "8d",
+            "metal",
+            "piano",
+        ]
+        | None = None,
+        auto_pause: bool | None = None,
+        autoplay: bool | None = None,
+    ) -> None:
+        if ctx.guild is None:
+            raise commands.CommandError("This command can only be used in a server!")
+
+        if volume is not None and not 0 <= volume <= 200:
+            raise InvalidVolumeError(volume)
+
+        (
+            default_volume,
+            default_eq_preset,
+            default_auto_pause,
+            default_autoplay,
+            updated,
+        ) = await self._load_or_update_guild_defaults(
+            ctx.guild.id,
+            volume=volume,
+            eq_preset=eq_preset,
+            auto_pause=auto_pause,
+            autoplay=autoplay,
+        )
+        embed = create_guild_defaults_embed(
+            default_volume=default_volume,
+            default_eq_preset=default_eq_preset,
+            auto_pause=default_auto_pause,
+            autoplay=default_autoplay,
+            updated=updated,
         )
         await ctx.send(embed=embed)
 

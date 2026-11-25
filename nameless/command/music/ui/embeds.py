@@ -368,3 +368,27 @@ def create_node_stats_embed(
         )
 
     return embed
+
+
+def create_guild_defaults_embed(
+    *,
+    default_volume: int,
+    default_eq_preset: str | None,
+    auto_pause: bool,
+    autoplay: bool,
+    updated: bool = False,
+) -> discord.Embed:
+    """Build an embed displaying a guild's persisted default music player settings."""
+    title = "✅ Guild Defaults Updated" if updated else "⚙️ Guild Music Defaults"
+    color = discord.Color.green() if updated else discord.Color.blue()
+    embed = discord.Embed(title=title, color=color)
+    embed.add_field(name="Default Volume", value=f"**{default_volume}%**", inline=True)
+    embed.add_field(
+        name="Default EQ Preset",
+        value=f"**{default_eq_preset}**" if default_eq_preset else "None (Flat)",
+        inline=True,
+    )
+    embed.add_field(name="Auto-Pause", value="Enabled" if auto_pause else "Disabled", inline=True)
+    embed.add_field(name="Autoplay", value="Enabled" if autoplay else "Disabled", inline=True)
+    embed.set_footer(text="Applied automatically when the bot joins a voice channel.")
+    return embed
