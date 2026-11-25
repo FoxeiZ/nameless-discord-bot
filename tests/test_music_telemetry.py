@@ -94,30 +94,27 @@ async def test_custom_player_dispatches_segment_skipped_and_absorbs_plugin_event
 
 
 @pytest.mark.asyncio
-async def test_on_pomice_segment_skipped_notifies_trigger_channel() -> None:
+async def test_on_pomice_segment_skipped_updates_counters_and_np_embed() -> None:
     cog = MusicCommands.__new__(MusicCommands)
-    player = MagicMock(spec=CustomPlayer)
-    player.guild = MagicMock(spec=discord.Guild)
-    player.guild.id = 999
-    player.current = MagicMock(spec=pomice.Track)
-    player.current.title = "Sample Track"
-    player.send_to_trigger_channel = AsyncMock()
+    player = CustomPlayer.__new__(CustomPlayer)
+    player._guild = MagicMock(spec=discord.Guild)
+    player._guild.id = 999
+    player._current = MagicMock(spec=pomice.Track)
+    player._current.title = "Sample Track"
+    player._segments_skipped = 0
+    player._sponsorblock_saved_ms = 0
+    send_mock = AsyncMock()
+    update_np_mock = AsyncMock()
+    player.send_to_trigger_channel = send_mock
+    player.update_now_playing_embed = update_np_mock
 
     segment = SponsorBlockSegment(category="music_offtopic", start=5_000, end=35_000)
     await MusicCommands.on_pomice_segment_skipped(cog, player, segment)
 
-    player.send_to_trigger_channel.assert_awaited_once()
-    call_kwargs = player.send_to_trigger_channel.call_args.kwargs
-    embed = call_kwargs["embed"]
-    assert isinstance(embed, discord.Embed)
-    assert embed.description is not None
-    assert "music offtopic" in embed.description
-    assert "00:05" in embed.description
-    assert "00:35" in embed.description
-    assert "Sample Track" in embed.description
-    assert call_kwargs["make_controller"] is False
-    assert call_kwargs["silent"] is True
-    assert call_kwargs["delete_after"] == 15.0
+    assert player.segments_skipped == 1
+    assert player.sponsorblock_saved_ms == 30_000
+    update_np_mock.assert_awaited_once()
+    send_mock.assert_not_awaited()
 
 
 @pytest.mark.asyncio

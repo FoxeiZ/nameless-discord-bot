@@ -5,16 +5,19 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, cast, overload
 
 import discord
+import pomice
 from discord.ext import commands
 
+from nameless.command.music.player.sponsorblock import (
+    DEFAULT_SPONSORBLOCK_MODE,
+    resolve_sponsorblock_categories,
+)
 from nameless.db import PlayerSettingsRepository, db
 
 from .exceptions import ConnectionFailedError, NotInVoiceError
 from .player import CustomPlayer
 
 if TYPE_CHECKING:
-    import pomice
-
     from nameless.nameless import Nameless
 
 
@@ -55,6 +58,8 @@ class PlayerSnapshot:
     # metadata
     is_current_track_autoplay: bool = False
     previous_track: pomice.Track | None = None
+    sponsorblock_mode: str = DEFAULT_SPONSORBLOCK_MODE
+    sponsorblock_categories: tuple[str, ...] = ()
 
     @classmethod
     async def capture(cls, player: CustomPlayer) -> PlayerSnapshot:
@@ -100,6 +105,8 @@ class PlayerSnapshot:
             # metadata
             is_current_track_autoplay=player.is_current_track_autoplay,
             previous_track=player._previous,
+            sponsorblock_mode=player.sponsorblock_mode,
+            sponsorblock_categories=player.sponsorblock_categories,
         )
 
     async def restore(self, player: CustomPlayer) -> None:
@@ -112,6 +119,14 @@ class PlayerSnapshot:
         player.np_message_allowed = self.np_message_allowed
         player._is_current_track_autoplay = self.is_current_track_autoplay
         player._previous = self.previous_track
+
+        try:
+            await player.set_sponsorblock_categories(
+                self.sponsorblock_categories,
+                mode=self.sponsorblock_mode,
+            )
+        except (ValueError, pomice.NodeRestException) as exc:
+            logging.warning("Failed to restore SponsorBlock settings for guild %s: %s", self.guild_id, exc)
 
         # restore filters
         if self.speed != 1.0 or self.pitch != 1.0 or self.rate != 1.0:
@@ -337,6 +352,20 @@ class PlayerManager:
                     settings.default_eq_preset,
                     player.guild.id,
                 )
+
+        try:
+            sb_categories = resolve_sponsorblock_categories(
+                settings.sponsorblock_mode,
+                settings.sponsorblock_categories,
+            )
+            await player.set_sponsorblock_categories(sb_categories, mode=settings.sponsorblock_mode)
+        except (ValueError, pomice.NodeRestException) as exc:
+            logging.warning(
+                "Failed to apply persisted SponsorBlock settings (%r) for guild %s: %s",
+                settings.sponsorblock_mode,
+                player.guild.id,
+                exc,
+            )
 
     def _get_custom_player_class(self):
         return CustomPlayer

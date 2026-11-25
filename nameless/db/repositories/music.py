@@ -6,11 +6,18 @@ from typing import TYPE_CHECKING
 
 from sqlmodel import select
 
+from nameless.command.music.player.sponsorblock import (
+    DEFAULT_SPONSORBLOCK_MODE,
+    VALID_SPONSORBLOCK_MODES,
+    serialize_sponsorblock_categories,
+)
 from nameless.db.models.music import PlayerSettings
 from nameless.db.repositories.base import BaseRepository
 from nameless.db.repositories.guild import GuildRepository
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -24,6 +31,14 @@ class PlayerSettingsRepository(BaseRepository[PlayerSettings]):
     def _validate_volume(volume: int) -> None:
         if not 0 <= volume <= 500:
             raise ValueError(f"default_volume must be between 0 and 500, got {volume}")
+
+    @staticmethod
+    def _validate_sponsorblock_mode(mode: str) -> str:
+        normalized = mode.strip().lower()
+        if normalized not in VALID_SPONSORBLOCK_MODES:
+            valid = ", ".join(VALID_SPONSORBLOCK_MODES)
+            raise ValueError(f"sponsorblock_mode must be one of {valid}, got {mode!r}")
+        return normalized
 
     async def get_by_guild_id(self, guild_id: int) -> PlayerSettings | None:
         """Return persisted settings for a guild, if present."""
@@ -39,6 +54,8 @@ class PlayerSettingsRepository(BaseRepository[PlayerSettings]):
         default_eq_preset: str | None = None,
         auto_pause: bool = True,
         autoplay: bool = True,
+        sponsorblock_mode: str = DEFAULT_SPONSORBLOCK_MODE,
+        sponsorblock_categories: str | None = None,
     ) -> PlayerSettings:
         """Return settings for a guild, creating default settings if absent."""
         settings = await self.get_by_guild_id(guild_id)
@@ -46,6 +63,7 @@ class PlayerSettingsRepository(BaseRepository[PlayerSettings]):
             return settings
 
         self._validate_volume(default_volume)
+        validated_mode = self._validate_sponsorblock_mode(sponsorblock_mode)
         await GuildRepository(self.session).get_or_create(guild_id)
         settings = PlayerSettings(
             GuildId=guild_id,
@@ -53,6 +71,8 @@ class PlayerSettingsRepository(BaseRepository[PlayerSettings]):
             default_eq_preset=default_eq_preset,
             auto_pause=auto_pause,
             autoplay=autoplay,
+            sponsorblock_mode=validated_mode,
+            sponsorblock_categories=sponsorblock_categories,
         )
         return await self.create(settings)
 
@@ -85,6 +105,21 @@ class PlayerSettingsRepository(BaseRepository[PlayerSettings]):
         """Persist whether autoplay is enabled by default for the guild."""
         settings = await self.get_or_create_settings(guild_id)
         settings.autoplay = enabled
+        return await self._commit_and_refresh(settings)
+
+    async def set_sponsorblock(
+        self,
+        guild_id: int,
+        mode: str,
+        categories: Iterable[str] | None = None,
+    ) -> PlayerSettings:
+        """Persist the guild's SponsorBlock mode and optional custom categories."""
+        validated_mode = self._validate_sponsorblock_mode(mode)
+        settings = await self.get_or_create_settings(guild_id)
+        settings.sponsorblock_mode = validated_mode
+        if categories is not None:
+            serialized = serialize_sponsorblock_categories(categories)
+            settings.sponsorblock_categories = serialized or None
         return await self._commit_and_refresh(settings)
 
     async def delete_by_guild_id(self, guild_id: int) -> bool:

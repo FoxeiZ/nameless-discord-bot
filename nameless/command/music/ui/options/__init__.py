@@ -6,15 +6,17 @@ import discord
 from discord.ui import Select, View
 
 from nameless.command.music.player.presets import PRESETS
-from nameless.command.music.ui.embeds import create_eq_preview_embed
+from nameless.command.music.ui.embeds import create_eq_preview_embed, create_sponsorblock_embed
 from nameless.command.music.ui.options.eq import EQSettingsView
 from nameless.command.music.ui.options.general import GeneralSettingsModal
+from nameless.command.music.ui.options.sponsorblock import SponsorBlockSettingsView
 
 __all__ = (
     "EQSettingsView",
     "GeneralSettingsModal",
     "PlayerOptionsMenuView",
     "PresetSelectView",
+    "SponsorBlockSettingsView",
 )
 
 if TYPE_CHECKING:
@@ -68,6 +70,12 @@ class PlayerOptionsSelect(Select[PlayerOptionsMenuView]):
                 description="Apply audio presets (Bassboost, Nightcore, etc.)",
                 emoji="✨",
             ),
+            discord.SelectOption(
+                label=f"SponsorBlock ({player.sponsorblock_mode})",
+                value="sponsorblock",
+                description="Configure SponsorBlock presets and categories",
+                emoji="⏭️",
+            ),
         ]
 
         super().__init__(
@@ -118,6 +126,20 @@ class PlayerOptionsSelect(Select[PlayerOptionsMenuView]):
                 color=discord.Color.blue(),
             )
             view = PresetSelectView(self.player)
+            await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
+            view.message = await interaction.original_response()
+
+        elif selected == "sponsorblock":
+            embed = create_sponsorblock_embed(
+                mode=self.player.sponsorblock_mode,
+                categories=self.player.sponsorblock_categories,
+            )
+            view = SponsorBlockSettingsView(
+                guild_id=self.player.guild.id,
+                player=self.player,
+                mode=self.player.sponsorblock_mode,
+                categories=self.player.sponsorblock_categories,
+            )
             await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
             view.message = await interaction.original_response()
 

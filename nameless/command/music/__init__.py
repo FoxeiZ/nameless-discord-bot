@@ -15,6 +15,11 @@ from discord import app_commands
 from discord.ext import commands
 
 from nameless.command.music.node import ResumableNode
+from nameless.command.music.player.sponsorblock import (
+    DEFAULT_SPONSORBLOCK_MODE,
+    normalize_sponsorblock_categories,
+    resolve_sponsorblock_categories,
+)
 from nameless.command.music.telemetry import collect_node_telemetry
 from nameless.config import LavalinkNode
 from nameless.custom.ui import NamelessPaginatedView
@@ -44,10 +49,11 @@ from .ui.embeds import (
     create_now_playing_embed,
     create_playlist_embed,
     create_queue_embed,
+    create_sponsorblock_embed,
     create_success_embed,
     format_duration,
 )
-from .ui.options import EQSettingsView
+from .ui.options import EQSettingsView, SponsorBlockSettingsView
 from .ui.track_selector import TrackSelector
 from .ui.vote_skip import VoteSkipView
 
@@ -211,6 +217,7 @@ class MusicCommands(commands.GroupCog, name="music"):
     @commands.Cog.listener()
     async def on_pomice_track_start(self, player: CustomPlayer, track: pomice.Track):
         player.cancel_disconnect_timer()
+        player.reset_sponsorblock_stats()
 
         if not player.np_message_allowed or player.queue.loop_mode == pomice.LoopMode.TRACK:
             return
@@ -260,7 +267,6 @@ class MusicCommands(commands.GroupCog, name="music"):
     async def on_pomice_segment_skipped(self, player: CustomPlayer, segment: SponsorBlockSegment) -> None:
         guild_id = player.guild.id if player.guild else "Unknown"
         track_title = player.current.title if player.current else "Unknown track"
-        category_label = segment.category.replace("_", " ")
         start_fmt = format_duration(segment.start)
         end_fmt = format_duration(segment.end)
         logging.info(
@@ -271,16 +277,8 @@ class MusicCommands(commands.GroupCog, name="music"):
             track_title,
             guild_id,
         )
-        embed = create_info_embed(
-            "SponsorBlock",
-            f"Skipped **{category_label}** segment (`{start_fmt}` -> `{end_fmt}`) on **{track_title}**.",
-        )
-        await player.send_to_trigger_channel(
-            embed=embed,
-            make_controller=False,
-            delete_after=15.0,
-            silent=True,
-        )
+        player.record_segment_skipped(segment)
+        await player.update_now_playing_embed()
 
     async def _destroy_player_safely(self, player: CustomPlayer) -> None:
         player.cancel_disconnect_timer()
@@ -1121,7 +1119,7 @@ class MusicCommands(commands.GroupCog, name="music"):
         eq_preset: str | None = None,
         auto_pause: bool | None = None,
         autoplay: bool | None = None,
-    ) -> tuple[int, str | None, bool, bool, bool]:
+    ) -> tuple[int, str | None, bool, bool, str, bool]:
         has_updates = any(val is not None for val in (volume, eq_preset, auto_pause, autoplay))
 
         try:
@@ -1130,12 +1128,13 @@ class MusicCommands(commands.GroupCog, name="music"):
                     repo = PlayerSettingsRepository(session)
                     persisted = await repo.get_by_guild_id(guild_id)
                 if persisted is None:
-                    return 100, None, self.bot.config.music.auto_pause, True, False
+                    return 100, None, self.bot.config.music.auto_pause, True, DEFAULT_SPONSORBLOCK_MODE, False
                 return (
                     persisted.default_volume,
                     persisted.default_eq_preset,
                     persisted.auto_pause,
                     persisted.autoplay,
+                    persisted.sponsorblock_mode,
                     False,
                 )
 
@@ -1160,6 +1159,7 @@ class MusicCommands(commands.GroupCog, name="music"):
                     settings.default_eq_preset,
                     settings.auto_pause,
                     settings.autoplay,
+                    settings.sponsorblock_mode,
                     True,
                 )
         except RuntimeError as exc:
@@ -1295,6 +1295,7 @@ class MusicCommands(commands.GroupCog, name="music"):
             default_eq_preset,
             default_auto_pause,
             default_autoplay,
+            default_sponsorblock_mode,
             updated,
         ) = await self._load_or_update_guild_defaults(
             ctx.guild.id,
@@ -1308,9 +1309,121 @@ class MusicCommands(commands.GroupCog, name="music"):
             default_eq_preset=default_eq_preset,
             auto_pause=default_auto_pause,
             autoplay=default_autoplay,
+            sponsorblock_mode=default_sponsorblock_mode,
             updated=updated,
         )
         await ctx.send(embed=embed)
+
+    @settings.command(name="sponsorblock")
+    @app_commands.guild_only()
+    @app_commands.describe(
+        mode="SponsorBlock preset (off, music, strict, or custom)",
+        categories="Comma-separated categories for custom mode (e.g. sponsor,selfpromo,intro)",
+    )
+    async def settings_sponsorblock(
+        self,
+        ctx: commands.Context[Nameless],
+        mode: Literal["off", "music", "strict", "custom"] | None = None,
+        categories: str | None = None,
+    ) -> None:
+        if ctx.guild is None:
+            raise commands.CommandError("This command can only be used in a server!")
+
+        guild_id = ctx.guild.id
+        active_player = await self.player_manager.get_player_by_guild_id(guild_id)
+
+        parsed_custom: tuple[str, ...] | None = None
+        if categories is not None:
+            raw_parts = [part.strip() for part in categories.split(",") if part.strip()]
+            try:
+                parsed_custom = normalize_sponsorblock_categories(raw_parts)
+            except ValueError as exc:
+                raise InvalidParameterError("categories", str(exc)) from exc
+            if mode is None:
+                mode = "custom"
+
+        if mode is None:
+            current_mode = active_player.sponsorblock_mode if active_player is not None else DEFAULT_SPONSORBLOCK_MODE
+            current_categories = (
+                active_player.sponsorblock_categories
+                if active_player is not None
+                else resolve_sponsorblock_categories(current_mode)
+            )
+            persisted = True
+            try:
+                async with db.get_session_context(commit=False) as session:
+                    repo = PlayerSettingsRepository(session)
+                    stored = await repo.get_by_guild_id(guild_id)
+                if stored is not None:
+                    current_mode = stored.sponsorblock_mode
+                    current_categories = resolve_sponsorblock_categories(
+                        stored.sponsorblock_mode,
+                        stored.sponsorblock_categories,
+                    )
+            except RuntimeError as exc:
+                if "not initialized" in str(exc).lower():
+                    persisted = False
+                else:
+                    raise
+
+            embed = create_sponsorblock_embed(
+                mode=current_mode,
+                categories=current_categories,
+                updated=False,
+                persisted=persisted,
+            )
+            view = SponsorBlockSettingsView(
+                guild_id=guild_id,
+                player=active_player,
+                mode=current_mode,
+                categories=current_categories,
+            )
+            message = await ctx.send(embed=embed, view=view)
+            view.message = message
+            return
+
+        effective_categories: tuple[str, ...]
+        persisted = True
+        try:
+            async with db.get_session_context() as session:
+                repo = PlayerSettingsRepository(session)
+                existing = await repo.get_by_guild_id(guild_id)
+                custom_source: str | tuple[str, ...] | None = (
+                    parsed_custom
+                    if parsed_custom is not None
+                    else (existing.sponsorblock_categories if existing is not None else None)
+                )
+                effective_categories = resolve_sponsorblock_categories(mode, custom_source)
+                await repo.set_sponsorblock(
+                    guild_id,
+                    mode,
+                    categories=effective_categories if (mode == "custom" and parsed_custom is not None) else None,
+                )
+        except RuntimeError as exc:
+            if "not initialized" in str(exc).lower():
+                raise commands.CommandError("Guild settings storage is currently unavailable.") from exc
+            raise
+
+        if active_player is not None:
+            try:
+                await active_player.set_sponsorblock_categories(effective_categories, mode=mode)
+            except pomice.NodeRestException as exc:
+                logging.warning("Failed to sync SponsorBlock categories for guild %s: %s", guild_id, exc)
+
+        embed = create_sponsorblock_embed(
+            mode=mode,
+            categories=effective_categories,
+            updated=True,
+            persisted=persisted,
+        )
+        view = SponsorBlockSettingsView(
+            guild_id=guild_id,
+            player=active_player,
+            mode=mode,
+            categories=effective_categories,
+        )
+        message = await ctx.send(embed=embed, view=view)
+        view.message = message
 
     @override
     async def cog_unload(self) -> None:

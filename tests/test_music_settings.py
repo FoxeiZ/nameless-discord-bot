@@ -106,7 +106,7 @@ async def test_music_command_tree_headroom_and_settings_subgroup() -> None:
     settings_group = next(cmd for cmd in top_level_children if cmd.name == "settings")
     assert isinstance(settings_group, commands.HybridGroup)
     subcommand_names = {sub.name for sub in settings_group.commands}
-    assert subcommand_names == {"autoplay", "autoplay_refresh", "auto_disconnect", "defaults"}
+    assert subcommand_names == {"autoplay", "autoplay_refresh", "auto_disconnect", "defaults", "sponsorblock"}
 
     # verify Discord app_command payload serialization via a real CommandTree
     bot = commands.Bot(command_prefix="!", intents=discord.Intents.none())
@@ -122,7 +122,7 @@ async def test_music_command_tree_headroom_and_settings_subgroup() -> None:
     settings_option = next(opt for opt in options if opt["name"] == "settings")
     assert settings_option["type"] == discord.AppCommandOptionType.subcommand_group.value
     sub_options = {opt["name"]: opt for opt in settings_option["options"]}
-    assert set(sub_options) == {"autoplay", "autoplay_refresh", "auto_disconnect", "defaults"}
+    assert set(sub_options) == {"autoplay", "autoplay_refresh", "auto_disconnect", "defaults", "sponsorblock"}
 
     defaults_params = {param["name"]: param for param in sub_options["defaults"]["options"]}
     eq_choices = {choice["value"] for choice in defaults_params["eq_preset"]["choices"]}

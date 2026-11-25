@@ -16,6 +16,11 @@ import pomice
 from pomice import events as pomice_events
 
 from nameless.command.music.player.presets import FilterPreset, apply_preset_to_player
+from nameless.command.music.player.sponsorblock import (
+    DEFAULT_SPONSORBLOCK_MODE,
+    normalize_sponsorblock_categories,
+    resolve_sponsorblock_categories,
+)
 from nameless.custom.track_cache import track_info_cache
 
 from ..exceptions import AutoplayPopulateError
@@ -439,6 +444,10 @@ class CustomPlayer(pomice.Player):
         # tracker
         self._vote_skip_in_progress: bool = False
         self._is_current_track_autoplay: bool = False
+        self._sponsorblock_mode: str = DEFAULT_SPONSORBLOCK_MODE
+        self._sponsorblock_categories: tuple[str, ...] = resolve_sponsorblock_categories(DEFAULT_SPONSORBLOCK_MODE)
+        self._segments_skipped: int = 0
+        self._sponsorblock_saved_ms: int = 0
 
         # filter
         ## timescale
@@ -499,6 +508,79 @@ class CustomPlayer(pomice.Player):
     def rate(self) -> float:
         return self._rate
 
+    @property
+    def sponsorblock_mode(self) -> str:
+        return getattr(self, "_sponsorblock_mode", DEFAULT_SPONSORBLOCK_MODE)
+
+    @property
+    def sponsorblock_categories(self) -> tuple[str, ...]:
+        return getattr(self, "_sponsorblock_categories", resolve_sponsorblock_categories(DEFAULT_SPONSORBLOCK_MODE))
+
+    @property
+    def segments_skipped(self) -> int:
+        return getattr(self, "_segments_skipped", 0)
+
+    @property
+    def sponsorblock_saved_ms(self) -> int:
+        return getattr(self, "_sponsorblock_saved_ms", 0)
+
+    def record_segment_skipped(self, segment: SponsorBlockSegment) -> None:
+        self._segments_skipped = self.segments_skipped + 1
+        self._sponsorblock_saved_ms = self.sponsorblock_saved_ms + segment.duration_ms
+
+    def reset_sponsorblock_stats(self) -> None:
+        self._segments_skipped = 0
+        self._sponsorblock_saved_ms = 0
+
+    async def set_sponsorblock_categories(
+        self,
+        categories: Iterable[str],
+        *,
+        mode: str | None = None,
+    ) -> tuple[str, ...]:
+        """Update active SponsorBlock categories on this player and sync with Lavalink."""
+        normalized = normalize_sponsorblock_categories(categories)
+        self._sponsorblock_categories = normalized
+        if mode is not None:
+            self._sponsorblock_mode = mode
+
+        node = getattr(self, "_node", None)
+        if node is None:
+            return normalized
+
+        session = getattr(node, "_session", None)
+        session_id = getattr(node, "_session_id", None)
+        available = getattr(node, "_available", False)
+        if not available or session is None or not session_id:
+            self._logger.debug(
+                "Skipping SponsorBlock REST sync for guild %s; node unavailable or missing session",
+                self.guild.id if self.guild else "Unknown",
+            )
+            return normalized
+
+        rest_uri = getattr(node, "_rest_uri", "")
+        version = getattr(node, "_version", None)
+        version_major = getattr(version, "major", 4)
+        headers = getattr(node, "_headers", {})
+        uri = f"{rest_uri}/v{version_major}/sessions/{session_id}/players/{self.guild.id}/sponsorblock/categories"
+
+        # send directly via aiohttp session so empty [] is serialized as JSON array, not {}
+        async with session.request("PUT", uri, headers=headers, json=list(normalized)) as resp:
+            if resp.status == 404:
+                self._logger.debug(
+                    "SponsorBlock endpoint not available on node %s (HTTP 404); skipping sync",
+                    getattr(node, "_identifier", "unknown"),
+                )
+                return normalized
+            if resp.status >= 300:
+                detail = await resp.text()
+                raise pomice.NodeRestException(
+                    f"Error updating SponsorBlock categories on node {getattr(node, '_identifier', 'unknown')}: "
+                    f"{resp.status} {resp.reason}: {detail}"
+                )
+
+        return normalized
+
     def toggle_play_now(self) -> None:
         self.np_message_allowed = not self.np_message_allowed
 
@@ -556,6 +638,7 @@ class CustomPlayer(pomice.Player):
         self._history.clear()
         self.cancel_disconnect_timer()
         self._auto_paused_by_empty_vc = False
+        self.reset_sponsorblock_stats()
         super().cleanup()
 
     @override
@@ -931,6 +1014,7 @@ class CustomPlayer(pomice.Player):
 
     @override
     async def play(self, track: pomice.Track, *, start: int = 0, end: int = 0, ignore_if_playing: bool = False):
+        self.reset_sponsorblock_stats()
         current = await super().play(track, start=start, end=end, ignore_if_playing=ignore_if_playing)
         self._previous = current
         return current

@@ -8,6 +8,12 @@ import discord
 import pomice
 from discord.utils import escape_markdown
 
+from nameless.command.music.player.sponsorblock import (
+    DEFAULT_SPONSORBLOCK_MODE,
+    SPONSORBLOCK_MODE_DESCRIPTIONS,
+    format_sponsorblock_categories,
+)
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -34,6 +40,22 @@ def format_duration(ms: float) -> str:
     if hours:
         return f"{hours}:{minutes:02d}:{seconds:02d}"
     return f"{minutes:02d}:{seconds:02d}"
+
+
+def format_compact_duration(ms: int) -> str:
+    """Format a duration in milliseconds as a concise string like '15s' or '1m 25s'."""
+    if ms <= 0:
+        return "0s"
+
+    total_seconds = ms // 1000
+    hours, rem = divmod(total_seconds, 3600)
+    minutes, seconds = divmod(rem, 60)
+
+    if hours:
+        return f"{hours}h {minutes}m {seconds}s"
+    if minutes:
+        return f"{minutes}m {seconds:02d}s"
+    return f"{seconds}s"
 
 
 def create_progress_bar(current: float, total: int, size: int = 18) -> str:
@@ -106,16 +128,23 @@ def create_now_playing_embed(
             ),
             inline=False,
         )
-        embed.set_footer(text=f"{queue_len} track{'s' if queue_len > 1 else ''} remaining in queue")
+        footer_text = f"{queue_len} track{'s' if queue_len > 1 else ''} remaining in queue"
     elif player.auto_queue or player.is_current_track_autoplay:
-        embed.set_footer(
-            text="Autoplay's playlist ({queue_len} remaining track{plural})".format(
-                queue_len=len(player.auto_queue),
-                plural="s" if len(player.auto_queue) != 1 else "",
-            )
+        footer_text = "Autoplay's playlist ({queue_len} remaining track{plural})".format(
+            queue_len=len(player.auto_queue),
+            plural="s" if len(player.auto_queue) != 1 else "",
         )
     else:
-        embed.set_footer(text="End of queue")
+        footer_text = "End of queue"
+
+    segments_skipped = player.segments_skipped
+    if segments_skipped > 0:
+        saved_text = format_compact_duration(player.sponsorblock_saved_ms)
+        footer_text += (
+            f" • Skipped {segments_skipped} segment{'s' if segments_skipped != 1 else ''} ({saved_text} saved)"
+        )
+
+    embed.set_footer(text=footer_text)
 
     return embed
 
@@ -376,6 +405,7 @@ def create_guild_defaults_embed(
     default_eq_preset: str | None,
     auto_pause: bool,
     autoplay: bool,
+    sponsorblock_mode: str = DEFAULT_SPONSORBLOCK_MODE,
     updated: bool = False,
 ) -> discord.Embed:
     """Build an embed displaying a guild's persisted default music player settings."""
@@ -390,5 +420,30 @@ def create_guild_defaults_embed(
     )
     embed.add_field(name="Auto-Pause", value="Enabled" if auto_pause else "Disabled", inline=True)
     embed.add_field(name="Autoplay", value="Enabled" if autoplay else "Disabled", inline=True)
+    embed.add_field(name="SponsorBlock", value=f"**{sponsorblock_mode}**", inline=True)
     embed.set_footer(text="Applied automatically when the bot joins a voice channel.")
+    return embed
+
+
+def create_sponsorblock_embed(
+    *,
+    mode: str,
+    categories: Sequence[str],
+    updated: bool = False,
+    persisted: bool = True,
+) -> discord.Embed:
+    """Build an embed summarizing a guild's SponsorBlock preset and active categories."""
+    title = "✅ SponsorBlock Updated" if updated else "⏭️ SponsorBlock Settings"
+    color = discord.Color.green() if updated else discord.Color.blue()
+    mode_desc = SPONSORBLOCK_MODE_DESCRIPTIONS.get(mode, "")
+
+    embed = discord.Embed(title=title, description=mode_desc or None, color=color)
+    embed.add_field(name="Mode", value=f"**{mode}**", inline=True)
+    embed.add_field(name="Active Categories", value=format_sponsorblock_categories(categories), inline=False)
+    footer = (
+        "Saved for this server and synced with the active player."
+        if persisted
+        else "Applied to the active session only (database storage unavailable)."
+    )
+    embed.set_footer(text=footer)
     return embed
