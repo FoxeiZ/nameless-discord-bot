@@ -48,6 +48,20 @@ async def test_on_command_error_suppresses_music_errors() -> None:
 
 
 @pytest.mark.asyncio
+async def test_on_command_error_suppresses_nested_hybrid_music_error() -> None:
+    bot = Nameless(config=NamelessConfig())
+    ctx = MagicMock(spec=commands.Context)
+    ctx.command = MagicMock(spec=[])
+    ctx.cog = None
+    ctx.send = AsyncMock()
+
+    music_err = MusicError("nested music failure")
+    hybrid_err = commands.HybridCommandError(app_commands.CommandInvokeError(MagicMock(), music_err))
+    await bot.on_command_error(ctx, hybrid_err)
+    ctx.send.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_on_command_error_handles_not_owner() -> None:
     bot = Nameless(config=NamelessConfig())
     ctx = MagicMock(spec=commands.Context)

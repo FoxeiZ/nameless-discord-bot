@@ -499,3 +499,39 @@ async def test_websocket_closed_4015_destroys_idle_player_and_logs_unknown_code(
     with caplog.at_level(logging.WARNING):
         await cog.on_pomice_websocket_closed(_make_payload(None, 4000))
     assert "unknown guild" in caplog.text.lower()
+
+
+@pytest.mark.asyncio
+async def test_websocket_closed_1000_does_not_log_unhandled_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    bot = _make_bot()
+    cog = MusicCommands(bot)
+
+    guild = MagicMock(spec=discord.Guild, id=777)
+    cog.player_manager.get_player_by_guild_id = AsyncMock(return_value=None)
+
+    with caplog.at_level(logging.WARNING):
+        await cog.on_pomice_websocket_closed(_make_payload(guild, 1000, by_remote=False))
+
+    assert "Unhandled voice websocket close" not in caplog.text
+
+
+def test_custom_player_cleanup_is_safe_when_channel_is_none() -> None:
+    guild = MagicMock(spec=discord.Guild, id=888)
+    voice_channel = MagicMock(spec=discord.VoiceChannel, id=999)
+    handle = _make_runtime_player(guild, voice_channel)
+    player = handle.player
+    player._segments_skipped = 2
+    player._sponsorblock_saved_ms = 5000
+    player._chapters = ()
+    player._current_chapter = None
+    player._current_play_event_id = 123
+    player.channel = None  # type: ignore[assignment]
+
+    player.cleanup()
+
+    assert player.segments_skipped == 0
+    assert player.sponsorblock_saved_ms == 0
+    assert player._current_play_event_id is None
+    handle.cancel_disconnect_timer.assert_called_once()

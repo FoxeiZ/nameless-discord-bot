@@ -699,7 +699,8 @@ class CustomPlayer(pomice.Player):
         self.reset_sponsorblock_stats()
         self.reset_chapters()
         self._current_play_event_id = None
-        super().cleanup()
+        if getattr(self, "channel", None) is not None:
+            super().cleanup()
 
     @override
     async def disconnect(self, *, force: bool = False) -> None:

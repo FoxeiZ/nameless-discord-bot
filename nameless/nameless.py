@@ -31,6 +31,18 @@ def _forward_sigbreak_to_sigint(_signum: int, _frame: FrameType | None) -> None:
     signal.raise_signal(signal.SIGINT)
 
 
+def _unwrap_error(error: Exception) -> Exception:
+    """Unwrap nested command invocation error wrappers to their root exception."""
+    current: Exception = error
+    seen: set[int] = {id(current)}
+    while True:
+        nested = getattr(current, "original", None)
+        if not isinstance(nested, Exception) or id(nested) in seen:
+            return current
+        seen.add(id(nested))
+        current = nested
+
+
 class Nameless(commands.Bot):
     """Customized Discord instance, or so called, nameless* bot."""
 
@@ -107,8 +119,8 @@ class Nameless(commands.Bot):
         if context.cog and context.cog.has_error_handler():
             return
 
-        # unwrap CommandInvokeError
-        original_error: Exception = getattr(exception, "original", exception)
+        # unwrap nested CommandInvokeError / HybridCommandError wrappers
+        original_error: Exception = _unwrap_error(exception)
 
         # delegate or suppress music errors handled at the player level
         if isinstance(original_error, MusicError) or isinstance(exception, MusicError):
@@ -157,7 +169,7 @@ class Nameless(commands.Bot):
         error: app_commands.AppCommandError,
     ) -> None:
         """Global error handler for application (slash) commands."""
-        original_error: Exception = getattr(error, "original", error)
+        original_error: Exception = _unwrap_error(error)
 
         if isinstance(original_error, MusicError) or isinstance(error, MusicError):
             return

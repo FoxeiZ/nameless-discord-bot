@@ -45,6 +45,11 @@ class NoTracksFoundError(MusicError):
         super().__init__(f"No tracks found for: **{query}**")
 
 
+class TrackLoadFailedError(MusicError):
+    def __init__(self, query: str, reason: str):
+        super().__init__(f"Failed to load tracks for **{query}**: {reason}")
+
+
 class ConnectionFailedError(MusicError):
     def __init__(self, reason: str = "Unknown reason"):
         super().__init__(f"Failed to connect to voice channel: {reason}")

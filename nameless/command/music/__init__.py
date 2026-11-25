@@ -32,7 +32,9 @@ from .exceptions import (
     InvalidParameterError,
     InvalidPositionError,
     InvalidVolumeError,
+    MusicError,
     NoTracksFoundError,
+    TrackLoadFailedError,
     TrackNotSeekableError,
 )
 from .player import CustomPlayer, SponsorBlockSegment, TrackChapter
@@ -98,6 +100,18 @@ def _describe_resolved_source(
     if isinstance(source_name, str) and source_name:
         return source_name
     return first_track.track_type.value
+
+
+def _unwrap_command_error(error: Exception) -> Exception:
+    """Unwrap nested command error wrappers such as HybridCommandError and CommandInvokeError."""
+    current: Exception = error
+    seen: set[int] = {id(current)}
+    while True:
+        nested = getattr(current, "original", None)
+        if not isinstance(nested, Exception) or id(nested) in seen:
+            return current
+        seen.add(id(nested))
+        current = nested
 
 
 @final
@@ -375,6 +389,14 @@ class MusicCommands(commands.GroupCog, name="music"):
 
         player = await self.player_manager.get_player_by_guild_id(guild.id)
 
+        if payload.code == 1000:
+            logging.debug(
+                "Voice websocket closed normally in guild %s (code=1000, by_remote=%s)",
+                guild.id,
+                payload.by_remote,
+            )
+            return
+
         if payload.code == 4014:
             logging.info(
                 "Voice websocket disconnected in guild %s (code=4014, by_remote=%s)",
@@ -457,7 +479,7 @@ class MusicCommands(commands.GroupCog, name="music"):
 
         if member.id == self.bot.user.id:
             if not after.channel:
-                await player.destroy()
+                await self._destroy_player_safely(player)
                 embed = create_info_embed("Disconnected", "I have been disconnected from the voice channel.")
                 await player.send_to_trigger_channel(embed=embed, make_controller=False)
             return
@@ -492,9 +514,24 @@ class MusicCommands(commands.GroupCog, name="music"):
                 )
                 await player.send_to_trigger_channel(embed=embed, make_controller=False)
 
-    @commands.Cog.listener()
-    async def on_command_error(self, ctx: commands.Context[Nameless], error: commands.CommandError):
-        embed = create_error_embed_from_exception("Error", error)
+    @override
+    async def cog_command_error(self, ctx: commands.Context[Any], error: Exception) -> None:
+        unwrapped = _unwrap_command_error(error)
+        if isinstance(unwrapped, (MusicError, commands.CommandError)):
+            embed = create_error_embed_from_exception("Error", unwrapped)
+            await ctx.send(embed=embed)
+            return
+
+        logging.error(
+            "Unhandled error in music command %s: %s",
+            ctx.command,
+            unwrapped,
+            exc_info=unwrapped,
+        )
+        embed = create_error_embed(
+            "Music Command Error",
+            "Something went wrong while running this music command. Please try again.",
+        )
         await ctx.send(embed=embed)
 
     async def _search_tracks(
@@ -505,7 +542,17 @@ class MusicCommands(commands.GroupCog, name="music"):
             return cached_result
 
         search_type = SOURCE_MAPPING.get(source, pomice.SearchType.ytsearch)
-        results = await player.get_tracks(query, search_type=search_type)
+        try:
+            results = await player.get_tracks(query, search_type=search_type)
+        except pomice.TrackLoadError as exc:
+            logging.warning(
+                "Track lookup failed in guild %s for query '%s' (source='%s'): %s",
+                player.guild.id if player.guild else "Unknown",
+                query,
+                source,
+                exc,
+            )
+            raise TrackLoadFailedError(query, str(exc)) from exc
 
         if results:
             resolved_source = _describe_resolved_source(results, source)
