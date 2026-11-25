@@ -242,6 +242,111 @@ async def test_resumable_node_listen_preserves_players_on_resumable_disconnect()
 
 
 @pytest.mark.asyncio
+async def test_resumable_node_disconnect_stops_listener_without_reconnect_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    bot = _make_bot()
+    bot.user = MagicMock(id=987654)
+    bot.is_shutting_down = False
+    loop = asyncio.get_running_loop()
+    node = ResumableNode(
+        pool=pomice.NodePool,
+        bot=bot,
+        host="127.0.0.1",
+        port=2333,
+        password="secret",
+        identifier="disconnect-clean-test",
+        resume_key="nameless-disconnect-clean-test",
+        resume_timeout=60,
+        loop=loop,
+    )
+    node._version = LavalinkVersion(4, 0, 0)
+    node._session_id = "session-clean"
+    node._available = True
+
+    ws_closed_event = asyncio.Event()
+    mock_ws = MagicMock()
+    mock_ws.closed = False
+
+    async def fake_recv() -> str:
+        await ws_closed_event.wait()
+        raise ws_exceptions.ConnectionClosed(Close(1000, "normal closure"), None)
+
+    async def fake_ws_close() -> None:
+        if mock_ws.closed:
+            return
+        mock_ws.closed = True
+        ws_closed_event.set()
+        # yield so any still-running listener task observes ConnectionClosed before disconnect finishes
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+
+    mock_ws.recv = AsyncMock(side_effect=fake_recv)
+    mock_ws.close = AsyncMock(side_effect=fake_ws_close)
+    node._websocket = mock_ws
+    node._session = MagicMock()
+    node._session.close = AsyncMock()
+
+    pomice.NodePool._nodes[node._identifier] = node
+    listener_task: asyncio.Task[None] = loop.create_task(node._listen())
+    node._task = listener_task
+    await asyncio.sleep(0)
+
+    try:
+        with caplog.at_level(logging.WARNING, logger="nameless.command.music.node"):
+            await node.disconnect()
+    finally:
+        pomice.NodePool._nodes.pop(node._identifier, None)
+        if not listener_task.done():
+            listener_task.cancel()
+            await asyncio.gather(listener_task, return_exceptions=True)
+
+    assert listener_task.done()
+    assert "Lost websocket connection" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_resumable_node_listen_exits_silently_when_bot_is_shutting_down(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    bot = _make_bot()
+    bot.user = MagicMock(id=987654)
+    bot.is_shutting_down = True
+    loop = asyncio.get_running_loop()
+    node = ResumableNode(
+        pool=pomice.NodePool,
+        bot=bot,
+        host="127.0.0.1",
+        port=2333,
+        password="secret",
+        identifier="shutdown-listen-test",
+        resume_key="nameless-shutdown-listen-test",
+        resume_timeout=60,
+        loop=loop,
+    )
+    node._version = LavalinkVersion(4, 0, 0)
+    node._session_id = "session-shutdown"
+    node._available = True
+
+    mock_ws = MagicMock()
+    mock_ws.recv = AsyncMock(side_effect=ws_exceptions.ConnectionClosed(Close(1006, "shutdown"), None))
+    mock_ws.close = AsyncMock()
+    node._websocket = mock_ws
+
+    with (
+        patch.object(
+            node, "connect", new=AsyncMock(side_effect=AssertionError("unexpected reconnect"))
+        ) as mock_reconnect,
+        patch("nameless.command.music.node.asyncio.sleep", new=AsyncMock()),
+        caplog.at_level(logging.WARNING, logger="nameless.command.music.node"),
+    ):
+        await node._listen()
+
+    mock_reconnect.assert_not_awaited()
+    assert "Lost websocket connection" not in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_resumable_node_handle_ready_refreshes_on_resume_and_cleans_up_on_fresh_session() -> None:
     bot = _make_bot()
     bot.user = MagicMock(id=987654)

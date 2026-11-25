@@ -36,11 +36,16 @@ class ResumableNode(pomice.Node):
     """Pomice node that sends Lavalink v4 Session-Id on reconnect and preserves resumable players."""
 
     _frame_stats: dict[str, int] | None = None
+    _disconnecting: bool = False
 
     @property
     def frame_stats(self) -> dict[str, int] | None:
         """Return the latest Lavalink frameStats payload cached from stats frames."""
         return self._frame_stats
+
+    def _is_stopping(self) -> bool:
+        """Return whether this node or its owning bot is intentionally shutting down."""
+        return self._disconnecting or getattr(self._bot, "is_shutting_down", False) is True
 
     def _can_resume(self) -> bool:
         """Return whether Lavalink v4 session resumption is active for this node."""
@@ -51,6 +56,7 @@ class ResumableNode(pomice.Node):
     @override
     async def connect(self, *, reconnect: bool = False) -> pomice.Node:
         """Connect to Lavalink, sending Session-Id on v4 reconnects when resuming is enabled."""
+        self._disconnecting = False
         previous_headers = self._headers
         if reconnect and self._can_resume() and self._session_id is not None:
             self._headers = {**self._headers, "Session-Id": self._session_id}
@@ -64,6 +70,17 @@ class ResumableNode(pomice.Node):
             return await super().connect(reconnect=reconnect)
         finally:
             self._headers = previous_headers
+
+    @override
+    async def disconnect(self) -> None:
+        """Stop the listener before closing the websocket so teardown does not log a false reconnect."""
+        self._disconnecting = True
+        task = getattr(self, "_task", None)
+        if isinstance(task, asyncio.Task) and not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        await super().disconnect()
 
     @override
     async def _handle_ws_msg(self, data: dict[str, Any]) -> None:
@@ -114,6 +131,9 @@ class ResumableNode(pomice.Node):
                 self._loop.create_task(self._handle_ws_msg(data=data))
             except ws_exceptions.ConnectionClosed:
                 self._available = False
+                if self._is_stopping():
+                    return
+
                 can_resume = self._can_resume()
 
                 if not can_resume and self.player_count > 0:
@@ -127,6 +147,8 @@ class ResumableNode(pomice.Node):
                     await self._websocket.close()
 
                 while not self.is_connected:
+                    if self._is_stopping():
+                        return
                     retry = backoff.delay()
                     logger.warning(
                         "Lost websocket connection to Lavalink node %s (resumable=%s); reconnecting in %.1fs",
@@ -135,6 +157,8 @@ class ResumableNode(pomice.Node):
                         retry,
                     )
                     await asyncio.sleep(retry)
+                    if self._is_stopping():
+                        return
                     try:
                         await self.connect(reconnect=True)
                     except NodeConnectionFailure:
