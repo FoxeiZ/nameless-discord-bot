@@ -7,11 +7,13 @@ from discord.ui import Select, View
 
 from nameless.command.music.player.presets import PRESETS
 from nameless.command.music.ui.embeds import create_eq_preview_embed, create_sponsorblock_embed
+from nameless.command.music.ui.options.chapters import MAX_CHAPTER_OPTIONS, ChapterSelectView
 from nameless.command.music.ui.options.eq import EQSettingsView
 from nameless.command.music.ui.options.general import GeneralSettingsModal
 from nameless.command.music.ui.options.sponsorblock import SponsorBlockSettingsView
 
 __all__ = (
+    "ChapterSelectView",
     "EQSettingsView",
     "GeneralSettingsModal",
     "PlayerOptionsMenuView",
@@ -78,6 +80,16 @@ class PlayerOptionsSelect(Select[PlayerOptionsMenuView]):
             ),
         ]
 
+        if player.chapters:
+            options.append(
+                discord.SelectOption(
+                    label=f"Chapters ({len(player.chapters)})",
+                    value="chapters",
+                    description="Jump to a chapter in the current track",
+                    emoji="📑",
+                )
+            )
+
         super().__init__(
             placeholder="Choose a setting to configure...",
             min_values=1,
@@ -140,6 +152,26 @@ class PlayerOptionsSelect(Select[PlayerOptionsMenuView]):
                 mode=self.player.sponsorblock_mode,
                 categories=self.player.sponsorblock_categories,
             )
+            await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
+            view.message = await interaction.original_response()
+
+        elif selected == "chapters":
+            if not self.player.chapters:
+                await interaction.response.send_message(
+                    "No chapters are available for the current track.",
+                    ephemeral=True,
+                )
+                return
+
+            active_name = self.player.current_chapter.name if self.player.current_chapter else "None"
+            embed = discord.Embed(
+                title="📑 Track Chapters",
+                description=f"Current chapter: **{active_name}**\nChoose a chapter below to jump directly to it.",
+                color=discord.Color.blue(),
+            )
+            if len(self.player.chapters) > MAX_CHAPTER_OPTIONS:
+                embed.set_footer(text=f"Showing first {MAX_CHAPTER_OPTIONS} of {len(self.player.chapters)} chapters.")
+            view = ChapterSelectView(self.player)
             await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
             view.message = await interaction.original_response()
 

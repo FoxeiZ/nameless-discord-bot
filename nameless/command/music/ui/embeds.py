@@ -101,8 +101,10 @@ def create_now_playing_embed(
         .set_thumbnail(url=track.thumbnail)
     )
 
-    description = f"by **{resolve_artist_name(track.author)}**\n\n"
-    description += f"`{current_pos_format}` {progress_bar} `{total_duration_format}`\n\n"
+    description = f"by **{resolve_artist_name(track.author)}**\n"
+    if player.current_chapter is not None:
+        description += f"📑 **{escape_markdown(player.current_chapter.name)}**\n"
+    description += f"\n`{current_pos_format}` {progress_bar} `{total_duration_format}`\n\n"
 
     loop_mode = "Off"
     if player.queue.loop_mode == pomice.LoopMode.TRACK:

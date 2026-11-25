@@ -35,7 +35,7 @@ from .exceptions import (
     NoTracksFoundError,
     TrackNotSeekableError,
 )
-from .player import CustomPlayer, SponsorBlockSegment
+from .player import CustomPlayer, SponsorBlockSegment, TrackChapter
 from .player_manager import PlayerManager
 from .service import LavalinkService
 from .ui.embeds import (
@@ -281,6 +281,7 @@ class MusicCommands(commands.GroupCog, name="music"):
     async def on_pomice_track_start(self, player: CustomPlayer, track: pomice.Track):
         player.cancel_disconnect_timer()
         player.reset_sponsorblock_stats()
+        player.reset_chapters()
         await self._record_track_play_event(player, track)
 
         if not player.np_message_allowed or player.queue.loop_mode == pomice.LoopMode.TRACK:
@@ -344,6 +345,17 @@ class MusicCommands(commands.GroupCog, name="music"):
         player.record_segment_skipped(segment)
         await player.update_now_playing_embed()
         await self._record_sponsorblock_saved(player, segment.duration_ms)
+
+    @commands.Cog.listener()
+    async def on_pomice_chapter_started(self, player: CustomPlayer, chapter: TrackChapter) -> None:
+        guild_id = player.guild.id if player.guild else "Unknown"
+        logging.debug(
+            "Chapter '%s' (%s) started in guild %s",
+            chapter.name,
+            format_duration(chapter.start),
+            guild_id,
+        )
+        await player.update_now_playing_embed()
 
     async def _destroy_player_safely(self, player: CustomPlayer) -> None:
         player.cancel_disconnect_timer()

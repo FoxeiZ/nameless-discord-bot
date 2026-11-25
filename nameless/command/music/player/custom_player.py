@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from nameless import Nameless
 
 
-__all__ = ["CustomPlayer", "CustomQueue", "SponsorBlockSegment"]
+__all__ = ["CustomPlayer", "CustomQueue", "SponsorBlockSegment", "TrackChapter"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +52,39 @@ class SponsorBlockSegment:
     def duration_ms(self) -> int:
         """Return skipped segment duration in milliseconds."""
         return max(0, self.end - self.start)
+
+
+@dataclass(frozen=True, slots=True)
+class TrackChapter:
+    """YouTube chapter metadata emitted by Lavalink's sponsorblock-plugin."""
+
+    name: str
+    start: int
+    end: int
+
+    @property
+    def duration_ms(self) -> int:
+        """Return chapter duration in milliseconds."""
+        return max(0, self.end - self.start)
+
+
+def _parse_track_chapter(raw: object) -> TrackChapter | None:
+    """Parse a chapter dict from Lavalink's sponsorblock-plugin events."""
+    if not isinstance(raw, dict):
+        return None
+    chapter_dict = cast("dict[str, Any]", raw)
+    name = str(chapter_dict.get("name") or "Unnamed Chapter")
+    try:
+        start = max(0, int(chapter_dict.get("start", 0)))
+        raw_end = chapter_dict.get("end")
+        if raw_end is not None:
+            end = max(start, int(raw_end))
+        else:
+            duration = max(0, int(chapter_dict.get("duration", 0)))
+            end = start + duration
+    except (TypeError, ValueError):
+        return None
+    return TrackChapter(name=name, start=start, end=end)
 
 
 def human_readable_to_int(human_readable: str | Any) -> int:
@@ -449,6 +482,8 @@ class CustomPlayer(pomice.Player):
         self._segments_skipped: int = 0
         self._sponsorblock_saved_ms: int = 0
         self._current_play_event_id: int | None = None
+        self._chapters: tuple[TrackChapter, ...] = ()
+        self._current_chapter: TrackChapter | None = None
 
         # filter
         ## timescale
@@ -531,6 +566,21 @@ class CustomPlayer(pomice.Player):
 
     def set_current_play_event_id(self, event_id: int | None) -> None:
         self._current_play_event_id = event_id
+
+    @property
+    def chapters(self) -> tuple[TrackChapter, ...]:
+        return getattr(self, "_chapters", ())
+
+    @property
+    def current_chapter(self) -> TrackChapter | None:
+        return getattr(self, "_current_chapter", None)
+
+    def set_current_chapter(self, chapter: TrackChapter | None) -> None:
+        self._current_chapter = chapter
+
+    def reset_chapters(self) -> None:
+        self._chapters = ()
+        self._current_chapter = None
 
     def record_segment_skipped(self, segment: SponsorBlockSegment) -> None:
         self._segments_skipped = self.segments_skipped + 1
@@ -647,6 +697,7 @@ class CustomPlayer(pomice.Player):
         self.cancel_disconnect_timer()
         self._auto_paused_by_empty_vc = False
         self.reset_sponsorblock_stats()
+        self.reset_chapters()
         self._current_play_event_id = None
         super().cleanup()
 
@@ -1024,6 +1075,7 @@ class CustomPlayer(pomice.Player):
     @override
     async def play(self, track: pomice.Track, *, start: int = 0, end: int = 0, ignore_if_playing: bool = False):
         self.reset_sponsorblock_stats()
+        self.reset_chapters()
         self._current_play_event_id = None
         current = await super().play(track, start=start, end=end, ignore_if_playing=ignore_if_playing)
         self._previous = current
@@ -1046,8 +1098,37 @@ class CustomPlayer(pomice.Player):
                 self._logger.debug("Ignoring malformed SegmentSkipped payload: %s", data)
             return
 
+        if event_type == "ChaptersLoaded":
+            raw_chapters = data.get("chapters")
+            if isinstance(raw_chapters, list):
+                parsed = tuple(
+                    chapter
+                    for item in cast("list[object]", raw_chapters)
+                    if (chapter := _parse_track_chapter(item)) is not None
+                )
+                self._chapters = parsed
+                if not parsed:
+                    self._current_chapter = None
+                self._logger.debug(
+                    "Loaded %d YouTube chapter(s) for guild %s",
+                    len(parsed),
+                    self.guild.id if self.guild else "Unknown",
+                )
+            else:
+                self._logger.debug("Ignoring malformed ChaptersLoaded payload: %s", data)
+            return
+
+        if event_type == "ChapterStarted":
+            chapter = _parse_track_chapter(data.get("chapter"))
+            if chapter is not None:
+                self._current_chapter = chapter
+                self._bot.dispatch("pomice_chapter_started", self, chapter)
+            else:
+                self._logger.debug("Ignoring malformed ChapterStarted payload: %s", data)
+            return
+
         # absorb non-core Lavalink plugin events so stock Pomice does not raise AttributeError
-        if event_type in ("SegmentsLoaded", "ChaptersLoaded", "ChapterStarted"):
+        if event_type == "SegmentsLoaded":
             guild_id = self.guild.id if self.guild else "Unknown"
             self._logger.debug("Received SponsorBlock plugin event %s for guild %s", event_type, guild_id)
             return
