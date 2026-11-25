@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import inspect
 import logging
 import os
 import pkgutil
@@ -207,6 +208,16 @@ class Nameless(commands.Bot):
         self.is_shutting_down = True
 
         cog = self.get_cog("music")
+        disconnect_nodes = getattr(cog, "disconnect_nodes", None)
+        if callable(disconnect_nodes):
+            # disconnect Pomice nodes before terminating Lavalink so ResumableNode does not start a reconnect loop
+            try:
+                result = disconnect_nodes()
+                if inspect.isawaitable(result):
+                    await result
+            except Exception:
+                logging.exception("Error while disconnecting Lavalink nodes during shutdown")
+
         service = getattr(cog, "lavalink_service", None)
         if isinstance(service, LavalinkService):
             try:

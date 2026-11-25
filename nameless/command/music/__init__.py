@@ -1563,8 +1563,8 @@ class MusicCommands(commands.GroupCog, name="music"):
         message = await ctx.send(embed=embed, view=view)
         view.message = message
 
-    @override
-    async def cog_unload(self) -> None:
+    async def disconnect_nodes(self) -> None:
+        """Cancel any pending node connection task and disconnect active Lavalink nodes safely."""
         if self._connect_task:
             self._connect_task.cancel()
             self._connect_task = None
@@ -1576,6 +1576,10 @@ class MusicCommands(commands.GroupCog, name="music"):
             pomice.PomiceException,
         ):
             await self.node_pool.disconnect()
+
+    @override
+    async def cog_unload(self) -> None:
+        await self.disconnect_nodes()
         if self.lavalink_service is not None:
             await self.lavalink_service.stop()
 

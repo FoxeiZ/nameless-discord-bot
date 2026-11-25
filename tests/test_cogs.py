@@ -138,9 +138,11 @@ async def test_lavalink_service_noop_when_autostart_disabled() -> None:
 async def test_lavalink_service_stopped_on_bot_close() -> None:
     cfg = NamelessConfig()
     bot = _create_mock_bot(cfg)
+    call_order: list[str] = []
     mock_service = MagicMock(spec=LavalinkService)
-    mock_service.stop = AsyncMock()
+    mock_service.stop = AsyncMock(side_effect=lambda: call_order.append("service.stop"))
     mock_cog = MagicMock(spec=MusicCommands)
+    mock_cog.disconnect_nodes = AsyncMock(side_effect=lambda: call_order.append("disconnect_nodes"))
     mock_cog.lavalink_service = mock_service
     bot.get_cog.return_value = mock_cog
 
@@ -150,7 +152,9 @@ async def test_lavalink_service_stopped_on_bot_close() -> None:
     ):
         await Nameless.close(bot)
 
+    mock_cog.disconnect_nodes.assert_awaited_once()
     mock_service.stop.assert_awaited_once()
+    assert call_order == ["disconnect_nodes", "service.stop"]
 
 
 def test_chatbot_cog_dependency_injection() -> None:
@@ -254,10 +258,12 @@ async def test_lavalink_service_stop_kills_windows_process_tree() -> None:
     fake_proc.returncode = None
     fake_proc.wait = AsyncMock(side_effect=lambda: setattr(fake_proc, "returncode", 0) or 0)
     fake_proc.kill = MagicMock()
+    fake_proc._transport = MagicMock()
     service._process = fake_proc
 
     fake_killer = MagicMock(spec=asyncio.subprocess.Process)
     fake_killer.wait = AsyncMock(return_value=0)
+    fake_killer._transport = MagicMock()
 
     with (
         patch("nameless.command.music.service.os.name", "nt"),
@@ -278,6 +284,8 @@ async def test_lavalink_service_stop_kills_windows_process_tree() -> None:
         stderr=asyncio.subprocess.DEVNULL,
     )
     fake_proc.send_signal.assert_not_called()
+    fake_proc._transport.close.assert_called_once()
+    fake_killer._transport.close.assert_called_once()
     assert service._process is None
 
 
