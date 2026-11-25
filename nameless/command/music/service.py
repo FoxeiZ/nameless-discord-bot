@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import signal
+import subprocess
 import zipfile
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -103,7 +104,11 @@ class LavalinkService:
                 "stdin": asyncio.subprocess.DEVNULL,
                 "stderr": asyncio.subprocess.STDOUT,
             }
-            if os.name != "nt":
+            if os.name == "nt":
+                # isolate java in its own process group so CTRL_BREAK_EVENT sent by dev.py to the bot
+                # does not kill Oracle's javapath\java.exe shim prematurely and orphan the child JDK JVM
+                spawn_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+            else:
                 spawn_kwargs["start_new_session"] = True
 
             self._process = await asyncio.create_subprocess_exec(
@@ -349,14 +354,22 @@ class LavalinkService:
     async def _check_lavalink_version(self) -> bool:
         """Check whether the installed Lavalink.jar matches the latest release."""
         try:
+            version_kwargs: dict[str, object] = {
+                "cwd": CWD,
+                "stdout": asyncio.subprocess.PIPE,
+                "stderr": asyncio.subprocess.PIPE,
+            }
+            if os.name == "nt":
+                version_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+            else:
+                version_kwargs["start_new_session"] = True
+
             proc = await asyncio.create_subprocess_exec(
                 "java",
                 "-jar",
                 LAVALINK_BIN.name,
                 "-v",
-                cwd=CWD,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+                **version_kwargs,  # type: ignore[arg-type]
             )
             try:
                 raw, _ = await proc.communicate()

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import subprocess
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -316,3 +317,34 @@ async def test_music_cog_unload_suppresses_disconnect_errors() -> None:
 
     await cog.cog_unload()
     mock_service.stop.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_lavalink_service_spawns_isolated_process_group_on_windows() -> None:
+    cfg = NamelessConfig()
+    bot = _create_mock_bot(cfg)
+    service = LavalinkService(bot)
+
+    fake_proc = MagicMock(spec=asyncio.subprocess.Process)
+    fake_proc.stdout = None
+    fake_proc.returncode = 0
+    fake_proc._transport = MagicMock()
+
+    async def fake_wait() -> int:
+        service._stop_event.set()
+        return 0
+
+    fake_proc.wait = AsyncMock(side_effect=fake_wait)
+
+    with (
+        patch("nameless.command.music.service.os.name", "nt"),
+        patch(
+            "nameless.command.music.service.asyncio.create_subprocess_exec",
+            new=AsyncMock(return_value=fake_proc),
+        ) as mock_exec,
+    ):
+        await service._start_process()
+
+    mock_exec.assert_awaited_once()
+    assert mock_exec.call_args.kwargs["creationflags"] == subprocess.CREATE_NEW_PROCESS_GROUP
+    fake_proc._transport.close.assert_called_once()
