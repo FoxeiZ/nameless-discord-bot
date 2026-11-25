@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from nameless.command.music.player import CustomPlayer
+    from nameless.command.music.telemetry import NodeTelemetrySnapshot
 
 
 def resolve_artist_name(name: str) -> str:
@@ -268,3 +269,102 @@ def _generate_eq_chart(bands: list[float]) -> str:
         chart += f"Band {i:2d}: {line}\n"
 
     return chart
+
+
+def format_bytes_mib(num_bytes: int | None) -> str:
+    """Format a byte count in MiB, or return N/A when unavailable."""
+    if num_bytes is None or num_bytes < 0:
+        return "N/A"
+    return f"{num_bytes / (1024 * 1024):.1f} MiB"
+
+
+def format_uptime(uptime_ms: int | None) -> str:
+    """Format an uptime duration in milliseconds as a compact human-readable string."""
+    if uptime_ms is None or uptime_ms < 0:
+        return "N/A"
+
+    total_seconds = uptime_ms // 1000
+    days, rem = divmod(total_seconds, 86400)
+    hours, rem = divmod(rem, 3600)
+    minutes, seconds = divmod(rem, 60)
+
+    parts: list[str] = []
+    if days:
+        parts.append(f"{days}d")
+    if hours or parts:
+        parts.append(f"{hours}h")
+    if minutes or parts:
+        parts.append(f"{minutes}m")
+    parts.append(f"{seconds}s")
+    return " ".join(parts)
+
+
+def format_percentage(ratio: float | None) -> str:
+    """Format a 0.0-1.0 load ratio as a percentage string."""
+    if ratio is None:
+        return "N/A"
+    return f"{ratio * 100:.1f}%"
+
+
+def create_node_stats_embed(
+    snapshots: Sequence[NodeTelemetrySnapshot],
+    gateway_latency_ms: float | None = None,
+) -> discord.Embed:
+    """Build a Discord embed summarizing Lavalink node telemetry and gateway latency."""
+    gateway_text = f"{gateway_latency_ms:.0f} ms" if gateway_latency_ms is not None else "N/A"
+    online_count = sum(1 for snap in snapshots if snap.connected and snap.available)
+
+    embed = discord.Embed(
+        title="📊 Music Node Telemetry",
+        color=discord.Color.blue(),
+        timestamp=datetime.datetime.now(datetime.UTC),
+    )
+
+    if not snapshots:
+        embed.description = f"No Lavalink nodes are currently registered.\nDiscord Gateway Latency: **{gateway_text}**"
+        return embed
+
+    embed.description = (
+        f"Nodes Online: **{online_count}/{len(snapshots)}** | Discord Gateway Latency: **{gateway_text}**"
+    )
+
+    for snap in snapshots:
+        status_label = "Online" if snap.connected and snap.available else "Offline"
+        latency_text = f"{snap.latency_ms:.1f} ms" if snap.latency_ms is not None else "N/A"
+
+        if snap.players_active is not None and snap.players_total is not None:
+            players_text = f"{snap.players_active} playing / {snap.players_total} total"
+        else:
+            players_text = f"{snap.local_players} local (awaiting stats)"
+
+        if snap.memory_used_bytes is not None and snap.memory_allocated_bytes is not None:
+            heap_text = f"{format_bytes_mib(snap.memory_used_bytes)} / {format_bytes_mib(snap.memory_allocated_bytes)}"
+            if snap.memory_reservable_bytes is not None:
+                heap_text += f" (max {format_bytes_mib(snap.memory_reservable_bytes)})"
+        else:
+            heap_text = "Awaiting stats"
+
+        if snap.cpu_lavalink_load is not None or snap.cpu_system_load is not None:
+            cores_suffix = f" ({snap.cpu_cores} cores)" if snap.cpu_cores is not None else ""
+            cpu_text = (
+                f"Lavalink {format_percentage(snap.cpu_lavalink_load)} | "
+                f"System {format_percentage(snap.cpu_system_load)}{cores_suffix}"
+            )
+        else:
+            cpu_text = "Awaiting stats"
+
+        uptime_text = format_uptime(snap.uptime_ms)
+
+        embed.add_field(
+            name=f"Node `{snap.identifier}` ({status_label})",
+            value=(
+                f"**Latency:** {latency_text}\n"
+                f"**Players:** {players_text}\n"
+                f"**JVM Heap:** {heap_text}\n"
+                f"**CPU:** {cpu_text}\n"
+                f"**Uptime:** {uptime_text}"
+            ),
+            inline=False,
+        )
+
+    return embed

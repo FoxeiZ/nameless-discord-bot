@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import io
 import logging
+import math
 import random
 from typing import TYPE_CHECKING, Literal, cast, final, override
 
@@ -14,6 +15,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from nameless.command.music.node import ResumableNode
+from nameless.command.music.telemetry import collect_node_telemetry
 from nameless.config import LavalinkNode
 from nameless.custom.ui import NamelessPaginatedView
 
@@ -27,7 +29,7 @@ from .exceptions import (
     NoTracksFoundError,
     TrackNotSeekableError,
 )
-from .player import CustomPlayer
+from .player import CustomPlayer, SponsorBlockSegment
 from .player_manager import PlayerManager
 from .service import LavalinkService
 from .ui.embeds import (
@@ -36,6 +38,7 @@ from .ui.embeds import (
     create_error_embed,
     create_error_embed_from_exception,
     create_info_embed,
+    create_node_stats_embed,
     create_now_playing_embed,
     create_playlist_embed,
     create_queue_embed,
@@ -250,6 +253,32 @@ class MusicCommands(commands.GroupCog, name="music"):
         else:
             embed = create_error_embed("Playback Error", f"An error occurred: {cause}")
             await player.send_to_trigger_channel(embed=embed, make_controller=False)
+
+    @commands.Cog.listener()
+    async def on_pomice_segment_skipped(self, player: CustomPlayer, segment: SponsorBlockSegment) -> None:
+        guild_id = player.guild.id if player.guild else "Unknown"
+        track_title = player.current.title if player.current else "Unknown track"
+        category_label = segment.category.replace("_", " ")
+        start_fmt = format_duration(segment.start)
+        end_fmt = format_duration(segment.end)
+        logging.info(
+            "SponsorBlock skipped '%s' segment (%s -> %s) on '%s' in guild %s",
+            segment.category,
+            start_fmt,
+            end_fmt,
+            track_title,
+            guild_id,
+        )
+        embed = create_info_embed(
+            "SponsorBlock",
+            f"Skipped **{category_label}** segment (`{start_fmt}` -> `{end_fmt}`) on **{track_title}**.",
+        )
+        await player.send_to_trigger_channel(
+            embed=embed,
+            make_controller=False,
+            delete_after=15.0,
+            silent=True,
+        )
 
     async def _destroy_player_safely(self, player: CustomPlayer) -> None:
         player.cancel_disconnect_timer()
@@ -611,16 +640,20 @@ class MusicCommands(commands.GroupCog, name="music"):
 
     @commands.hybrid_command()
     @app_commands.guild_only()
-    async def export(self, ctx: commands.Context[Nameless]) -> None:
-        player = await self.player_manager.get_or_create_player(ctx)
+    async def stats(self, ctx: commands.Context[Nameless]) -> None:
+        await ctx.defer()
 
-        if not player.queue:
-            raise EmptyQueueError()
+        nodes = list(self.node_pool.nodes.values())
+        snapshots = list(await asyncio.gather(*(collect_node_telemetry(node) for node in nodes))) if nodes else []
+        raw_latency = getattr(self.bot, "latency", float("nan"))
+        gateway_latency_ms = (
+            raw_latency * 1000.0
+            if isinstance(raw_latency, (int, float)) and math.isfinite(raw_latency) and raw_latency >= 0
+            else None
+        )
 
-        content = "\n".join(f"{track.title} - {track.uri}" for track in player.queue)
-        file = discord.File(io.BytesIO(content.encode()), filename="queue.txt")
-
-        await ctx.send("Here is your exported queue:", file=file)
+        embed = create_node_stats_embed(snapshots, gateway_latency_ms=gateway_latency_ms)
+        await ctx.send(embed=embed)
 
     @commands.hybrid_command()
     @app_commands.guild_only()
@@ -836,9 +869,19 @@ class MusicCommands(commands.GroupCog, name="music"):
 
     @commands.hybrid_command(aliases=["q"])
     @app_commands.guild_only()
-    async def queue(self, ctx: commands.Context[Nameless]) -> None:
+    @app_commands.describe(export="Export the queue as a downloadable text file")
+    async def queue(self, ctx: commands.Context[Nameless], export: bool = False) -> None:
         await ctx.defer()
         player = await self.player_manager.get_or_create_player(ctx)
+
+        if export:
+            if not player.queue:
+                raise EmptyQueueError()
+
+            content = "\n".join(f"{track.title} - {track.uri}" for track in player.queue)
+            file = discord.File(io.BytesIO(content.encode()), filename="queue.txt")
+            await ctx.send("Here is your exported queue:", file=file)
+            return
 
         if not player.queue and not player.auto_queue:
             raise EmptyQueueError()

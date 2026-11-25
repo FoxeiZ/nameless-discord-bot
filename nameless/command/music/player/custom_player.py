@@ -7,11 +7,13 @@ import logging
 import re
 from collections import deque
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast, final, override
 
 import discord
 import httpx
 import pomice
+from pomice import events as pomice_events
 
 from nameless.command.music.player.presets import FilterPreset, apply_preset_to_player
 from nameless.custom.track_cache import track_info_cache
@@ -30,7 +32,21 @@ if TYPE_CHECKING:
     from nameless import Nameless
 
 
-__all__ = ["CustomPlayer", "CustomQueue"]
+__all__ = ["CustomPlayer", "CustomQueue", "SponsorBlockSegment"]
+
+
+@dataclass(frozen=True, slots=True)
+class SponsorBlockSegment:
+    """Segment metadata emitted by Lavalink's sponsorblock-plugin."""
+
+    category: str
+    start: int
+    end: int
+
+    @property
+    def duration_ms(self) -> int:
+        """Return skipped segment duration in milliseconds."""
+        return max(0, self.end - self.start)
 
 
 def human_readable_to_int(human_readable: str | Any) -> int:
@@ -918,6 +934,35 @@ class CustomPlayer(pomice.Player):
         current = await super().play(track, start=start, end=end, ignore_if_playing=ignore_if_playing)
         self._previous = current
         return current
+
+    @override
+    async def _dispatch_event(self, data: dict[str, Any]) -> None:
+        event_type = data.get("type")
+        if event_type == "SegmentSkipped":
+            raw_segment = data.get("segment")
+            if isinstance(raw_segment, dict):
+                segment_dict = cast("dict[str, Any]", raw_segment)
+                segment = SponsorBlockSegment(
+                    category=str(segment_dict.get("category", "unknown")),
+                    start=int(segment_dict.get("start", 0)),
+                    end=int(segment_dict.get("end", 0)),
+                )
+                self._bot.dispatch("pomice_segment_skipped", self, segment)
+            else:
+                self._logger.debug("Ignoring malformed SegmentSkipped payload: %s", data)
+            return
+
+        # absorb non-core Lavalink plugin events so stock Pomice does not raise AttributeError
+        if event_type in ("SegmentsLoaded", "ChaptersLoaded", "ChapterStarted"):
+            guild_id = self.guild.id if self.guild else "Unknown"
+            self._logger.debug("Received SponsorBlock plugin event %s for guild %s", event_type, guild_id)
+            return
+
+        if not isinstance(event_type, str) or not hasattr(pomice_events, event_type):
+            self._logger.debug("Ignoring unrecognized Lavalink event type: %s", event_type)
+            return
+
+        await super()._dispatch_event(data)
 
     async def _play_with_retries(self, track: pomice.Track, *args: Any, **kwargs: Any) -> bool:
         for attempt in range(self._max_play_errors):
