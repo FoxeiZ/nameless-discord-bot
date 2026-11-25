@@ -335,6 +335,83 @@ def format_percentage(ratio: float | None) -> str:
     return f"{ratio * 100:.1f}%"
 
 
+def _resolve_node_health_color(snapshots: Sequence[NodeTelemetrySnapshot]) -> discord.Color:
+    """Select green/amber/red status color from node availability, load, and frame health."""
+    if not snapshots:
+        return discord.Color.red()
+
+    has_warning = False
+    for snap in snapshots:
+        if not snap.connected or not snap.available or snap.latency_ms is None:
+            return discord.Color.red()
+
+        heap_limit = snap.memory_reservable_bytes or snap.memory_allocated_bytes
+        if (
+            snap.memory_used_bytes is not None
+            and heap_limit is not None
+            and heap_limit > 0
+            and (snap.memory_used_bytes / heap_limit) > 0.85
+        ):
+            has_warning = True
+
+        if (snap.cpu_lavalink_load is not None and snap.cpu_lavalink_load > 0.80) or (
+            snap.cpu_system_load is not None and snap.cpu_system_load > 0.80
+        ):
+            has_warning = True
+
+        if (snap.frames_nulled is not None and snap.frames_nulled > 0) or (
+            snap.frames_deficit is not None and snap.frames_deficit > 0
+        ):
+            has_warning = True
+
+    return discord.Color.gold() if has_warning else discord.Color.green()
+
+
+def _format_node_metrics(snap: NodeTelemetrySnapshot) -> dict[str, str]:
+    """Format individual telemetry metrics for a single node snapshot."""
+    latency_text = f"{snap.latency_ms:.1f} ms" if snap.latency_ms is not None else "N/A"
+
+    if snap.players_active is not None and snap.players_total is not None:
+        players_text = f"{snap.players_active} playing / {snap.players_total} total"
+    else:
+        players_text = f"{snap.local_players} local (awaiting stats)"
+
+    if snap.memory_used_bytes is not None and snap.memory_allocated_bytes is not None:
+        heap_text = f"{format_bytes_mib(snap.memory_used_bytes)} / {format_bytes_mib(snap.memory_allocated_bytes)}"
+        if snap.memory_reservable_bytes is not None:
+            heap_text += f" (max {format_bytes_mib(snap.memory_reservable_bytes)})"
+    else:
+        heap_text = "Awaiting stats"
+
+    if snap.cpu_lavalink_load is not None or snap.cpu_system_load is not None:
+        cores_suffix = f" ({snap.cpu_cores} cores)" if snap.cpu_cores is not None else ""
+        cpu_text = (
+            f"Lavalink {format_percentage(snap.cpu_lavalink_load)} | "
+            f"System {format_percentage(snap.cpu_system_load)}{cores_suffix}"
+        )
+    else:
+        cpu_text = "Awaiting stats"
+
+    if snap.frames_sent is not None or snap.frames_nulled is not None or snap.frames_deficit is not None:
+        sent = snap.frames_sent if snap.frames_sent is not None else 0
+        nulled = snap.frames_nulled if snap.frames_nulled is not None else 0
+        deficit = snap.frames_deficit if snap.frames_deficit is not None else 0
+        frames_text = f"{sent} sent / {nulled} nulled / {deficit} deficit"
+    elif snap.players_active == 0:
+        frames_text = "Idle"
+    else:
+        frames_text = "N/A"
+
+    return {
+        "latency": latency_text,
+        "players": players_text,
+        "heap": heap_text,
+        "cpu": cpu_text,
+        "frames": frames_text,
+        "uptime": format_uptime(snap.uptime_ms),
+    }
+
+
 def create_node_stats_embed(
     snapshots: Sequence[NodeTelemetrySnapshot],
     gateway_latency_ms: float | None = None,
@@ -342,15 +419,32 @@ def create_node_stats_embed(
     """Build a Discord embed summarizing Lavalink node telemetry and gateway latency."""
     gateway_text = f"{gateway_latency_ms:.0f} ms" if gateway_latency_ms is not None else "N/A"
     online_count = sum(1 for snap in snapshots if snap.connected and snap.available)
+    health_color = _resolve_node_health_color(snapshots)
 
     embed = discord.Embed(
         title="📊 Music Node Telemetry",
-        color=discord.Color.blue(),
+        color=health_color,
         timestamp=datetime.datetime.now(datetime.UTC),
     )
 
     if not snapshots:
         embed.description = f"No Lavalink nodes are currently registered.\nDiscord Gateway Latency: **{gateway_text}**"
+        return embed
+
+    if len(snapshots) == 1:
+        snap = snapshots[0]
+        status_label = "Online" if snap.connected and snap.available else "Offline"
+        metrics = _format_node_metrics(snap)
+        embed.description = (
+            f"Node `{snap.identifier}` (**{status_label}**) | "
+            f"Nodes Online: **{online_count}/1** | Discord Gateway Latency: **{gateway_text}**"
+        )
+        embed.add_field(name="Latency", value=metrics["latency"], inline=True)
+        embed.add_field(name="Players", value=metrics["players"], inline=True)
+        embed.add_field(name="JVM Heap", value=metrics["heap"], inline=True)
+        embed.add_field(name="CPU", value=metrics["cpu"], inline=True)
+        embed.add_field(name="Frames", value=metrics["frames"], inline=True)
+        embed.add_field(name="Uptime", value=metrics["uptime"], inline=True)
         return embed
 
     embed.description = (
@@ -359,39 +453,16 @@ def create_node_stats_embed(
 
     for snap in snapshots:
         status_label = "Online" if snap.connected and snap.available else "Offline"
-        latency_text = f"{snap.latency_ms:.1f} ms" if snap.latency_ms is not None else "N/A"
-
-        if snap.players_active is not None and snap.players_total is not None:
-            players_text = f"{snap.players_active} playing / {snap.players_total} total"
-        else:
-            players_text = f"{snap.local_players} local (awaiting stats)"
-
-        if snap.memory_used_bytes is not None and snap.memory_allocated_bytes is not None:
-            heap_text = f"{format_bytes_mib(snap.memory_used_bytes)} / {format_bytes_mib(snap.memory_allocated_bytes)}"
-            if snap.memory_reservable_bytes is not None:
-                heap_text += f" (max {format_bytes_mib(snap.memory_reservable_bytes)})"
-        else:
-            heap_text = "Awaiting stats"
-
-        if snap.cpu_lavalink_load is not None or snap.cpu_system_load is not None:
-            cores_suffix = f" ({snap.cpu_cores} cores)" if snap.cpu_cores is not None else ""
-            cpu_text = (
-                f"Lavalink {format_percentage(snap.cpu_lavalink_load)} | "
-                f"System {format_percentage(snap.cpu_system_load)}{cores_suffix}"
-            )
-        else:
-            cpu_text = "Awaiting stats"
-
-        uptime_text = format_uptime(snap.uptime_ms)
-
+        metrics = _format_node_metrics(snap)
         embed.add_field(
             name=f"Node `{snap.identifier}` ({status_label})",
             value=(
-                f"**Latency:** {latency_text}\n"
-                f"**Players:** {players_text}\n"
-                f"**JVM Heap:** {heap_text}\n"
-                f"**CPU:** {cpu_text}\n"
-                f"**Uptime:** {uptime_text}"
+                f"**Latency:** {metrics['latency']}\n"
+                f"**Players:** {metrics['players']}\n"
+                f"**JVM Heap:** {metrics['heap']}\n"
+                f"**CPU:** {metrics['cpu']}\n"
+                f"**Frames:** {metrics['frames']}\n"
+                f"**Uptime:** {metrics['uptime']}"
             ),
             inline=False,
         )

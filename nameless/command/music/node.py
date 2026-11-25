@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import json
 import logging
-from typing import Any, override
+from typing import Any, cast, override
 
 import pomice
 from pomice.exceptions import NodeConnectionFailure
@@ -18,8 +18,29 @@ __all__ = ["ResumableNode"]
 logger = logging.getLogger(__name__)
 
 
+def _parse_frame_stats(raw: object) -> dict[str, int] | None:
+    """Extract integer frameStats fields from a Lavalink stats payload."""
+    if not isinstance(raw, dict):
+        return None
+
+    frame_dict = cast("dict[str, object]", raw)
+    parsed: dict[str, int] = {}
+    for key in ("sent", "nulled", "deficit"):
+        value = frame_dict.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            parsed[key] = int(value)
+    return parsed or None
+
+
 class ResumableNode(pomice.Node):
     """Pomice node that sends Lavalink v4 Session-Id on reconnect and preserves resumable players."""
+
+    _frame_stats: dict[str, int] | None = None
+
+    @property
+    def frame_stats(self) -> dict[str, int] | None:
+        """Return the latest Lavalink frameStats payload cached from stats frames."""
+        return self._frame_stats
 
     def _can_resume(self) -> bool:
         """Return whether Lavalink v4 session resumption is active for this node."""
@@ -46,8 +67,14 @@ class ResumableNode(pomice.Node):
 
     @override
     async def _handle_ws_msg(self, data: dict[str, Any]) -> None:
-        """Handle Lavalink websocket messages and reconcile players on ready/resume."""
-        if data.get("op") != "ready":
+        """Handle Lavalink websocket messages, caching frameStats and reconciling ready/resume."""
+        op = data.get("op")
+        if op == "stats":
+            self._frame_stats = _parse_frame_stats(data.get("frameStats"))
+            await super()._handle_ws_msg(data)
+            return
+
+        if op != "ready":
             await super()._handle_ws_msg(data)
             return
 

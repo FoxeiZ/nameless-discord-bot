@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     import pomice
@@ -33,6 +33,9 @@ class NodeTelemetrySnapshot:
     cpu_system_load: float | None
     cpu_lavalink_load: float | None
     uptime_ms: int | None
+    frames_sent: int | None = None
+    frames_nulled: int | None = None
+    frames_deficit: int | None = None
 
 
 async def measure_node_latency_ms(host: str, port: int, timeout: float = 2.0) -> float | None:
@@ -73,6 +76,8 @@ async def collect_node_telemetry(node: pomice.Node, timeout: float = 2.0) -> Nod
     """Collect stats and async connection latency for a Lavalink node."""
     # pomice.Node does not initialize _stats until the first Lavalink stats frame arrives
     stats = getattr(node, "_stats", None)
+    raw_frames = getattr(node, "_frame_stats", None)
+    frame_stats = cast("dict[str, object]", raw_frames) if isinstance(raw_frames, dict) else None
     latency_ms = await measure_node_latency_ms(node._host, node._port, timeout=timeout)
 
     return NodeTelemetrySnapshot(
@@ -91,4 +96,7 @@ async def collect_node_telemetry(node: pomice.Node, timeout: float = 2.0) -> Nod
         cpu_system_load=_as_optional_float(getattr(stats, "cpu_system_load", None)) if stats is not None else None,
         cpu_lavalink_load=_as_optional_float(getattr(stats, "cpu_process_load", None)) if stats is not None else None,
         uptime_ms=_as_optional_int(getattr(stats, "uptime", None)) if stats is not None else None,
+        frames_sent=_as_optional_int(frame_stats.get("sent")) if frame_stats is not None else None,
+        frames_nulled=_as_optional_int(frame_stats.get("nulled")) if frame_stats is not None else None,
+        frames_deficit=_as_optional_int(frame_stats.get("deficit")) if frame_stats is not None else None,
     )

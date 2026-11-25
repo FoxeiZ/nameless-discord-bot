@@ -55,6 +55,7 @@ from .ui.embeds import (
 )
 from .ui.options import EQSettingsView, SponsorBlockSettingsView
 from .ui.track_selector import TrackSelector
+from .ui.views import NodeTelemetryView
 from .ui.vote_skip import VoteSkipView
 
 if TYPE_CHECKING:
@@ -638,11 +639,7 @@ class MusicCommands(commands.GroupCog, name="music"):
         )
         await ctx.send(embed=embed)
 
-    @commands.hybrid_command()
-    @app_commands.guild_only()
-    async def stats(self, ctx: commands.Context[Nameless]) -> None:
-        await ctx.defer()
-
+    async def _build_node_stats_embed(self) -> discord.Embed:
         nodes = list(self.node_pool.nodes.values())
         snapshots = list(await asyncio.gather(*(collect_node_telemetry(node) for node in nodes))) if nodes else []
         raw_latency = getattr(self.bot, "latency", float("nan"))
@@ -651,9 +648,17 @@ class MusicCommands(commands.GroupCog, name="music"):
             if isinstance(raw_latency, (int, float)) and math.isfinite(raw_latency) and raw_latency >= 0
             else None
         )
+        return create_node_stats_embed(snapshots, gateway_latency_ms=gateway_latency_ms)
 
-        embed = create_node_stats_embed(snapshots, gateway_latency_ms=gateway_latency_ms)
-        await ctx.send(embed=embed)
+    @commands.hybrid_command()
+    @app_commands.guild_only()
+    async def stats(self, ctx: commands.Context[Nameless]) -> None:
+        await ctx.defer()
+
+        embed = await self._build_node_stats_embed()
+        view = NodeTelemetryView(self._build_node_stats_embed, timeout=60.0)
+        message = await ctx.send(embed=embed, view=view)
+        view.message = message
 
     @commands.hybrid_command()
     @app_commands.guild_only()

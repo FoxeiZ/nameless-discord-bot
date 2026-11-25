@@ -10,6 +10,7 @@ import discord
 import pomice
 import pytest
 from nameless.command.music import MusicCommands
+from nameless.command.music.node import ResumableNode
 from nameless.command.music.player import CustomPlayer, SponsorBlockSegment
 from nameless.command.music.player.custom_player import CustomQueue
 from nameless.command.music.telemetry import (
@@ -23,6 +24,7 @@ from nameless.command.music.ui.embeds import (
     format_percentage,
     format_uptime,
 )
+from nameless.command.music.ui.views import NodeTelemetryView
 from pomice.utils import NodeStats
 
 
@@ -208,11 +210,12 @@ def test_node_stats_embed_formatting_helpers_and_states() -> None:
     assert format_percentage(None) == "N/A"
 
     empty_embed = create_node_stats_embed([], gateway_latency_ms=42.0)
+    assert empty_embed.color == discord.Color.red()
     assert empty_embed.description is not None
     assert "No Lavalink nodes" in empty_embed.description
     assert "42 ms" in empty_embed.description
 
-    snapshot = NodeTelemetrySnapshot(
+    healthy_snapshot = NodeTelemetrySnapshot(
         identifier="default-node",
         connected=True,
         available=True,
@@ -228,18 +231,152 @@ def test_node_stats_embed_formatting_helpers_and_states() -> None:
         cpu_system_load=0.20,
         cpu_lavalink_load=0.04,
         uptime_ms=3_661_000,
+        frames_sent=3000,
+        frames_nulled=0,
+        frames_deficit=0,
     )
-    embed = create_node_stats_embed([snapshot], gateway_latency_ms=35.2)
-    assert embed.description is not None
-    assert "1/1" in embed.description
-    assert "35 ms" in embed.description
-    assert len(embed.fields) == 1
-    field_value = embed.fields[0].value or ""
-    assert "8.4 ms" in field_value
-    assert "1 playing / 3 total" in field_value
-    assert "128.0 MiB / 256.0 MiB (max 512.0 MiB)" in field_value
-    assert "Lavalink 4.0% | System 20.0% (4 cores)" in field_value
-    assert "1h 1m 1s" in field_value
+    # single-node layout uses 6 inline fields and green health color
+    single_embed = create_node_stats_embed([healthy_snapshot], gateway_latency_ms=35.2)
+    assert single_embed.color == discord.Color.green()
+    assert single_embed.description is not None
+    assert "1/1" in single_embed.description
+    assert "35 ms" in single_embed.description
+    assert len(single_embed.fields) == 6
+    assert all(field.inline for field in single_embed.fields)
+    single_fields = {field.name: field.value or "" for field in single_embed.fields}
+    assert single_fields["Latency"] == "8.4 ms"
+    assert single_fields["Players"] == "1 playing / 3 total"
+    assert single_fields["JVM Heap"] == "128.0 MiB / 256.0 MiB (max 512.0 MiB)"
+    assert single_fields["CPU"] == "Lavalink 4.0% | System 20.0% (4 cores)"
+    assert single_fields["Frames"] == "3000 sent / 0 nulled / 0 deficit"
+    assert single_fields["Uptime"] == "1h 1m 1s"
+
+    # multi-node layout uses one stacked field per node and amber color on frame deficit
+    degraded_snapshot = NodeTelemetrySnapshot(
+        identifier="backup-node",
+        connected=True,
+        available=True,
+        latency_ms=14.0,
+        local_players=1,
+        players_active=1,
+        players_total=1,
+        memory_used_bytes=200 * 1024 * 1024,
+        memory_allocated_bytes=256 * 1024 * 1024,
+        memory_reservable_bytes=512 * 1024 * 1024,
+        memory_free_bytes=56 * 1024 * 1024,
+        cpu_cores=4,
+        cpu_system_load=0.30,
+        cpu_lavalink_load=0.10,
+        uptime_ms=120_000,
+        frames_sent=2980,
+        frames_nulled=5,
+        frames_deficit=15,
+    )
+    multi_embed = create_node_stats_embed([healthy_snapshot, degraded_snapshot], gateway_latency_ms=35.2)
+    assert multi_embed.color == discord.Color.gold()
+    assert len(multi_embed.fields) == 2
+    assert all(not field.inline for field in multi_embed.fields)
+    assert "2980 sent / 5 nulled / 15 deficit" in (multi_embed.fields[1].value or "")
+
+    # high JVM heap (>85%) triggers amber warning color
+    high_heap_snapshot = NodeTelemetrySnapshot(
+        identifier="heap-node",
+        connected=True,
+        available=True,
+        latency_ms=5.0,
+        local_players=0,
+        players_active=0,
+        players_total=0,
+        memory_used_bytes=460 * 1024 * 1024,
+        memory_allocated_bytes=512 * 1024 * 1024,
+        memory_reservable_bytes=512 * 1024 * 1024,
+        memory_free_bytes=52 * 1024 * 1024,
+        cpu_cores=4,
+        cpu_system_load=0.10,
+        cpu_lavalink_load=0.05,
+        uptime_ms=60_000,
+    )
+    assert create_node_stats_embed([high_heap_snapshot]).color == discord.Color.gold()
+
+    # offline or unreachable node triggers red color
+    offline_snapshot = NodeTelemetrySnapshot(
+        identifier="down-node",
+        connected=False,
+        available=False,
+        latency_ms=None,
+        local_players=0,
+        players_active=None,
+        players_total=None,
+        memory_used_bytes=None,
+        memory_allocated_bytes=None,
+        memory_reservable_bytes=None,
+        memory_free_bytes=None,
+        cpu_cores=None,
+        cpu_system_load=None,
+        cpu_lavalink_load=None,
+        uptime_ms=None,
+    )
+    assert create_node_stats_embed([healthy_snapshot, offline_snapshot]).color == discord.Color.red()
+
+
+@pytest.mark.asyncio
+async def test_resumable_node_caches_frame_stats_for_telemetry() -> None:
+    node = ResumableNode.__new__(ResumableNode)
+    node._identifier = "primary"
+    node._host = "127.0.0.1"
+    node._port = 18233
+    node._log = None
+    node._available = True
+    node._websocket = MagicMock(closed=False)
+    node._players = {}
+    node._frame_stats = None
+
+    stats_payload: dict[str, Any] = {
+        "op": "stats",
+        "players": 2,
+        "playingPlayers": 1,
+        "uptime": 120_000,
+        "memory": {"free": 100, "used": 200, "allocated": 300, "reservable": 500},
+        "cpu": {"cores": 4, "systemLoad": 0.15, "lavalinkLoad": 0.05},
+        "frameStats": {"sent": 2990, "nulled": 2, "deficit": 8},
+    }
+    await node._handle_ws_msg(stats_payload)
+    assert node.frame_stats == {"sent": 2990, "nulled": 2, "deficit": 8}
+
+    with patch("nameless.command.music.telemetry.measure_node_latency_ms", new=AsyncMock(return_value=9.5)):
+        snapshot = await collect_node_telemetry(node)
+
+    assert snapshot.frames_sent == 2990
+    assert snapshot.frames_nulled == 2
+    assert snapshot.frames_deficit == 8
+
+    # null frameStats clears the cached values cleanly
+    await node._handle_ws_msg({**stats_payload, "frameStats": None})
+    assert node.frame_stats is None
+
+
+@pytest.mark.asyncio
+async def test_node_telemetry_view_refresh_and_timeout() -> None:
+    refreshed_embed = discord.Embed(title="Refreshed Telemetry")
+    refresh_cb = AsyncMock(return_value=refreshed_embed)
+    view = NodeTelemetryView(refresh_cb, timeout=60.0)
+    message = MagicMock(spec=discord.Message)
+    message.edit = AsyncMock()
+    view.message = message
+
+    interaction: Any = MagicMock(spec=discord.Interaction)
+    interaction.response = MagicMock()
+    interaction.response.defer = AsyncMock()
+    interaction.edit_original_response = AsyncMock()
+
+    await view.refresh.callback(interaction)
+    interaction.response.defer.assert_awaited_once()
+    refresh_cb.assert_awaited_once()
+    interaction.edit_original_response.assert_awaited_once_with(embed=refreshed_embed, view=view)
+
+    await view.on_timeout()
+    assert all(isinstance(item, discord.ui.Button) and item.disabled for item in view.children)
+    message.edit.assert_awaited_once_with(view=view)
 
 
 @pytest.mark.asyncio
@@ -280,9 +417,12 @@ async def test_stats_command_and_queue_export_flag() -> None:
     ctx.defer.assert_awaited_once()
     ctx.send.assert_awaited_once()
     sent_embed = ctx.send.call_args.kwargs["embed"]
+    sent_view = ctx.send.call_args.kwargs["view"]
     assert isinstance(sent_embed, discord.Embed)
+    assert isinstance(sent_view, NodeTelemetryView)
+    assert sent_view.timeout == 60.0
     assert "48 ms" in (sent_embed.description or "")
-    assert len(sent_embed.fields) == 1
+    assert len(sent_embed.fields) == 6
 
     # verify folded /music queue export=True sends queue.txt
     queue_ctx: Any = AsyncMock()

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 from typing import TYPE_CHECKING, Self, final, override
 
 import discord
@@ -9,6 +10,8 @@ from discord.ui import Button, View
 from nameless.command.music.ui.options import PlayerOptionsMenuView
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from ..player import CustomPlayer
 
 
@@ -181,3 +184,38 @@ class ConfirmationView(View):
         self.result = False
         await interaction.response.defer()
         self.stop()
+
+
+@final
+class NodeTelemetryView(View):
+    """Interactive telemetry view providing a live Refresh button."""
+
+    def __init__(
+        self,
+        refresh_callback: Callable[[], Awaitable[discord.Embed]],
+        *,
+        timeout: float = 60.0,
+    ) -> None:
+        super().__init__(timeout=timeout)
+        self._refresh_callback = refresh_callback
+        self.message: discord.Message | None = None
+
+    @discord.ui.button(
+        label="Refresh",
+        emoji="🔄",
+        style=discord.ButtonStyle.secondary,
+        custom_id="node_stats_refresh",
+    )
+    async def refresh(self, interaction: discord.Interaction, _: Button[Self]) -> None:
+        await interaction.response.defer()
+        embed = await self._refresh_callback()
+        await interaction.edit_original_response(embed=embed, view=self)
+
+    @override
+    async def on_timeout(self) -> None:
+        for item in self.children:
+            if isinstance(item, Button):
+                item.disabled = True
+        if self.message is not None:
+            with contextlib.suppress(discord.NotFound, discord.Forbidden, discord.HTTPException):
+                await self.message.edit(view=self)
