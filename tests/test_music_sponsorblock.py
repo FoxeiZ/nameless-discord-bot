@@ -299,10 +299,13 @@ async def test_now_playing_footer_summarizes_skipped_segments_and_resets_on_trac
     updated_embed = create_now_playing_embed(player, track, user)
     assert updated_embed.footer.text == "End of queue • Skipped 2 segments (20s saved)"
 
-    # starting a new track resets the per-track SponsorBlock counters before sending NP embed
+    # finishing the track resets the per-track SponsorBlock counters before the next track's NP embed
     player.cancel_disconnect_timer = MagicMock()
-    await MusicCommands.on_pomice_track_start(cog, player, track)
+    player.do_next = AsyncMock()
+    await MusicCommands.on_pomice_track_end(cog, player, track, "finished")
     assert player.segments_skipped == 0
     assert player.sponsorblock_saved_ms == 0
+
+    await MusicCommands.on_pomice_track_start(cog, player, track)
     sent_embed = send_trigger_mock.call_args.kwargs["embed"]
     assert sent_embed.footer.text == "End of queue"

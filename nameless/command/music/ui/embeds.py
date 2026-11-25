@@ -124,9 +124,8 @@ def create_now_playing_embed(
         next_track = player.queue[0]
         embed.add_field(
             name="⏭️ Up Next",
-            value="{escape_markdown}[{title}]({uri})".format(
-                escape_markdown=escape_markdown(next_track.title or "Unknown"),
-                title=next_track.title or "Unknown",
+            value="[{title}]({uri})".format(
+                title=escape_markdown(next_track.title or "Unknown"),
                 uri=next_track.uri or "N/A",
             ),
             inline=False,

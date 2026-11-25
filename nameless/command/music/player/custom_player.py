@@ -1085,9 +1085,10 @@ class CustomPlayer(pomice.Player):
 
     @override
     async def play(self, track: pomice.Track, *, start: int = 0, end: int = 0, ignore_if_playing: bool = False):
-        self.reset_sponsorblock_stats()
-        self.reset_chapters()
-        self._current_play_event_id = None
+        if not (ignore_if_playing and self.is_playing):
+            self.reset_sponsorblock_stats()
+            self.reset_chapters()
+            self._current_play_event_id = None
         current = await super().play(track, start=start, end=end, ignore_if_playing=ignore_if_playing)
         self._previous = current
         return current
@@ -1120,6 +1121,15 @@ class CustomPlayer(pomice.Player):
                 self._chapters = parsed
                 if not parsed:
                     self._current_chapter = None
+                elif self._current_chapter is None:
+                    # sponsorblock-plugin sets markers on TrackStart, so chapter 0 at 0ms may not emit ChapterStarted
+                    current_pos = int(self.position) if self.current is not None else 0
+                    active_chapter = next((ch for ch in parsed if ch.start <= current_pos < ch.end), None)
+                    if active_chapter is None and parsed[0].start == 0:
+                        active_chapter = parsed[0]
+                    if active_chapter is not None:
+                        self._current_chapter = active_chapter
+                        self._bot.dispatch("pomice_chapter_started", self, active_chapter)
                 self._logger.debug(
                     "Loaded %d YouTube chapter(s) for guild %s",
                     len(parsed),

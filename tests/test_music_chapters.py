@@ -62,8 +62,29 @@ async def test_chapters_loaded_and_chapter_started_dispatch_and_reset() -> None:
         TrackChapter(name="Main Theme", start=30_000, end=120_000),
     )
     assert player.chapters[1].duration_ms == 90_000
-    assert player.current_chapter is None
-    bot.dispatch.assert_not_called()
+    # chapter starting at 0ms activates immediately on ChaptersLoaded
+    assert player.current_chapter == TrackChapter(name="Intro", start=0, end=30_000)
+    bot.dispatch.assert_called_once_with(
+        "pomice_chapter_started", player, TrackChapter(name="Intro", start=0, end=30_000)
+    )
+    bot.dispatch.reset_mock()
+
+    # TrackStartEvent arriving after ChaptersLoaded must NOT wipe loaded chapters
+    cog = MusicCommands.__new__(MusicCommands)
+    cog.bot = MagicMock()
+    cog.bot.user = None
+    player.cancel_disconnect_timer = MagicMock()
+    track = MagicMock(spec=pomice.Track)
+    track.title = "Chaptered Song"
+    track.author = "Artist"
+    track.identifier = "chap-1"
+    track.length = 120_000
+    track.requester = None
+    track.info = {}
+    track.track_type = pomice.TrackType.YOUTUBE
+    await MusicCommands.on_pomice_track_start(cog, player, track)
+    assert len(player.chapters) == 2
+    assert player.current_chapter == TrackChapter(name="Intro", start=0, end=30_000)
 
     await player._dispatch_event(
         {
@@ -79,25 +100,18 @@ async def test_chapters_loaded_and_chapter_started_dispatch_and_reset() -> None:
     bot.dispatch.assert_called_once_with("pomice_chapter_started", player, expected_chapter)
 
     # verify on_pomice_chapter_started refreshes Now Playing embed
-    cog = MusicCommands.__new__(MusicCommands)
-    cog.bot = MagicMock()
-    cog.bot.user = None
     update_np_mock = AsyncMock()
     player.update_now_playing_embed = update_np_mock
     await MusicCommands.on_pomice_chapter_started(cog, player, expected_chapter)
     update_np_mock.assert_awaited_once()
 
-    # verify track change clears loaded and active chapter state
-    player.cancel_disconnect_timer = MagicMock()
-    track = MagicMock(spec=pomice.Track)
-    track.title = "Next Song"
-    track.author = "Next Artist"
-    track.identifier = "next-1"
-    track.length = 120_000
-    track.requester = None
-    track.info = {}
-    track.track_type = pomice.TrackType.YOUTUBE
-    await MusicCommands.on_pomice_track_start(cog, player, track)
+    # replaced TrackEndEvent does not wipe the replacement track's chapters
+    player.do_next = AsyncMock()
+    await MusicCommands.on_pomice_track_end(cog, player, track, "replaced")
+    assert len(player.chapters) == 2
+
+    # finished TrackEndEvent clears loaded and active chapter state
+    await MusicCommands.on_pomice_track_end(cog, player, track, "finished")
     assert player.chapters == ()
     assert player.current_chapter is None
 
@@ -120,8 +134,14 @@ def test_now_playing_embed_displays_active_chapter() -> None:
     assert "📑" not in (embed_without.description or "")
 
     player.set_current_chapter(TrackChapter(name="Part II: Finale", start=120_000, end=300_000))
+    next_track = MagicMock(spec=pomice.Track)
+    next_track.title = "Next Track"
+    next_track.uri = "https://youtu.be/next"
+    player.queue.put(next_track)
     embed_with = create_now_playing_embed(player, track, user)
     assert "📑 **Part II: Finale**" in (embed_with.description or "")
+    up_next_field = next(field for field in embed_with.fields if field.name == "⏭️ Up Next")
+    assert up_next_field.value == "[Next Track](https://youtu.be/next)"
 
 
 @pytest.mark.asyncio

@@ -294,8 +294,8 @@ class MusicCommands(commands.GroupCog, name="music"):
     @commands.Cog.listener()
     async def on_pomice_track_start(self, player: CustomPlayer, track: pomice.Track):
         player.cancel_disconnect_timer()
-        player.reset_sponsorblock_stats()
-        player.reset_chapters()
+        # chapters and SponsorBlock skip stats are reset in CustomPlayer.play() and on_pomice_track_end()
+        # because sponsorblock-plugin emits ChaptersLoaded / early SegmentSkipped before TrackStartEvent
         await self._record_track_play_event(player, track)
 
         if not player.np_message_allowed or player.queue.loop_mode == pomice.LoopMode.TRACK:
@@ -314,6 +314,9 @@ class MusicCommands(commands.GroupCog, name="music"):
             track.title,
         )
         reason = reason.lower()
+        if reason != "replaced":
+            player.reset_sponsorblock_stats()
+            player.reset_chapters()
         # https://lavalink.dev/api/websocket.html#track-end-reason
         # https://github.com/lavalink-devs/Lavalink/blob/71cde9161ffd4fdbeba99e0f2d8d766904056926/protocol/src/commonMain/kotlin/dev/arbjerg/lavalink/protocol/v4/messages.kt#L164-L200
         if reason in ("finished", "loadfailed", "stopped"):
