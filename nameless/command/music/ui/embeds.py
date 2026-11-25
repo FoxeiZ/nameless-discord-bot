@@ -400,10 +400,14 @@ def _format_node_metrics(snap: NodeTelemetrySnapshot) -> dict[str, str]:
         nulled = snap.frames_nulled if snap.frames_nulled is not None else 0
         deficit = snap.frames_deficit if snap.frames_deficit is not None else 0
         frames_text = f"{sent} sent / {nulled} nulled / {deficit} deficit"
+    elif not (snap.connected and snap.available):
+        frames_text = "N/A"
+    elif snap.players_active is None:
+        frames_text = "Awaiting stats"
     elif snap.players_active == 0:
         frames_text = "Idle"
     else:
-        frames_text = "N/A"
+        frames_text = "Collecting (needs ~1-2m)"
 
     return {
         "latency": latency_text,

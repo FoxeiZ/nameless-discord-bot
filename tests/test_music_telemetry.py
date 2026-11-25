@@ -298,7 +298,7 @@ def test_node_stats_embed_formatting_helpers_and_states() -> None:
     )
     assert create_node_stats_embed([high_heap_snapshot]).color == discord.Color.gold()
 
-    # offline or unreachable node triggers red color
+    # offline or unreachable node triggers red color and N/A frames
     offline_snapshot = NodeTelemetrySnapshot(
         identifier="down-node",
         connected=False,
@@ -317,6 +317,50 @@ def test_node_stats_embed_formatting_helpers_and_states() -> None:
         uptime_ms=None,
     )
     assert create_node_stats_embed([healthy_snapshot, offline_snapshot]).color == discord.Color.red()
+    offline_fields = {f.name: f.value or "" for f in create_node_stats_embed([offline_snapshot]).fields}
+    assert offline_fields["Frames"] == "N/A"
+
+    # warming-up node (before first stats frame) shows Awaiting stats instead of N/A
+    warming_snapshot = NodeTelemetrySnapshot(
+        identifier="warming-node",
+        connected=True,
+        available=True,
+        latency_ms=5.0,
+        local_players=0,
+        players_active=None,
+        players_total=None,
+        memory_used_bytes=None,
+        memory_allocated_bytes=None,
+        memory_reservable_bytes=None,
+        memory_free_bytes=None,
+        cpu_cores=None,
+        cpu_system_load=None,
+        cpu_lavalink_load=None,
+        uptime_ms=None,
+    )
+    warming_fields = {f.name: f.value or "" for f in create_node_stats_embed([warming_snapshot]).fields}
+    assert warming_fields["Frames"] == "Awaiting stats"
+
+    # active playback before Lavalink completes its first full-minute frameStats window shows Collecting
+    collecting_snapshot = NodeTelemetrySnapshot(
+        identifier="active-node",
+        connected=True,
+        available=True,
+        latency_ms=5.0,
+        local_players=1,
+        players_active=1,
+        players_total=1,
+        memory_used_bytes=128 * 1024 * 1024,
+        memory_allocated_bytes=256 * 1024 * 1024,
+        memory_reservable_bytes=512 * 1024 * 1024,
+        memory_free_bytes=128 * 1024 * 1024,
+        cpu_cores=4,
+        cpu_system_load=0.10,
+        cpu_lavalink_load=0.05,
+        uptime_ms=90_000,
+    )
+    collecting_fields = {f.name: f.value or "" for f in create_node_stats_embed([collecting_snapshot]).fields}
+    assert collecting_fields["Frames"] == "Collecting (needs ~1-2m)"
 
 
 @pytest.mark.asyncio
