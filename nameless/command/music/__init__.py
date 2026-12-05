@@ -13,6 +13,7 @@ import discord
 import pomice
 from discord import app_commands
 from discord.ext import commands
+from discord.utils import escape_markdown
 
 from nameless.command.music.node import ResumableNode
 from nameless.command.music.player.sponsorblock import (
@@ -302,8 +303,14 @@ class MusicCommands(commands.GroupCog, name="music"):
             return
 
         if self.bot.user:
-            embed = create_now_playing_embed(player, track, track.requester or self.bot.user)
-            await player.send_to_trigger_channel(embed=embed, make_controller=True)
+            requester = track.requester or self.bot.user
+            embed = create_now_playing_embed(player, track, requester)
+            sent_message = await player.send_to_trigger_channel(embed=embed, make_controller=True)
+            if sent_message is not None and player.current is track and player.current_chapter is not None:
+                # chapters may arrive while disable_last_control_view or send is awaiting Discord
+                expected_chapter_line = f"📑 **{escape_markdown(player.current_chapter.name)}**"
+                if expected_chapter_line not in (embed.description or ""):
+                    await player.update_now_playing_embed(message=sent_message, user=requester)
 
     @commands.Cog.listener()
     async def on_pomice_track_end(self, player: CustomPlayer, track: pomice.Track, reason: str):

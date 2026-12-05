@@ -7,7 +7,7 @@ from discord.ui import Select, View
 
 from nameless.command.music.player.presets import PRESETS
 from nameless.command.music.ui.embeds import create_eq_preview_embed, create_sponsorblock_embed
-from nameless.command.music.ui.options.chapters import MAX_CHAPTER_OPTIONS, ChapterSelectView
+from nameless.command.music.ui.options.chapters import ChapterSelectView, build_chapters_embed
 from nameless.command.music.ui.options.eq import EQSettingsView
 from nameless.command.music.ui.options.general import GeneralSettingsModal
 from nameless.command.music.ui.options.sponsorblock import SponsorBlockSettingsView
@@ -163,14 +163,7 @@ class PlayerOptionsSelect(Select[PlayerOptionsMenuView]):
                 )
                 return
 
-            active_name = self.player.current_chapter.name if self.player.current_chapter else "None"
-            embed = discord.Embed(
-                title="📑 Track Chapters",
-                description=f"Current chapter: **{active_name}**\nChoose a chapter below to jump directly to it.",
-                color=discord.Color.blue(),
-            )
-            if len(self.player.chapters) > MAX_CHAPTER_OPTIONS:
-                embed.set_footer(text=f"Showing first {MAX_CHAPTER_OPTIONS} of {len(self.player.chapters)} chapters.")
+            embed = build_chapters_embed(self.player)
             view = ChapterSelectView(self.player)
             await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
             view.message = await interaction.original_response()

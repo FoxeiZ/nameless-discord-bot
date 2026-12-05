@@ -625,8 +625,15 @@ class CustomPlayer(pomice.Player):
         headers = getattr(node, "_headers", {})
         uri = f"{rest_uri}/v{version_major}/sessions/{session_id}/players/{self.guild.id}/sponsorblock/categories"
 
-        # send directly via aiohttp session so empty [] is serialized as JSON array, not {}
-        async with session.request("PUT", uri, headers=headers, json=list(normalized)) as resp:
+        # delete resets the guild entry so sponsorblock-plugin skips lookup instead of 400ing on empty []
+        request_kwargs: dict[str, Any] = {"headers": headers}
+        if normalized:
+            method = "PUT"
+            request_kwargs["json"] = list(normalized)
+        else:
+            method = "DELETE"
+
+        async with session.request(method, uri, **request_kwargs) as resp:
             if resp.status == 404:
                 self._logger.debug(
                     "SponsorBlock endpoint not available on node %s (HTTP 404); skipping sync",

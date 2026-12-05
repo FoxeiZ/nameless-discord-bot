@@ -123,16 +123,15 @@ def test_sponsorblock_presets_and_validation() -> None:
 async def test_set_sponsorblock_categories_rest_sync_and_404_handling() -> None:
     player, request_mock = _make_player_with_node(707001, FakeHTTPResponse(status=204))
 
-    # empty list must be serialized as JSON list [], not {}
+    # empty categories send DELETE to clear the guild entry without triggering 400 in sponsorblock-plugin
     result = await player.set_sponsorblock_categories((), mode="off")
     assert result == ()
     assert player.sponsorblock_mode == "off"
     assert player.sponsorblock_categories == ()
     request_mock.assert_called_once_with(
-        "PUT",
+        "DELETE",
         "http://localhost:18233/v4/sessions/lavalink-session-1/players/707001/sponsorblock/categories",
         headers={"Authorization": "youshallnotpass"},
-        json=[],
     )
 
     # HTTP 404 (plugin absent on node) is ignored cleanly
@@ -243,12 +242,13 @@ async def test_options_menu_and_sponsorblock_view_callbacks() -> None:
     assert request_mock.call_args.kwargs["json"] == list(ALL_SPONSORBLOCK_CATEGORIES)
     interaction.response.edit_message.assert_awaited_once()
 
-    # simulate clearing all categories -> switches to "off" and sends []
+    # simulate clearing all categories -> switches to "off" and sends DELETE
     interaction.response.edit_message.reset_mock()
     await view.apply_selection(interaction, mode="off", custom_categories=())
     assert view.mode == "off"
     assert view.categories == ()
-    assert request_mock.call_args.kwargs["json"] == []
+    assert request_mock.call_args.args[0] == "DELETE"
+    assert "json" not in request_mock.call_args.kwargs
 
     async with db.get_session_context() as session:
         await PlayerSettingsRepository(session).delete_by_guild_id(guild_id)

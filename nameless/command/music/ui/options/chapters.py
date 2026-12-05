@@ -12,9 +12,22 @@ from nameless.command.music.ui.embeds import format_duration
 if TYPE_CHECKING:
     from nameless.command.music.player import CustomPlayer, TrackChapter
 
-__all__ = ("ChapterSelect", "ChapterSelectView")
+__all__ = ("ChapterSelect", "ChapterSelectView", "build_chapters_embed")
 
 MAX_CHAPTER_OPTIONS = 25
+
+
+def build_chapters_embed(player: CustomPlayer) -> discord.Embed:
+    """Build the Track Chapters embed showing the active chapter and cap notice."""
+    active_name = escape_markdown(player.current_chapter.name) if player.current_chapter else "None"
+    embed = discord.Embed(
+        title="📑 Track Chapters",
+        description=f"Current chapter: **{active_name}**\nChoose a chapter below to jump directly to it.",
+        color=discord.Color.blue(),
+    )
+    if len(player.chapters) > MAX_CHAPTER_OPTIONS:
+        embed.set_footer(text=f"Showing first {MAX_CHAPTER_OPTIONS} of {len(player.chapters)} chapters.")
+    return embed
 
 
 @final
@@ -102,5 +115,8 @@ class ChapterSelect(Select[ChapterSelectView]):
         )
         if self.parent_view.message is not None:
             with contextlib.suppress(discord.NotFound, discord.Forbidden, discord.HTTPException):
-                await self.parent_view.message.edit(view=self.parent_view)
+                await self.parent_view.message.edit(
+                    embed=build_chapters_embed(self.player),
+                    view=self.parent_view,
+                )
         await self.player.update_now_playing_embed(user=interaction.user)

@@ -174,6 +174,8 @@ async def test_options_menu_chapters_and_chapter_jump_seek() -> None:
     assert "chapters" in {opt.value for opt in select_with.options}
 
     chapter_view = ChapterSelectView(player)
+    chapter_view.message = MagicMock(spec=discord.Message)
+    chapter_view.message.edit = AsyncMock()
     assert len(chapter_view.chapter_select.options) == 25
 
     # simulate selecting Chapter 3 (index "2", start=120_000)
@@ -189,4 +191,71 @@ async def test_options_menu_chapters_and_chapter_jump_seek() -> None:
     seek_mock.assert_awaited_once_with(120_000)
     assert player.current_chapter == chapters[2]
     update_np_mock.assert_awaited_once_with(user=interaction.user)
+    chapter_view.message.edit.assert_awaited_once()
+    edited_embed = chapter_view.message.edit.call_args.kwargs["embed"]
+    assert "Current chapter: **Chapter 3**" in (edited_embed.description or "")
+    assert "Showing first 25 of 30 chapters." in (edited_embed.footer.text or "")
     assert "Chapter 3" in interaction.followup.send.call_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_track_start_refreshes_now_playing_if_chapters_arrive_mid_send() -> None:
+    player, _ = _make_chapter_player()
+    cog = MusicCommands.__new__(MusicCommands)
+    cog.bot = MagicMock()
+    bot_user = MagicMock(spec=discord.ClientUser)
+    bot_user.display_avatar = MagicMock(url="https://example.com/bot.png")
+    cog.bot.user = bot_user
+    cog._record_track_play_event = AsyncMock()
+
+    track = MagicMock(spec=pomice.Track)
+    track.title = "Chaptered Mix"
+    track.author = "Artist"
+    track.uri = "https://youtu.be/mix"
+    track.length = 600_000
+    track.thumbnail = None
+    track.requester = None
+    track.original = None
+    player._current = track
+    player.cancel_disconnect_timer = MagicMock()
+
+    sent_message = MagicMock(spec=discord.Message)
+
+    async def _send_while_chapters_load(**_kwargs: Any) -> discord.Message:
+        # simulate ChaptersLoaded arriving while channel.send() awaits Discord HTTP
+        player.set_current_chapter(TrackChapter(name="Home", start=0, end=120_000))
+        return sent_message
+
+    player.send_to_trigger_channel = AsyncMock(side_effect=_send_while_chapters_load)
+    player.update_now_playing_embed = AsyncMock()
+
+    await MusicCommands.on_pomice_track_start(cog, player, track)
+    player.update_now_playing_embed.assert_awaited_once_with(message=sent_message, user=bot_user)
+
+
+@pytest.mark.asyncio
+async def test_stale_chapter_select_after_playback_stops() -> None:
+    player, _ = _make_chapter_player()
+    track = MagicMock(spec=pomice.Track)
+    track.is_seekable = True
+    player._current = track
+    player._chapters = (TrackChapter(name="Intro", start=0, end=60_000),)
+    seek_mock = AsyncMock()
+    player.seek = seek_mock
+
+    chapter_view = ChapterSelectView(player)
+
+    # simulate playback stopping/disconnecting before the user picks from the old dropdown
+    player._current = None
+    player.reset_chapters()
+
+    interaction: Any = MagicMock(spec=discord.Interaction)
+    interaction.response = MagicMock()
+    interaction.response.defer = AsyncMock()
+    interaction.followup = MagicMock()
+    interaction.followup.send = AsyncMock()
+    chapter_view.chapter_select._values = ["0"]
+
+    await chapter_view.chapter_select.callback(interaction)
+    seek_mock.assert_not_awaited()
+    interaction.followup.send.assert_awaited_once_with("No track is currently playing.", ephemeral=True)
