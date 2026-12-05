@@ -1544,6 +1544,19 @@ async def test_chatbot_cog_falls_back_to_the_trigger_when_the_target_is_gone():
     bob.reply.assert_awaited_once_with("hey", mention_author=False)
 
 
+def test_chatbot_cog_chime_does_not_cooldown_when_monotonic_clock_is_low():
+    """Fresh VMs can have time.monotonic() < cooldown_seconds; first chime must still fire."""
+    _bot, cog = _build_cog()
+    cog.config.chatbot.chime.chime_in_chance = 1.0
+    cog.config.chatbot.chime.cooldown_seconds = 45
+    cog._user_privacy_cache[2000] = True
+    message = _make_message(6435, "anyone around?")
+    state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
+
+    with patch("nameless.command.chatbot.cog.time.monotonic", return_value=10.0):
+        assert cog._should_respond(message, state) is True
+
+
 @pytest.mark.asyncio
 async def test_chatbot_cog_falls_back_to_a_plain_send_when_the_trigger_is_gone():
     bot, cog = _build_cog()

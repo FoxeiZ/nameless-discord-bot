@@ -937,10 +937,8 @@ class ChatbotCog(commands.Cog):
                 self._active_sessions.pop(message.channel.id, None)
 
         # 5. ambient chime in
-        now = time.monotonic()
-        last_spoke = self._last_unsolicited_reply.get(message.channel.id, 0.0)
-        cooldown = self.config.chatbot.chime.cooldown_seconds
-        if now - last_spoke < cooldown:
+        last_spoke = self._last_unsolicited_reply.get(message.channel.id)
+        if last_spoke is not None and time.monotonic() - last_spoke < self.config.chatbot.chime.cooldown_seconds:
             return False
 
         return random.random() < self._chime_chance(content_lower, state)  # noqa: S311
