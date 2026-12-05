@@ -1,17 +1,41 @@
-# Local workspace files.
-.idea
-.vscode
-
 # Python stuffs.
-*venv*/
-**/__pycache__/**
+**/.venv/
+**/venv/
+**/__pycache__/
+**/.ruff_cache/
 
 # Files should not not be exposed to the public
+.env
+.python-version
+nameless.toml
 nameless.db
-*.lck
-NamelessConfig.py
-nameless/internals.json
-nameless/internals.json.lck
+nameless.cache
 
-# Why?
-.coverage
+# Ignore lavalink stuffs
+**/bin/*
+!application.example.yml
+
+.cache/
+.pytest_cache/
+
+# Documentation lives in its own git repository
+.docs/
+
+# Music downloader output. download_root defaults to "Downloads"; the directory
+# holds per-user folders plus uploaded archives and telegram session files.
+Downloads/
+
+# Downloaded or sample audio. Media is never a source artifact; tests generate
+# their own files under tmp_path.
+*.flac
+*.mp3
+*.m4a
+*.opus
+*.ogg
+*.wav
+
+# Ad-hoc scratch scripts
+/test.py
+/test_a.py
+/aaa.md
+/*.session

@@ -1,0 +1,302 @@
+# General bot settings
+# :version | str: The version of the bot
+# :description | str: A short description of the bot
+# :support_server | str: The invite link to the support server
+[nameless]
+version = "2026.06.13"
+description = "Just a normal bot."
+support_server = ""
+
+# Command settings
+# :prefixes | list[str]: A list of prefixes the bot will respond to
+[command]
+prefixes = ["n."]
+
+# Development settings
+# :enabled | bool: Whether development mode is enabled
+# :debug | bool: Whether debug mode is enabled
+# :server_sync_ids | list[int]: A list of server IDs to sync commands to in development mode
+[dev]
+enabled = true
+debug = false
+server_sync_ids = [1201192781176131716, 348476624662036481, 1441095610760691795]
+
+# Database settings
+# :url | str: SQLAlchemy / SQLModel connection URL (supports env interpolation)
+# :echo | bool: Whether to echo SQL statements
+[database]
+url = "${DATABASE_URL:-sqlite+aiosqlite:///nameless.db}"
+echo = false
+
+# WebRadio settings
+# :enabled | bool: Whether the WebRadio feature is enabled
+# :dummy_guild_id | int | None: The guild ID to use for the dummy guild
+# :category_tracker_id | int | None: The category ID to track voice channels
+# :command_channel_id | int | None: The channel ID to watch for command from the master
+[webradio]
+enabled = true
+dummy_guild_id = 0
+category_tracker_id = 0
+command_channel_id = 0
+
+# docs update later
+[telegram]
+enabled = false
+api_id = 0
+api_hash = ""
+bot_token = ""
+chat_id = ""
+
+# Music playback settings
+# :enabled | bool: Whether music playback commands and player are enabled
+# :auto_pause | bool: Pause playback when every human leaves the voice channel
+# :auto_disconnect_timeout | int: Seconds of inactivity before the player disconnects
+# :resume_timeout | int: Seconds Lavalink keeps a resumable session alive after disconnect
+# :spotify_client_id | str: Optional Spotify API client ID for Spotify URL resolution
+# :spotify_client_secret | str: Optional Spotify API client secret for Spotify URL resolution
+# :apple_music | bool: Whether to enable Pomice Apple Music URL resolution
+[music]
+enabled = true
+auto_pause = true
+auto_disconnect_timeout = 300
+resume_timeout = 60
+spotify_client_id = "${SPOTIFY_CLIENT_ID:-}"
+spotify_client_secret = "${SPOTIFY_CLIENT_SECRET:-}"
+apple_music = false
+
+# Automatically spin up our own Lavalink nodes
+# :auto_start | bool: Whether to automatically start the Lavalink nodes on bot startup
+# :auto_update | bool: Whether to automatically update the Lavalink jar files on bot startup
+[music.host_settings]
+auto_start = true
+auto_update = true
+
+# Lavalink nodes configuration
+# This is an example configuration. Replace with your own Lavalink nodes.
+# Note: You can have multiple [[music.nodes]] sections.
+# :host | str: The hostname or IP address of the Lavalink server
+# :port | int: The port number of the Lavalink server
+# :password | str: The password for the Lavalink server
+# :secure | bool: Whether to use SSL/TLS to connect to the Lavalink server
+# [[music.nodes]]
+# host = "lavalink.namelessdev.xyz"
+# port = 443
+# password = "this-server-is-not-real"
+# secure = true
+
+# Music downloader settings
+# :enabled | bool: whether the download command is registered
+# :download_root | str: base directory, a per-user folder is created inside it
+# :audio_format | str: opus | m4a | mp3 | flac
+[music_downloader]
+enabled = true
+download_root = "Downloads"
+audio_format = "opus"
+
+# :max_playlist_items | int: hard cap for playlist and album expansion
+# :max_duration_seconds | int: reject tracks longer than this (0 disables the check)
+# :max_file_size_mb | int: reject downloads larger than this (0 disables the check)
+[music_downloader.limits]
+max_playlist_items = 100
+max_duration_seconds = 3600
+max_file_size_mb = 500
+
+# :js_runtime | str: empty to autodetect, or one of node, deno, bun
+# :cookies_file | str: optional Netscape cookies file for age or region locked content
+# :proxy | str: optional proxy URL
+# :socket_timeout | int: network timeout in seconds
+# :concurrent_fragments | int: fragment download concurrency
+[music_downloader.network]
+js_runtime = ""
+cookies_file = ""
+proxy = ""
+socket_timeout = 20
+concurrent_fragments = 4
+
+# :enrich_metadata | bool: third party metadata lookup (musixmatch, itunes)
+# :enrich_timeout | int: total seconds allowed for metadata enrichment
+# :write_lrc_sidecar | bool: also keep a .lrc file next to the audio
+[music_downloader.metadata]
+enrich_metadata = false
+enrich_timeout = 5
+write_lrc_sidecar = false
+
+# :link_conversion | bool: allow Spotify, Deezer, Tidal and Apple Music links
+# :link_match_threshold | float: minimum score to accept a converted track
+# :link_candidate_limit | int: how many search results to rank when converting
+# :link_pick_margin | float: top candidate must beat the runner-up by this to auto-select
+[music_downloader.links]
+link_conversion = true
+link_match_threshold = 0.75
+link_candidate_limit = 5
+link_pick_margin = 0.10
+
+[chatbot]
+enabled = false
+# :persona | str: system-prompt preset, one of gremlin | deadpan | dork
+persona = "gremlin"
+# :allowed_bot_ids | list[int]: other bots treated as chat participants. Their lines are
+#             user turns with their name, and they skip the per-user opt-in check
+allowed_bot_ids = []
+# :session_timeout_seconds | float: how long a follow-up conversation stays active
+session_timeout_seconds = 30.0
+default_trigger_names = ["nameless"]
+# :system_prompt | str: full override; when non-empty it replaces the persona preset
+system_prompt = """
+"""
+
+# :base_url | str: OpenAI-compatible endpoint base url
+# :api_key | str: api key; falls back to CHATBOT_API_KEY or OPENAI_API_KEY
+# :model | str: must be a vision-capable model that accepts base64 image data
+# :temperature | float: sampling temperature
+# :max_tokens | int: reply budget; a reasoning model spends tokens before emitting a tool call,
+#             so too low a value silently disables tool calls. 512 is the documented floor.
+# :use_max_completion_tokens | bool: send max_completion_tokens instead of max_tokens (required by o1/o3-mini)
+# :reasoning_effort | str: reasoning budget for reasoning models, one of low | medium | high | "" or none for disables
+# :enable_thinking | bool: pass chat_template_kwargs.enable_thinking in extra_body (vLLM / Qwen / DeepSeek-R1)
+# :request_timeout_seconds | float: bound on one request to the provider. The SDK default is
+#             ten minutes, which outlives any chat reply, so a hung provider would leave the
+#             typing indicator spinning with no retry ever starting.
+[chatbot.api]
+base_url = "https://logfare.ai/v1"
+api_key = "${CHATBOT_API_KEY}"
+model = "qwen-3.8-27b"
+temperature = 0.7
+max_tokens = 2048
+use_max_completion_tokens = false
+reasoning_effort = ""
+enable_thinking = false
+
+# :max_attempts | int: total attempts including the first; 1 disables retrying
+# :status_codes | list[int]: provider statuses worth retrying
+# :backoff_seconds | float: first configured wait, raised per attempt
+# :backoff_multiplier | float: growth factor for the configured wait
+# :max_backoff_seconds | float: longest wait accepted; a provider asking longer is not retried
+# :respect_retry_after | bool: use Retry-After or a rate-limit reset header when present
+# :on_connection_error | bool: retry a connection failure or a timeout
+[chatbot.api.retry]
+max_attempts = 3
+status_codes = [408, 429, 500, 502, 503, 504]
+backoff_seconds = 1.0
+backoff_multiplier = 2.0
+max_backoff_seconds = 20.0
+respect_retry_after = true
+on_connection_error = true
+
+# :history_limit | int: messages kept in the in-memory buffer
+# :persist_history | bool: store chat lines in the database so context survives restarts
+# :history_store_limit | int: rows kept per channel in the database
+# :catch_up_on_start | bool: on the first message after a restart, fetch recent channel
+#            history and merge in what was said while the bot was down
+[chatbot.history]
+history_limit = 25
+persist_history = true
+history_store_limit = 200
+catch_up_on_start = true
+
+# :repeat_similarity_threshold | float: 0.0-1.0, at or above this ratio a reply is treated as a repeat
+# :repeat_context_turns | int: how many recent assistant turns the repeat check compares
+# :structural_repeat_jaccard | float: 0.0-1.0, content-word overlap that counts as a reused template
+# :loop_shared_words | int: content words two replies must share, including a distinctive
+#             bot-invented one, before the next reply is told to change direction; 0 disables
+# :frequency_penalty | float: -2.0-2.0, discourages repeated tokens
+# :presence_penalty | float: -2.0-2.0, discourages repeated topics
+[chatbot.repeat]
+repeat_similarity_threshold = 0.85
+repeat_context_turns = 3
+structural_repeat_jaccard = 0.3
+loop_shared_words = 2
+frequency_penalty = 0.3
+presence_penalty = 0.3
+
+# :chime_in_chance | float: 0.0-1.0, base chance to join ambient chatter
+# :chime_max_chance | float: 0.0-1.0, ceiling for the base chance plus chime-word points
+# :cooldown_seconds | int: seconds to stay quiet after an unsolicited reply
+[chatbot.chime]
+chime_in_chance = 0.05
+chime_max_chance = 0.8
+cooldown_seconds = 45
+
+# :vision | bool: fetch image attachments and embeds and send them as base64 image parts
+# :image_max_bytes | int: largest image to fetch and encode
+# :image_fetch_timeout | float: seconds allowed to fetch one image
+[chatbot.vision]
+vision = true
+image_max_bytes = 8000000
+image_fetch_timeout = 10.0
+
+# :split_replies | bool: let the model send a few short lines and post each as its own message
+# :reply_debounce_seconds | float: quiet time before replying, so a burst gets one answer
+# :max_reply_messages | int: hard cap on messages per reply, counting the interim tool line
+# :max_reply_chars | int: soft cap on the final reply; over it the bot retries once, never truncates
+# :density_window_seconds | float: how far back to look when deciding the channel is crowded
+# :ping_when_crowded | bool: ping the addressed person when quoting in a crowded channel
+# :typing_extend_seconds | float: how much one typing event adds to the reply wait; 0 disables
+# :typing_wait_multiplier | float: wait cap as a multiple of the debounce
+# :typing_max_wait_seconds | float: absolute cap on the wait, even while someone keeps typing
+[chatbot.pacing]
+split_replies = true
+reply_debounce_seconds = 4.0
+max_reply_messages = 3
+max_reply_chars = 600
+density_window_seconds = 60.0
+ping_when_crowded = false
+typing_extend_seconds = 8.0
+typing_wait_multiplier = 3.0
+typing_max_wait_seconds = 30.0
+
+# :enabled | bool: offer function-calling tools to the model; off leaves behaviour unchanged
+# :max_rounds | int: tool-call rounds allowed per reply before the loop forces a text answer
+# :timeout_seconds | float: hard deadline for one tool call
+# :announce_tools | bool: master switch for the short in-voice line before a tool call; a tool can
+#             still opt out in code
+[chatbot.tools]
+enabled = false
+max_rounds = 3
+timeout_seconds = 10.0
+announce_tools = true
+
+# :provider_order | list[str]: search providers tried in order, each falls through to the next
+# :max_results | int: results requested per search
+# :tavily_api_key | str: falls back to TAVILY_API_KEY
+# :langsearch_api_key | str: falls back to LANGSEARCH_API_KEY
+[chatbot.tools.search]
+provider_order = ["tavily", "langsearch"]
+max_results = 5
+tavily_api_key = ""
+langsearch_api_key = ""
+
+# :enabled | bool: offer read-only Discord lookup tools to the model
+# :max_members_listed | int: hard ceiling on members returned by one call
+[chatbot.tools.discord]
+enabled = false
+max_members_listed = 10
+
+# Security, hardening, and anti-jailbreak settings
+# :enabled | bool: whether security rules and hardening are active
+# :anti_jailbreak | bool: inject in-character rejection of instruction override attempts
+# :anti_exfiltration | bool: forbid revealing internal system prompts or rules
+[chatbot.security]
+enabled = true
+anti_jailbreak = true
+anti_exfiltration = true
+
+# Honeypot channel moderation settings
+# :enabled | bool: Whether the honeypot moderation system is enabled
+[honeypot]
+enabled = true
+
+# General utility commands settings
+# :enabled | bool: Whether general utility commands are enabled
+[general]
+enabled = true
+
+# Owner commands settings
+# :enabled | bool: Whether owner commands are enabled
+[owner]
+enabled = true
+
+# Test commands settings
+# :enabled | bool: Whether test commands are enabled
+[test]
+enabled = true
