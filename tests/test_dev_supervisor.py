@@ -127,6 +127,8 @@ def test_terminate_escalates_to_process_tree_kill_on_timeout() -> None:
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows CTRL_BREAK_EVENT teardown test")
 def test_windows_ctrl_break_runs_asyncio_cleanup_handler(tmp_path: Path) -> None:
+    if sys.platform != "win32":
+        pytest.skip("Windows CTRL_BREAK_EVENT teardown test")
     marker = tmp_path / "closed.txt"
     child_script = (
         "import asyncio, signal\n"

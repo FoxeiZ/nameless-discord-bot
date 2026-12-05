@@ -336,8 +336,10 @@ async def test_lavalink_service_spawns_isolated_process_group_on_windows() -> No
 
     fake_proc.wait = AsyncMock(side_effect=fake_wait)
 
+    creation_flag = int(getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200))
     with (
         patch("nameless.command.music.service.os.name", "nt"),
+        patch("nameless.command.music.service.subprocess.CREATE_NEW_PROCESS_GROUP", creation_flag, create=True),
         patch(
             "nameless.command.music.service.asyncio.create_subprocess_exec",
             new=AsyncMock(return_value=fake_proc),
@@ -346,5 +348,5 @@ async def test_lavalink_service_spawns_isolated_process_group_on_windows() -> No
         await service._start_process()
 
     mock_exec.assert_awaited_once()
-    assert mock_exec.call_args.kwargs["creationflags"] == subprocess.CREATE_NEW_PROCESS_GROUP
+    assert mock_exec.call_args.kwargs["creationflags"] == creation_flag
     fake_proc._transport.close.assert_called_once()
