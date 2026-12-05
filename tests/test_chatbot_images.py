@@ -223,3 +223,31 @@ async def test_image_fetcher_records_failure_if_refresher_fails():
     refresher.assert_awaited_once_with(expired_url)
     assert expired_url in fetcher._failures
     await fetcher.close()
+
+
+@pytest.mark.parametrize("mime_type", ["image/gif", "image/svg+xml", "image/heic"])
+@pytest.mark.asyncio
+async def test_image_fetcher_rejects_unsupported_image_mime_types(mime_type: str):
+    fetcher, _ = _fetcher_with(_response(b"GIF89a", mime_type))
+    uri = await fetcher.fetch("https://cdn.example/anim.gif")
+
+    assert uri is None
+    await fetcher.close()
+
+
+@pytest.mark.parametrize(
+    ("raw_mime", "expected_prefix"),
+    [
+        ("image/jpeg", "data:image/jpeg;base64,"),
+        ("image/jpg", "data:image/jpeg;base64,"),
+        ("image/webp; charset=binary", "data:image/webp;base64,"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_image_fetcher_accepts_and_normalizes_supported_mime_types(raw_mime: str, expected_prefix: str):
+    fetcher, _ = _fetcher_with(_response(PNG_BYTES, raw_mime))
+    uri = await fetcher.fetch("https://cdn.example/photo.jpg")
+
+    assert uri is not None
+    assert uri.startswith(expected_prefix)
+    await fetcher.close()

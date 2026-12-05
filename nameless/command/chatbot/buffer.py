@@ -6,6 +6,7 @@ from typing import Literal
 
 import discord
 
+from nameless.command.chatbot.images import normalize_image_mime_type
 from nameless.command.chatbot.models import CachedMessage, ChatTurn, ContentPart
 
 __all__ = ["ChannelChatBuffer", "with_referenced_turn"]
@@ -399,8 +400,7 @@ def _unviewable_filenames(message: discord.Message) -> list[str]:
     """
     names: list[str] = []
     for attachment in message.attachments:
-        content_type = (attachment.content_type or "").split(";")[0].strip().lower()
-        if content_type.startswith("image/"):
+        if normalize_image_mime_type(attachment.content_type) is not None:
             continue
         filename = attachment.filename
         if isinstance(filename, str) and filename.strip():
@@ -411,16 +411,16 @@ def _unviewable_filenames(message: discord.Message) -> list[str]:
 def _image_urls(message: discord.Message) -> list[str]:
     """Return candidate image URLs from a message's attachments and link embeds.
 
-    Attachments are trusted by their ``image/`` content type. Embeds expose a direct
+    Attachments are trusted only for supported image MIME types. Embeds expose a direct
     ``image`` or ``thumbnail`` (and sometimes a ``video`` for gif-style previews) but
     carry no content type, so every embed URL is treated as a candidate; the caller
     verifies the real content type when it fetches the bytes. Results are deduped.
     """
-    urls: list[str] = []
-    for attachment in message.attachments:
-        content_type = attachment.content_type or ""
-        if content_type.startswith("image/"):
-            urls.append(attachment.url)
+    urls: list[str] = [
+        attachment.url
+        for attachment in message.attachments
+        if normalize_image_mime_type(attachment.content_type) is not None
+    ]
 
     for embed in message.embeds:
         for media in (embed.image, embed.thumbnail, embed.video):

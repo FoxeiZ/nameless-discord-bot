@@ -3,6 +3,7 @@ from itertools import count
 from unittest.mock import MagicMock
 
 import discord
+import pytest
 from nameless.command.chatbot.buffer import ChannelChatBuffer, with_referenced_turn
 from nameless.command.chatbot.models import IMAGE_PLACEHOLDER, CachedMessage, ChatTurn
 
@@ -36,6 +37,7 @@ def make_mock_message(
     reply_to: str | None = None,
     reply_message_id: int | None = None,
     image_urls: list[str] | None = None,
+    image_content_type: str = "image/png",
     embed_image: str | None = None,
     embed_thumbnail: str | None = None,
     embed_video: str | None = None,
@@ -58,7 +60,8 @@ def make_mock_message(
     for url in image_urls or []:
         attachment = MagicMock()
         attachment.url = url
-        attachment.content_type = "image/gif"
+        attachment.filename = url.rsplit("/", 1)[-1] or "image"
+        attachment.content_type = image_content_type
         attachments.append(attachment)
     msg.attachments = attachments
 
@@ -274,7 +277,7 @@ def test_buffer_reset_and_reset_all():
 def test_buffer_image_attachment_becomes_multimodal_turn():
     buf = ChannelChatBuffer(max_length=5)
     buf.add_message(
-        make_mock_message("look at this", channel_id=10, image_urls=["https://cdn.example/a.gif"]),
+        make_mock_message("look at this", channel_id=10, image_urls=["https://cdn.example/a.png"]),
     )
 
     history = buf.get_chat_messages(10)
@@ -282,7 +285,7 @@ def test_buffer_image_attachment_becomes_multimodal_turn():
     assert isinstance(content, list)
     assert content[0]["type"] == "text"
     assert "look at this" in content[0]["text"]
-    assert content[1] == {"type": "image_url", "image_url": {"url": "https://cdn.example/a.gif"}}
+    assert content[1] == {"type": "image_url", "image_url": {"url": "https://cdn.example/a.png"}}
 
 
 def test_a_non_image_attachment_is_not_treated_as_an_image():
@@ -305,13 +308,23 @@ def test_a_non_image_attachment_is_not_treated_as_an_image():
     assert cached.attachment_urls == []
 
 
-def test_a_heic_phone_photo_is_collected():
-    """An image content type is trusted even for a container the endpoint may reject."""
+@pytest.mark.parametrize(
+    ("url", "content_type", "expected_name"),
+    [
+        ("https://cdn.example/brandbird.gif", "image/gif", "brandbird.gif"),
+        ("https://cdn.example/photo.heic", "image/heic", "photo.heic"),
+    ],
+)
+def test_unsupported_image_attachments_are_marked_unviewable(url: str, content_type: str, expected_name: str):
+    """Unsupported image MIME types are treated as unviewable instead of sent to vision."""
     buf = ChannelChatBuffer(max_length=5)
-    cached = buf.add_message(make_mock_message("look", channel_id=10, image_urls=["https://cdn.example/photo.heic"]))
+    cached = buf.add_message(
+        make_mock_message("look", channel_id=10, image_urls=[url], image_content_type=content_type)
+    )
 
     assert cached is not None
-    assert cached.attachment_urls == ["https://cdn.example/photo.heic"]
+    assert cached.attachment_urls == []
+    assert f"[attached file the bot cannot view: {expected_name}]" in cached.content
 
 
 def test_buffer_attachment_only_message_is_kept():

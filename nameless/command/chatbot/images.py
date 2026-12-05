@@ -26,13 +26,27 @@ if TYPE_CHECKING:
 UrlRefresher = Callable[[str], Awaitable[str | None]]
 
 __all__ = [
+    "SUPPORTED_IMAGE_MIME_TYPES",
     "ImageFetcher",
     "UrlRefresher",
     "is_discord_attachment_expired",
     "is_discord_attachment_url",
+    "normalize_image_mime_type",
 ]
 
 logger = logging.getLogger(__name__)
+
+SUPPORTED_IMAGE_MIME_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
+_MIME_ALIASES: dict[str, str] = {"image/jpg": "image/jpeg"}
+
+
+def normalize_image_mime_type(content_type: str | None) -> str | None:
+    """Return the canonical supported image MIME type, or None if unsupported."""
+    if not content_type:
+        return None
+    mime = content_type.split(";")[0].strip().lower()
+    mime = _MIME_ALIASES.get(mime, mime)
+    return mime if mime in SUPPORTED_IMAGE_MIME_TYPES else None
 
 _CACHE_MAX_SIZE = 128
 _FAILURE_CACHE_MAX_SIZE = 256
@@ -187,9 +201,10 @@ class ImageFetcher:
             logger.warning("Failed to fetch image %s: %s", url, exc)
             return None
 
-        content_type = (response.headers.get("content-type") or "").split(";")[0].strip().lower()
-        if not content_type.startswith("image/"):
-            logger.debug("Skipping non-image response for %s (%s)", url, content_type or "unknown")
+        raw_content_type = response.headers.get("content-type")
+        content_type = normalize_image_mime_type(raw_content_type)
+        if content_type is None:
+            logger.debug("Skipping unsupported image response for %s (%s)", url, raw_content_type or "unknown")
             return None
 
         body = response.content

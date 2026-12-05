@@ -14,6 +14,7 @@ from openai import APIConnectionError, APIStatusError, AsyncOpenAI, Timeout
 from openai.types.chat.chat_completion_message_function_tool_call import ChatCompletionMessageFunctionToolCall
 
 from nameless.command.chatbot.images import ImageFetcher
+from nameless.command.chatbot.models import IMAGE_PLACEHOLDER
 from nameless.command.chatbot.personas import resolve_system_prompt
 from nameless.command.chatbot.search import SearchChain, build_search_chain
 from nameless.command.chatbot.tools import ToolContext, ToolSpec, build_tool_registry
@@ -698,31 +699,51 @@ class ChatbotService:
                 bot_name,
                 loop_break=self._find_loop(history),
             )
-            reply, interim, conversation = await self._run_tool_loop(base_messages, on_interim, context)
-            if reply is None:
-                return None
-
-            if self._find_repeat(reply, history):
-                logger.debug("Chatbot reply repeated a recent turn, retrying once")
-                # reuse the tool-augmented conversation so the retry keeps the tool results
-                nudge: ChatCompletionUserMessageParam = {"role": "user", "content": _SIMILARITY_RETRY_NUDGE}
-                retry_messages: list[ChatCompletionMessageParam] = [*conversation, nudge]
-                retry = await self._text_only(retry_messages)
-                if retry is None or self._find_repeat(retry, history):
-                    logger.debug("Chatbot repeat persisted, suppressing reply")
-                    return None
-                reply = retry
-
-            reply = await self._guard_length(reply, conversation)
-            return ChatbotReply(
-                text=reply,
-                interim=interim,
-                parts=self._split_burst(reply, has_interim=interim is not None),
-            )
+            try:
+                return await self._generate_from_messages(base_messages, history, on_interim, context)
+            except APIStatusError as exc:
+                if exc.status_code != 415 or not _has_image_parts(base_messages):
+                    raise
+                logger.warning("Chatbot provider returned 415 Unsupported Media Type; retrying without images")
+                return await self._generate_from_messages(
+                    _strip_image_parts(base_messages),
+                    history,
+                    on_interim,
+                    context,
+                )
 
         except Exception:
             logger.error("Failed to generate chatbot response from endpoint", exc_info=True)
             return None
+
+    async def _generate_from_messages(
+        self,
+        base_messages: list[ChatCompletionMessageParam],
+        history: list[ChatTurn],
+        on_interim: Callable[[str], Awaitable[None]] | None,
+        context: ToolContext | None,
+    ) -> ChatbotReply | None:
+        reply, interim, conversation = await self._run_tool_loop(base_messages, on_interim, context)
+        if reply is None:
+            return None
+
+        if self._find_repeat(reply, history):
+            logger.debug("Chatbot reply repeated a recent turn, retrying once")
+            # reuse the tool-augmented conversation so the retry keeps the tool results
+            nudge: ChatCompletionUserMessageParam = {"role": "user", "content": _SIMILARITY_RETRY_NUDGE}
+            retry_messages: list[ChatCompletionMessageParam] = [*conversation, nudge]
+            retry = await self._text_only(retry_messages)
+            if retry is None or self._find_repeat(retry, history):
+                logger.debug("Chatbot repeat persisted, suppressing reply")
+                return None
+            reply = retry
+
+        reply = await self._guard_length(reply, conversation)
+        return ChatbotReply(
+            text=reply,
+            interim=interim,
+            parts=self._split_burst(reply, has_interim=interim is not None),
+        )
 
 
 def _function_calls(message: ChatCompletionMessage) -> list[ChatCompletionMessageFunctionToolCall]:
@@ -802,6 +823,32 @@ def _flatten_text(content: str | list[ChatCompletionContentPartParam]) -> str:
         return content
 
     return "\n".join(part["text"] for part in content if part["type"] == "text")
+
+
+def _has_image_parts(messages: list[ChatCompletionMessageParam]) -> bool:
+    """Whether any message in ``messages`` carries an ``image_url`` content part."""
+    for msg in messages:
+        content = msg.get("content")
+        if isinstance(content, list) and any(part.get("type") == "image_url" for part in content):
+            return True
+    return False
+
+
+def _strip_image_parts(messages: list[ChatCompletionMessageParam]) -> list[ChatCompletionMessageParam]:
+    """Drop ``image_url`` parts from user turns, preserving text or a placeholder."""
+    stripped: list[ChatCompletionMessageParam] = []
+    for msg in messages:
+        content = msg.get("content")
+        if msg.get("role") != "user" or not isinstance(content, list):
+            stripped.append(msg)
+            continue
+
+        content_parts = cast("list[ChatCompletionContentPartParam]", content)
+        kept = [part for part in content_parts if part.get("type") != "image_url"]
+        flattened = _flatten_text(kept).strip()
+        user_text = flattened or IMAGE_PLACEHOLDER
+        stripped.append(cast("ChatCompletionUserMessageParam", {**msg, "content": user_text}))
+    return stripped
 
 
 def _assistant_tool_message(message: ChatCompletionMessage) -> ChatCompletionAssistantMessageParam:

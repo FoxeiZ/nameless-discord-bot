@@ -1681,3 +1681,52 @@ async def test_length_guard_enforced_when_tools_disabled():
     assert reply.text == "short now"
     assert mock_create.await_count == 2
 
+
+@pytest.mark.asyncio
+async def test_415_with_images_strips_images_and_retries_once():
+    service = ChatbotService(NamelessChatbotConfig(tools=NamelessChatbotToolsConfig(enabled=False)))
+    history: list[ChatTurn] = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Alice: check this out"},
+                {"type": "image_url", "image_url": {"url": "https://cdn.example/bad.png"}},
+            ],
+        }
+    ]
+
+    with (
+        patch.object(service._images, "fetch", new_callable=AsyncMock, return_value="data:image/png;base64,AAAA"),
+        patch.object(
+            service._client.chat.completions,
+            "create",
+            new_callable=AsyncMock,
+            side_effect=[_status_error(415), _text_response("fallback ok")],
+        ) as mock_create,
+    ):
+        reply = await service.generate_response(history, "huahua")
+
+    assert reply is not None
+    assert reply.text == "fallback ok"
+    assert mock_create.await_count == 2
+    first_messages = mock_create.await_args_list[0].kwargs["messages"]
+    second_messages = mock_create.await_args_list[1].kwargs["messages"]
+    assert isinstance(first_messages[1]["content"], list)
+    assert second_messages[1]["content"] == "Alice: check this out"
+
+
+@pytest.mark.asyncio
+async def test_415_without_images_is_not_retried():
+    service = ChatbotService(NamelessChatbotConfig(tools=NamelessChatbotToolsConfig(enabled=False)))
+
+    with patch.object(
+        service._client.chat.completions,
+        "create",
+        new_callable=AsyncMock,
+        side_effect=_status_error(415),
+    ) as mock_create:
+        reply = await service.generate_response([{"role": "user", "content": "Alice: hi"}], "huahua")
+
+    assert reply is None
+    assert mock_create.await_count == 1
+
