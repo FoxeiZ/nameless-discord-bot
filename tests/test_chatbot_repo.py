@@ -165,11 +165,19 @@ async def test_chatbot_context_survives_restart():
     async with db.get_session_context() as session:
         repo = ChatbotMessageRepository(session)
         await repo.add(
-            ChatbotMessage(Id=1, ChannelId=900, GuildId=123, AuthorId=1, AuthorName="Alice", Content="can you see the gif")
+            ChatbotMessage(
+                Id=1, ChannelId=900, GuildId=123, AuthorId=1, AuthorName="Alice", Content="can you see the gif"
+            )
         )
         await repo.add(
             ChatbotMessage(
-                Id=2, ChannelId=900, GuildId=123, AuthorId=99, AuthorName="Nameless", Content="yeah i see it", IsBot=True
+                Id=2,
+                ChannelId=900,
+                GuildId=123,
+                AuthorId=99,
+                AuthorName="Nameless",
+                Content="yeah i see it",
+                IsBot=True,
             )
         )
 

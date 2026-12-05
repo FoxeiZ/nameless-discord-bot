@@ -411,9 +411,7 @@ def test_short_assistant_turns_cannot_be_a_loop():
 
 
 def test_the_loop_check_can_be_disabled():
-    service = ChatbotService(
-        NamelessChatbotConfig(repeat=NamelessChatbotRepeatConfig(loop_shared_words=0))
-    )
+    service = ChatbotService(NamelessChatbotConfig(repeat=NamelessChatbotRepeatConfig(loop_shared_words=0)))
 
     assert service._find_loop(_loop_history()) is False
 
@@ -495,9 +493,7 @@ async def test_generate_response_retries_a_structural_repeat():
 @pytest.mark.asyncio
 async def test_generate_response_forwards_repetition_penalties():
     service = ChatbotService(
-        NamelessChatbotConfig(
-            repeat=NamelessChatbotRepeatConfig(frequency_penalty=0.4, presence_penalty=0.2)
-        )
+        NamelessChatbotConfig(repeat=NamelessChatbotRepeatConfig(frequency_penalty=0.4, presence_penalty=0.2))
     )
 
     choice = MagicMock()
@@ -1141,7 +1137,6 @@ async def test_turn_param_sanitizes_assistant_skull_emojis():
     assert param.get("content") == "founding fossils"
 
 
-
 @pytest.mark.asyncio
 async def test_forced_final_request_tells_the_model_that_tools_are_disabled():
     handler = AsyncMock(return_value="RESULT")
@@ -1729,4 +1724,3 @@ async def test_415_without_images_is_not_retried():
 
     assert reply is None
     assert mock_create.await_count == 1
-

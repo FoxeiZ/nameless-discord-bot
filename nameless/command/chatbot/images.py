@@ -48,6 +48,7 @@ def normalize_image_mime_type(content_type: str | None) -> str | None:
     mime = _MIME_ALIASES.get(mime, mime)
     return mime if mime in SUPPORTED_IMAGE_MIME_TYPES else None
 
+
 _CACHE_MAX_SIZE = 128
 _FAILURE_CACHE_MAX_SIZE = 256
 _FAILURE_TTL_SECONDS = 300.0

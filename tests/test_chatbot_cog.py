@@ -81,7 +81,9 @@ async def test_chatbot_cog_answers_an_allowed_bot():
 
     with (
         patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
-        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="hi bot")) as mock_gen,
+        patch.object(
+            cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="hi bot")
+        ) as mock_gen,
         patch("asyncio.sleep", new_callable=AsyncMock),
     ):
         await cog.on_message(message)
@@ -283,7 +285,12 @@ async def test_chatbot_cog_direct_mention_responds():
 
     with (
         patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
-        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="hey! how is it going?")),
+        patch.object(
+            cog.service,
+            "generate_response",
+            new_callable=AsyncMock,
+            return_value=ChatbotReply(text="hey! how is it going?"),
+        ),
         patch("asyncio.sleep", new_callable=AsyncMock),
     ):
         await cog.on_message(message)
@@ -332,7 +339,9 @@ async def test_chatbot_cog_active_session_followup_responds():
     with (
         patch("time.monotonic", return_value=100010.0),
         patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
-        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="just chilling")),
+        patch.object(
+            cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="just chilling")
+        ),
         patch("asyncio.sleep", new_callable=AsyncMock),
     ):
         await cog.on_message(message)
@@ -653,7 +662,9 @@ async def test_chatbot_cog_privacy_strict_mode_allows_opted_in_users():
 
     with (
         patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
-        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="hello!")),
+        patch.object(
+            cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="hello!")
+        ),
         patch("asyncio.sleep", new_callable=AsyncMock),
     ):
         await cog.on_message(message)
@@ -782,7 +793,9 @@ async def test_chatbot_cog_fetches_and_embeds_out_of_buffer_image():
     state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
     with (
         patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
-        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="nice pic")) as mock_gen,
+        patch.object(
+            cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="nice pic")
+        ) as mock_gen,
         patch("asyncio.sleep", new_callable=AsyncMock),
     ):
         await cog.on_message(message)
@@ -807,7 +820,9 @@ async def test_chatbot_cog_skips_fetch_when_referenced_message_is_buffered():
     state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
     with (
         patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
-        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="i see it")),
+        patch.object(
+            cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="i see it")
+        ),
         patch("asyncio.sleep", new_callable=AsyncMock),
     ):
         await cog.on_message(message)
@@ -836,7 +851,9 @@ async def test_chatbot_cog_refetches_a_buffered_line_that_never_got_its_image():
     state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
     with (
         patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
-        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="the gif")) as mock_gen,
+        patch.object(
+            cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="the gif")
+        ) as mock_gen,
         patch("asyncio.sleep", new_callable=AsyncMock),
     ):
         await cog.on_message(message)
@@ -863,7 +880,9 @@ async def test_a_recovered_reference_image_is_persisted_and_not_duplicated():
     state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
     with (
         patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
-        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="the gif")) as mock_gen,
+        patch.object(
+            cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="the gif")
+        ) as mock_gen,
         patch.object(cog, "_update_persisted_attachments", new_callable=AsyncMock) as mock_persist,
         patch("asyncio.sleep", new_callable=AsyncMock),
     ):
@@ -889,7 +908,9 @@ async def test_chatbot_cog_skips_fetch_without_reference_id():
     state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
     with (
         patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
-        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="hi")) as mock_gen,
+        patch.object(
+            cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="hi")
+        ) as mock_gen,
         patch("asyncio.sleep", new_callable=AsyncMock),
     ):
         await cog.on_message(message)
@@ -913,7 +934,9 @@ async def test_chatbot_cog_uses_resolved_reference_without_a_fetch():
     state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
     with (
         patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
-        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="ok")) as mock_gen,
+        patch.object(
+            cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="ok")
+        ) as mock_gen,
         patch("asyncio.sleep", new_callable=AsyncMock),
     ):
         await cog.on_message(message)
@@ -936,7 +959,9 @@ async def test_chatbot_cog_fetches_when_resolved_reference_has_no_image():
     state = GuildChatbotState(guild_id=123, channel_id=555, is_enabled=True)
     with (
         patch.object(cog, "_get_or_load_guild_state", new_callable=AsyncMock, return_value=state),
-        patch.object(cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="ok")) as mock_gen,
+        patch.object(
+            cog.service, "generate_response", new_callable=AsyncMock, return_value=ChatbotReply(text="ok")
+        ) as mock_gen,
         patch("asyncio.sleep", new_callable=AsyncMock),
     ):
         await cog.on_message(message)
@@ -1833,9 +1858,7 @@ async def test_chatbot_cog_refreshes_attachment_url():
     assert route_arg.method == "POST"
     assert route_arg.path == "/attachments/refresh-urls"
     kwargs = await_args.kwargs
-    assert kwargs.get("json") == {
-        "attachment_urls": ["https://cdn.discordapp.com/attachments/1/2/pic.png?ex=old"]
-    }
+    assert kwargs.get("json") == {"attachment_urls": ["https://cdn.discordapp.com/attachments/1/2/pic.png?ex=old"]}
 
 
 @pytest.mark.asyncio

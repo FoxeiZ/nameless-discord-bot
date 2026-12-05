@@ -85,9 +85,7 @@ _USER_INFO_SCHEMA: FunctionParameters = {
     "required": ["user"],
 }
 
-_LIST_MEMBERS_DESCRIPTION = (
-    "List members in this Discord server (paginated, by newest or oldest joiners)."
-)
+_LIST_MEMBERS_DESCRIPTION = "List members in this Discord server (paginated, by newest or oldest joiners)."
 
 _LIST_MEMBERS_SCHEMA: FunctionParameters = {
     "type": "object",
@@ -108,18 +106,14 @@ _LIST_MEMBERS_SCHEMA: FunctionParameters = {
     },
 }
 
-_CHANNEL_INFO_DESCRIPTION = (
-    "Get information about the current Discord channel (name, category, topic, slowmode, NSFW)."
-)
+_CHANNEL_INFO_DESCRIPTION = "Get information about the current Discord channel (name, category, topic, slowmode, NSFW)."
 
 _CHANNEL_INFO_SCHEMA: FunctionParameters = {
     "type": "object",
     "properties": {},
 }
 
-_SERVER_EMOJIS_DESCRIPTION = (
-    "List custom emojis available in this Discord server, optionally filtered by name."
-)
+_SERVER_EMOJIS_DESCRIPTION = "List custom emojis available in this Discord server, optionally filtered by name."
 
 _SERVER_EMOJIS_SCHEMA: FunctionParameters = {
     "type": "object",

@@ -106,8 +106,8 @@ def resolve_system_prompt(config: NamelessChatbotConfig, bot_name: str) -> str:
     security = getattr(config, "security", None)
     if security is not None:
         if not security.enabled:
-            prompt = (
-                prompt.replace(f"\n{_SECURITY_RULES_JAILBREAK}", "").replace(f"\n{_SECURITY_RULES_EXFILTRATION}", "")
+            prompt = prompt.replace(f"\n{_SECURITY_RULES_JAILBREAK}", "").replace(
+                f"\n{_SECURITY_RULES_EXFILTRATION}", ""
             )
         else:
             if not security.anti_jailbreak:

@@ -46,7 +46,9 @@ def test_music_downloader_config_registered_on_singleton() -> None:
 
 
 def test_music_downloader_config_accepts_partial_override() -> None:
-    config = NamelessMusicDownloaderConfig(audio_format="flac", links=NamelessDownloaderLinksConfig(link_match_threshold=0.9))
+    config = NamelessMusicDownloaderConfig(
+        audio_format="flac", links=NamelessDownloaderLinksConfig(link_match_threshold=0.9)
+    )
 
     assert config.audio_format == "flac"
     assert config.links.link_match_threshold == 0.9
@@ -146,9 +148,7 @@ def test_old_flat_chatbot_key_is_rejected_after_the_split() -> None:
 
 
 def test_nested_chatbot_section_is_accepted() -> None:
-    cfg = NamelessConfig.model_validate(
-        {"chatbot": {"api": {"model": "some-model"}, "history": {"history_limit": 42}}}
-    )
+    cfg = NamelessConfig.model_validate({"chatbot": {"api": {"model": "some-model"}, "history": {"history_limit": 42}}})
 
     assert cfg.chatbot.api.model == "some-model"
     assert cfg.chatbot.history.history_limit == 42
@@ -222,9 +222,7 @@ def test_chatbot_search_keys_fall_back_to_environment(monkeypatch: pytest.Monkey
 
 
 def test_chatbot_tools_accepts_a_nested_override() -> None:
-    cfg = NamelessConfig.model_validate(
-        {"chatbot": {"tools": {"enabled": True, "search": {"max_results": 9}}}}
-    )
+    cfg = NamelessConfig.model_validate({"chatbot": {"tools": {"enabled": True, "search": {"max_results": 9}}}})
 
     assert cfg.chatbot.tools.enabled is True
     assert cfg.chatbot.tools.search.max_results == 9
@@ -288,9 +286,7 @@ def test_chatbot_retry_config_defaults() -> None:
 
 
 def test_chatbot_retry_accepts_a_nested_override() -> None:
-    cfg = NamelessConfig.model_validate(
-        {"chatbot": {"api": {"retry": {"max_attempts": 5, "backoff_seconds": 0.5}}}}
-    )
+    cfg = NamelessConfig.model_validate({"chatbot": {"api": {"retry": {"max_attempts": 5, "backoff_seconds": 0.5}}}})
 
     assert cfg.chatbot.api.retry.max_attempts == 5
     assert cfg.chatbot.api.retry.backoff_seconds == 0.5

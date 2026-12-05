@@ -140,9 +140,7 @@ async def test_langsearch_prefers_text_over_snippet():
         {
             "data": {
                 "webPages": {
-                    "value": [
-                        {"name": "T", "url": "https://a.example", "text": "full text", "snippet": "short"}
-                    ]
+                    "value": [{"name": "T", "url": "https://a.example", "text": "full text", "snippet": "short"}]
                 }
             }
         }
@@ -156,9 +154,7 @@ async def test_langsearch_prefers_text_over_snippet():
 
 @pytest.mark.asyncio
 async def test_langsearch_skips_entries_without_a_url():
-    provider, _ = _langsearch(
-        {"data": {"webPages": {"value": [{"name": "no url"}, {"url": "https://ok.example"}]}}}
-    )
+    provider, _ = _langsearch({"data": {"webPages": {"value": [{"name": "no url"}, {"url": "https://ok.example"}]}}})
 
     response = await provider.search("query", 3)
 
@@ -216,7 +212,9 @@ def test_search_keys_fall_back_to_environment(monkeypatch: pytest.MonkeyPatch):
 
 @pytest.mark.asyncio
 async def test_chain_returns_the_first_success():
-    chain = SearchChain([_StubProvider(results=[SearchResult("t", "https://x", "s")]), _StubProvider(outcome="raise")], 3)
+    chain = SearchChain(
+        [_StubProvider(results=[SearchResult("t", "https://x", "s")]), _StubProvider(outcome="raise")], 3
+    )
 
     rendered = await chain.search("query")
 

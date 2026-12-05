@@ -202,9 +202,7 @@ class TestRunDownload:
         controller: MagicMock,
         tmp_path: Path,
     ) -> None:
-        config = NamelessMusicDownloaderConfig(
-            limits=NamelessDownloaderLimitsConfig(max_duration_seconds=1)
-        )
+        config = NamelessMusicDownloaderConfig(limits=NamelessDownloaderLimitsConfig(max_duration_seconds=1))
         original = cog.config.music_downloader
         cog.config.music_downloader = config
 

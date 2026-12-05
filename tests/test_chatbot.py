@@ -150,7 +150,9 @@ async def test_chatbot_service_suppresses_repeated_reply() -> None:
     repeated.choices = [MagicMock()]
     repeated.choices[0].message.content = "yeah i can read the link, it's just text to me tho"
 
-    with patch.object(service.client.chat.completions, "create", new_callable=AsyncMock, return_value=repeated) as mock_create:
+    with patch.object(
+        service.client.chat.completions, "create", new_callable=AsyncMock, return_value=repeated
+    ) as mock_create:
         result = await service.generate_response(history, "Nameless")
         # repeats on both the first try and the nudge retry, so nothing is sent
         assert result is None

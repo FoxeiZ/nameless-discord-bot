@@ -172,9 +172,7 @@ async def test_fetch_passes_the_id_range_to_history():
 @pytest.mark.asyncio
 async def test_fetch_stores_what_it_fetched():
     await clear_channel()
-    channel = RecordingChannel(
-        [make_message(5102, "third"), make_message(5101, "second"), make_message(5100, "first")]
-    )
+    channel = RecordingChannel([make_message(5102, "third"), make_message(5101, "second"), make_message(5100, "first")])
     _bot, cog = build_cog(channel)
     interaction = build_interaction()
 

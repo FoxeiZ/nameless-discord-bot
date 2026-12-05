@@ -223,7 +223,12 @@ def test_buffer_hydrate_seeds_history():
         [
             CachedMessage(message_id=1, author_id=1, author_name="Alice", content="hi", timestamp=datetime.now(UTC)),
             CachedMessage(
-                message_id=2, author_id=2, author_name="Nameless", content="yo", timestamp=datetime.now(UTC), is_bot=True
+                message_id=2,
+                author_id=2,
+                author_name="Nameless",
+                content="yo",
+                timestamp=datetime.now(UTC),
+                is_bot=True,
             ),
         ],
     )
@@ -238,9 +243,7 @@ def test_buffer_hydrate_respects_max_length():
     buf.hydrate(
         10,
         [
-            CachedMessage(
-                message_id=i, author_id=1, author_name="A", content=f"m{i}", timestamp=datetime.now(UTC)
-            )
+            CachedMessage(message_id=i, author_id=1, author_name="A", content=f"m{i}", timestamp=datetime.now(UTC))
             for i in range(5)
         ],
     )
