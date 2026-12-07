@@ -14,6 +14,7 @@ from nameless.db.repositories.music import (
     MusicListeningStats,
     MusicStatsRepository,
     PlayerSettingsRepository,
+    PlayerSnapshotRepository,
     TrackPlayStat,
 )
 
@@ -27,6 +28,7 @@ __all__ = [
     "MusicListeningStats",
     "MusicStatsRepository",
     "PlayerSettingsRepository",
+    "PlayerSnapshotRepository",
     "TrackPlayStat",
     "UserRepository",
 ]

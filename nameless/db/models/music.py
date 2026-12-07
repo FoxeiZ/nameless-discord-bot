@@ -37,3 +37,13 @@ class MusicPlayEvent(BaseModel, table=True):
     duration_ms: int = Field(default=0, nullable=False)
     sponsorblock_saved_ms: int = Field(default=0, nullable=False)
     played_at: datetime = Field(default_factory=lambda: datetime.now(UTC), index=True, nullable=False)
+
+
+class PersistedPlayerSnapshot(BaseModel, table=True):
+    """Serialized playback snapshot for recovering active sessions across bot restarts."""
+
+    guild_id: int = Field(index=True, unique=True, nullable=False)
+    channel_id: int = Field(nullable=False)
+    trigger_channel_id: int | None = Field(default=None)
+    payload_json: str = Field(nullable=False)
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC), index=True, nullable=False)

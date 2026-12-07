@@ -7,6 +7,7 @@ import discord
 import pomice
 from discord.ui import Button, View
 
+from nameless.command.music.snapshots import delete_persisted_snapshot
 from nameless.command.music.ui.options import PlayerOptionsMenuView
 
 if TYPE_CHECKING:
@@ -129,7 +130,10 @@ class MusicControlView(View):
     @discord.ui.button(label="Disconnect", emoji="🔌", style=discord.ButtonStyle.danger, custom_id="disconnect", row=1)
     async def disconnect(self, interaction: discord.Interaction, _: Button[Self]):
         await interaction.response.defer(ephemeral=True)
+        guild = getattr(self.player, "guild", None)
         await self.player.destroy()
+        if guild is not None:
+            await delete_persisted_snapshot(guild.id)
         await interaction.followup.send("👋 Disconnected from voice channel", ephemeral=True)
         self.stop()
 

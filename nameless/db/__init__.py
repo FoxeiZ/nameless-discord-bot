@@ -10,6 +10,7 @@ from .repositories import (
     MusicListeningStats,
     MusicStatsRepository,
     PlayerSettingsRepository,
+    PlayerSnapshotRepository,
     TrackPlayStat,
     UserRepository,
 )
@@ -23,6 +24,7 @@ __all__ = [
     "MusicListeningStats",
     "MusicStatsRepository",
     "PlayerSettingsRepository",
+    "PlayerSnapshotRepository",
     "TrackPlayStat",
     "UserRepository",
     "dispose",

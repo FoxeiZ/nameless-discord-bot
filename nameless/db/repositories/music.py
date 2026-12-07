@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import desc, func
+from sqlalchemy import delete, desc, func
 from sqlmodel import select
 
 from nameless.command.music.player.sponsorblock import (
@@ -13,7 +14,7 @@ from nameless.command.music.player.sponsorblock import (
     VALID_SPONSORBLOCK_MODES,
     serialize_sponsorblock_categories,
 )
-from nameless.db.models.music import MusicPlayEvent, PlayerSettings
+from nameless.db.models.music import MusicPlayEvent, PersistedPlayerSnapshot, PlayerSettings
 from nameless.db.repositories.base import BaseRepository
 from nameless.db.repositories.guild import GuildRepository
 
@@ -282,3 +283,90 @@ class MusicStatsRepository(BaseRepository[MusicPlayEvent]):
     async def get_user_stats(self, guild_id: int, user_id: int, *, top_limit: int = 5) -> MusicListeningStats:
         """Return aggregated listening stats for a specific user inside a guild."""
         return await self._collect_stats(guild_id=guild_id, user_id=user_id, top_limit=top_limit)
+
+
+def _normalize_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+class PlayerSnapshotRepository(BaseRepository[PersistedPlayerSnapshot]):
+    """Guild-level persistence for active music player snapshots across restarts."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        super().__init__(session, PersistedPlayerSnapshot)
+
+    async def get_by_guild_id(self, guild_id: int) -> PersistedPlayerSnapshot | None:
+        """Return the persisted snapshot row for a guild, if any."""
+        stmt = select(PersistedPlayerSnapshot).where(PersistedPlayerSnapshot.guild_id == guild_id)
+        result = await self.session.execute(stmt)
+        return result.scalars().first()
+
+    async def upsert_snapshot(
+        self,
+        *,
+        guild_id: int,
+        channel_id: int,
+        trigger_channel_id: int | None,
+        payload_json: str,
+        updated_at: datetime | None = None,
+    ) -> PersistedPlayerSnapshot:
+        """Insert or update the persisted playback snapshot for a guild."""
+        timestamp = _normalize_utc(updated_at or datetime.now(UTC))
+        existing = await self.get_by_guild_id(guild_id)
+        if existing is not None:
+            existing.channel_id = channel_id
+            existing.trigger_channel_id = trigger_channel_id
+            existing.payload_json = payload_json
+            existing.updated_at = timestamp
+            self.session.add(existing)
+            await self.session.commit()
+            await self.session.refresh(existing)
+            return existing
+
+        snapshot = PersistedPlayerSnapshot(
+            guild_id=guild_id,
+            channel_id=channel_id,
+            trigger_channel_id=trigger_channel_id,
+            payload_json=payload_json,
+            updated_at=timestamp,
+        )
+        return await self.create(snapshot)
+
+    async def list_recent(
+        self,
+        *,
+        max_age_seconds: int | None = None,
+        now: datetime | None = None,
+    ) -> list[PersistedPlayerSnapshot]:
+        """Return persisted snapshots ordered by recency, optionally filtering out expired entries."""
+        stmt = select(PersistedPlayerSnapshot).order_by(desc(PersistedPlayerSnapshot.updated_at))  # type: ignore[arg-type]
+        result = await self.session.execute(stmt)
+        rows = list(result.scalars().all())
+        if max_age_seconds is None:
+            return rows
+        if max_age_seconds <= 0:
+            return []
+
+        cutoff = _normalize_utc(now or datetime.now(UTC)) - timedelta(seconds=max_age_seconds)
+        return [row for row in rows if _normalize_utc(row.updated_at) >= cutoff]
+
+    async def delete_by_guild_id(self, guild_id: int) -> bool:
+        """Delete any persisted snapshot row for a guild."""
+        stmt = delete(PersistedPlayerSnapshot).where(PersistedPlayerSnapshot.guild_id == guild_id)  # type: ignore[arg-type]
+        result = await self.session.execute(stmt)
+        await self.session.commit()
+        return int(getattr(result, "rowcount", 0) or 0) > 0
+
+    async def delete_stale(self, *, max_age_seconds: int, now: datetime | None = None) -> int:
+        """Delete persisted snapshots older than ``max_age_seconds`` and return deleted count."""
+        rows = await self.list_recent()
+        cutoff = _normalize_utc(now or datetime.now(UTC)) - timedelta(seconds=max(0, max_age_seconds))
+        stale_ids = [row.Id for row in rows if row.Id is not None and _normalize_utc(row.updated_at) < cutoff]
+        if not stale_ids:
+            return 0
+        stmt = delete(PersistedPlayerSnapshot).where(PersistedPlayerSnapshot.Id.in_(stale_ids))  # type: ignore[union-attr]
+        result = await self.session.execute(stmt)
+        await self.session.commit()
+        return int(getattr(result, "rowcount", 0) or 0)

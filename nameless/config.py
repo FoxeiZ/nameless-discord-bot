@@ -426,6 +426,7 @@ class NamelessMusicConfig(NamelessCogConfig):
     auto_pause: bool = True
     auto_disconnect_timeout: int = 300
     resume_timeout: int = Field(default=60, ge=0)
+    snapshot_restore_ttl: int = Field(default=1800, ge=0)
     spotify_client_id: str = ""
     spotify_client_secret: str = ""
     apple_music: bool = False

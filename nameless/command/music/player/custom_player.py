@@ -24,11 +24,9 @@ from nameless.command.music.player.sponsorblock import (
 from nameless.custom.track_cache import track_info_cache
 
 from ..exceptions import AutoplayPopulateError
-from ..ui.embeds import create_info_embed, create_now_playing_embed
-from ..ui.views import MusicControlView
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Awaitable, Callable, Iterable, Mapping
     from typing import Any
 
     from discord.abc import Messageable
@@ -454,8 +452,23 @@ class CustomQueue(pomice.Queue):
         return not self._current_item or self._current_item not in self._queue
 
 
+@dataclass(frozen=True, slots=True)
+class PlayerUiHooks:
+    """UI and snapshot callbacks injected into ``CustomPlayer`` to keep player state acyclic."""
+
+    build_controller_view: Callable[[CustomPlayer], discord.ui.View]
+    is_controller_view: Callable[[discord.ui.View], bool]
+    build_now_playing_embed: Callable[
+        [CustomPlayer, pomice.Track, discord.User | discord.Member | discord.ClientUser],
+        discord.Embed,
+    ]
+    build_info_embed: Callable[[str, str], discord.Embed]
+    on_inactivity_disconnect: Callable[[int], Awaitable[bool]] | None = None
+
+
 class CustomPlayer(pomice.Player):
     _is_destroying: bool = False
+    _ui_hooks: PlayerUiHooks | None = None
 
     def __init__(self, *args: Any, **kwargs: Any):
         super().__init__(*args, **kwargs)
@@ -476,6 +489,7 @@ class CustomPlayer(pomice.Player):
         self._history: deque[pomice.Track] = deque(maxlen=100)
         self._last_control_message: discord.Message | None = None
         self._inactive_disconnect_task: asyncio.Task[None] | None = None
+        self._ui_hooks = None
 
         # tracker
         self._vote_skip_in_progress: bool = False
@@ -677,9 +691,21 @@ class CustomPlayer(pomice.Player):
                 is_empty_channel = not any(not m.bot for m in self.channel.members)
 
             if is_empty_channel or (not self.is_playing and not self.is_paused):
-                embed = create_info_embed("Disconnected", "Disconnected from voice channel due to inactivity.")
+                guild = getattr(self, "guild", None)
+                hooks = self._get_ui_hooks()
+                embed = (
+                    hooks.build_info_embed("Disconnected", "Disconnected from voice channel due to inactivity.")
+                    if hooks is not None
+                    else discord.Embed(
+                        title="Disconnected",
+                        description="Disconnected from voice channel due to inactivity.",
+                        color=discord.Color.blue(),
+                    )
+                )
                 await self.send_to_trigger_channel(embed=embed, make_controller=False)
                 await self.destroy()
+                if guild is not None and hooks is not None and hooks.on_inactivity_disconnect is not None:
+                    await hooks.on_inactivity_disconnect(guild.id)
         except asyncio.CancelledError:
             pass
         finally:
@@ -821,22 +847,30 @@ class CustomPlayer(pomice.Player):
 
         self._logger.info(f"Refreshed auto queue with {len(self._auto_queue)} tracks.")
 
+    def set_ui_hooks(self, hooks: PlayerUiHooks | None) -> None:
+        """Attach UI controller builders and lifecycle callbacks to this player."""
+        self._ui_hooks = hooks
+
+    def _get_ui_hooks(self) -> PlayerUiHooks | None:
+        return getattr(self, "_ui_hooks", None)
+
     async def update_now_playing_embed(
         self,
         message: discord.Message | None = None,
         user: discord.User | discord.Member | discord.ClientUser | None = None,
     ):
         target_message = message or self._last_control_message
-        if target_message is None or not self.current:
+        hooks = self._get_ui_hooks()
+        if target_message is None or not self.current or hooks is None:
             return
 
         try:
-            embed = create_now_playing_embed(
+            embed = hooks.build_now_playing_embed(
                 self,
                 self.current,
                 user or self.guild.me,
             )
-            view = MusicControlView(self)
+            view = hooks.build_controller_view(self)
             await target_message.edit(embed=embed, view=view)
         except (discord.NotFound, discord.Forbidden, discord.HTTPException):
             if message is None:
@@ -847,11 +881,6 @@ class CustomPlayer(pomice.Player):
             return
 
         try:
-            disabled_view = MusicControlView(self)
-            for item in disabled_view.children:
-                if isinstance(item, discord.ui.Button):
-                    item.disabled = True
-
             await self._last_control_message.edit(view=None)
         except (discord.NotFound, discord.Forbidden, discord.HTTPException):
             pass
@@ -1296,11 +1325,14 @@ class CustomPlayer(pomice.Player):
 
     def _prepare_view(self, view: discord.ui.View | None, make_controller: bool) -> discord.ui.View | None:
         if make_controller:
-            return MusicControlView(self)
+            hooks = self._get_ui_hooks()
+            if hooks is not None:
+                return hooks.build_controller_view(self)
         return view
 
     def _is_music_control_view(self, view: discord.ui.View | None) -> bool:
-        return view is not None and isinstance(view, MusicControlView)
+        hooks = self._get_ui_hooks()
+        return view is not None and hooks is not None and hooks.is_controller_view(view)
 
     async def _send_message(
         self,

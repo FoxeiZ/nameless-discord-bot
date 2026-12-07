@@ -374,3 +374,14 @@ def test_music_resume_timeout_defaults_and_validation() -> None:
 
     with pytest.raises(ValidationError):
         NamelessConfig.model_validate({"music": {"resume_timeout": -1}})
+
+
+def test_music_snapshot_restore_ttl_defaults_and_validation() -> None:
+    defaults = NamelessMusicConfig()
+    assert defaults.snapshot_restore_ttl == 1800
+
+    overridden = NamelessConfig.model_validate({"music": {"snapshot_restore_ttl": 0}})
+    assert overridden.music.snapshot_restore_ttl == 0
+
+    with pytest.raises(ValidationError):
+        NamelessConfig.model_validate({"music": {"snapshot_restore_ttl": -1}})

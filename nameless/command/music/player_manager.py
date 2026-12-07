@@ -1,190 +1,115 @@
+"""Runtime voice player lifecycle and guild defaults management."""
+
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, cast, overload
 
 import discord
 import pomice
 from discord.ext import commands
 
-from nameless.command.music.player.sponsorblock import (
-    DEFAULT_SPONSORBLOCK_MODE,
-    resolve_sponsorblock_categories,
+from nameless.command.music.exceptions import ConnectionFailedError, NotInVoiceError
+from nameless.command.music.player import CustomPlayer, PlayerUiHooks
+from nameless.command.music.player.sponsorblock import resolve_sponsorblock_categories
+from nameless.command.music.snapshots import (
+    PlayerSnapshot,
+    delete_persisted_snapshot,
+    flush_active_snapshots,
+    persist_player_snapshot,
+    restore_persisted_snapshots,
 )
+from nameless.command.music.ui.embeds import create_info_embed, create_now_playing_embed
+from nameless.command.music.ui.views import MusicControlView
 from nameless.db import PlayerSettingsRepository, db
 
-from .exceptions import ConnectionFailedError, NotInVoiceError
-from .player import CustomPlayer
-
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+    from datetime import datetime
+
     from nameless.nameless import Nameless
 
+__all__ = ["PlayerManager", "PlayerSnapshot"]
 
-@dataclass
-class PlayerSnapshot:
-    # playback state
-    current_track: pomice.Track | None
-    current_position: float
-    queue_tracks: list[pomice.Track]
-    auto_queue_items: list[pomice.Track | str]
-    history_tracks: list[pomice.Track]
 
-    # settings
-    volume: int
-    is_paused: bool
-    loop_mode: pomice.LoopMode | None
-
-    # custom state
-    autoplay_enabled: bool
-    auto_disconnect_enabled: bool
-    auto_disconnect_timeout: int
-    np_message_allowed: bool
-    trigger_channel_id: int | None
-
-    # filters
-    speed: float
-    pitch: float
-    rate: float
-    eq_bands: dict[int, float]
-
-    # voice
-    guild_id: int
-    channel_id: int
-    voice_session_id: str | None = None
-    voice_token: str | None = None
-    voice_endpoint: str | None = None
-
-    # metadata
-    is_current_track_autoplay: bool = False
-    previous_track: pomice.Track | None = None
-    sponsorblock_mode: str = DEFAULT_SPONSORBLOCK_MODE
-    sponsorblock_categories: tuple[str, ...] = ()
-
-    @classmethod
-    async def capture(cls, player: CustomPlayer) -> PlayerSnapshot:
-        voice_state = player.guild.me.voice if player.guild.me else None
-
-        trigger_channel_id: int | None = None
-        if player.trigger_channel:
-            cid = getattr(player.trigger_channel, "id", None)
-            if isinstance(cid, int):
-                trigger_channel_id = cid
-            elif hasattr(player.trigger_channel, "_get_channel"):
-                channel = await player.trigger_channel._get_channel()
-                cid_fetched = getattr(channel, "id", None)
-                if isinstance(cid_fetched, int):
-                    trigger_channel_id = cid_fetched
-
-        return cls(
-            # playback state
-            current_track=player.current,
-            current_position=float(player.position),
-            queue_tracks=list(player.queue._queue),
-            auto_queue_items=list(player.auto_queue),
-            history_tracks=list(player.history),
-            # settings
-            volume=player.volume,
-            is_paused=player.is_paused,
-            loop_mode=player.queue.loop_mode,
-            # custom state
-            autoplay_enabled=player.is_autoplay_enabled,
-            auto_disconnect_enabled=player.is_auto_disconnect_enabled,
-            auto_disconnect_timeout=player._auto_disconnect_timeout,
-            np_message_allowed=player.np_message_allowed,
-            trigger_channel_id=trigger_channel_id,
-            # filters
-            speed=player.speed,
-            pitch=player.pitch,
-            rate=player.rate,
-            eq_bands=player.eq_bands.copy(),
-            # voice
-            guild_id=player.guild.id,
-            channel_id=player.channel.id if player.channel else 0,
-            voice_session_id=voice_state.session_id if voice_state else None,
-            # metadata
-            is_current_track_autoplay=player.is_current_track_autoplay,
-            previous_track=player._previous,
-            sponsorblock_mode=player.sponsorblock_mode,
-            sponsorblock_categories=player.sponsorblock_categories,
-        )
-
-    async def restore(self, player: CustomPlayer) -> None:
-        await player.set_volume(self.volume)
-        if self.loop_mode:
-            player.queue.set_loop_mode(self.loop_mode)
-
-        player._autoplay_enabled = self.autoplay_enabled
-        player.set_auto_disconnect(self.auto_disconnect_enabled, self.auto_disconnect_timeout)
-        player.np_message_allowed = self.np_message_allowed
-        player._is_current_track_autoplay = self.is_current_track_autoplay
-        player._previous = self.previous_track
-
-        try:
-            await player.set_sponsorblock_categories(
-                self.sponsorblock_categories,
-                mode=self.sponsorblock_mode,
-            )
-        except (ValueError, pomice.NodeRestException) as exc:
-            logging.warning("Failed to restore SponsorBlock settings for guild %s: %s", self.guild_id, exc)
-
-        # restore filters
-        if self.speed != 1.0 or self.pitch != 1.0 or self.rate != 1.0:
-            player.speed = self.speed
-            player.pitch = self.pitch
-            player._rate = self.rate
-            await player._update_timescale_filter()
-
-        if self.eq_bands:
-            player.eq_bands = self.eq_bands.copy()
-            await player._update_equalizer()
-
-        # restore queues
-        player.queue.clear()
-        for track in self.queue_tracks:
-            player.queue.put(track)
-
-        player._auto_queue.clear()
-        player._auto_queue.extend(self.auto_queue_items)
-
-        player._history.clear()
-        player._history.extend(self.history_tracks)
-
-        # restore trigger channel if possible
-        if self.trigger_channel_id and hasattr(player, "bot") and player.bot:
-            channel = player.bot.get_channel(self.trigger_channel_id)
-            if channel and isinstance(channel, discord.abc.Messageable):
-                player.trigger_channel = channel
-
-        # restore playback if track was active
-        if self.current_track:
-            await player.play(self.current_track, start=int(self.current_position))
-            if self.is_paused:
-                await player.set_pause(True)
+def _is_controller_view(view: discord.ui.View) -> bool:
+    return isinstance(view, MusicControlView)
 
 
 class PlayerManager:
+    """Coordinates voice connection setup, guild settings loading, and snapshot recovery."""
+
     if TYPE_CHECKING:
         bot: Nameless
 
-    def __init__(self, bot: Nameless):
+    def __init__(self, bot: Nameless) -> None:
         self.bot = bot
         self._snapshots: dict[int, PlayerSnapshot] = {}
+        self._ui_hooks = PlayerUiHooks(
+            build_controller_view=MusicControlView,
+            is_controller_view=_is_controller_view,
+            build_now_playing_embed=create_now_playing_embed,
+            build_info_embed=create_info_embed,
+            on_inactivity_disconnect=self.delete_persisted_snapshot,
+        )
 
     async def create_snapshot(self, player: CustomPlayer) -> PlayerSnapshot:
+        """Capture and cache an in-memory snapshot for ``player``."""
         snapshot = await PlayerSnapshot.capture(player)
         self._snapshots[player.guild.id] = snapshot
         return snapshot
 
     def get_snapshot(self, guild_id: int) -> PlayerSnapshot | None:
+        """Return the cached in-memory snapshot for ``guild_id``, if any."""
         return self._snapshots.get(guild_id)
 
     async def restore_snapshot(self, player: CustomPlayer) -> bool:
+        """Restore the cached in-memory snapshot onto ``player``."""
+        player.set_ui_hooks(self._ui_hooks)
         snapshot = self._snapshots.get(player.guild.id)
         if not snapshot:
             return False
         await snapshot.restore(player)
         return True
+
+    async def reconnect_player(
+        self,
+        guild: discord.Guild,
+        voice_channel: discord.VoiceChannel | discord.StageChannel,
+        *,
+        auto_pause_enabled: bool | None = None,
+    ) -> CustomPlayer:
+        """Reconnect to ``voice_channel``, restore hooks/snapshot state, and preserve auto-pause."""
+        reconnected = await voice_channel.connect(self_deaf=True, cls=CustomPlayer)
+        reconnected_player = cast("CustomPlayer", guild.voice_client or reconnected)
+        reconnected_player.set_ui_hooks(self._ui_hooks)
+        if not await self.restore_snapshot(reconnected_player):
+            self._apply_player_defaults(reconnected_player)
+        if auto_pause_enabled is not None:
+            reconnected_player.set_auto_pause(auto_pause_enabled)
+        return reconnected_player
+
+    async def delete_persisted_snapshot(self, guild_id: int) -> bool:
+        """Remove any persisted snapshot row for ``guild_id``."""
+        return await delete_persisted_snapshot(guild_id, self._snapshots)
+
+    async def persist_player_snapshot(self, player: CustomPlayer) -> bool:
+        """Persist ``player`` state to SQLite when active, or delete any stale snapshot when idle."""
+        return await persist_player_snapshot(player, self._snapshots)
+
+    async def flush_active_snapshots(self, players: Iterable[CustomPlayer]) -> int:
+        """Persist snapshots for every active player in ``players``."""
+        return await flush_active_snapshots(players, self._snapshots)
+
+    async def restore_persisted_snapshots(self, *, now: datetime | None = None) -> int:
+        """Reconnect and restore fresh persisted guild playback snapshots on startup."""
+        return await restore_persisted_snapshots(
+            self.bot,
+            apply_defaults=self._apply_player_defaults,
+            apply_guild_settings=self._apply_guild_settings,
+            memory_snapshots=self._snapshots,
+            now=now,
+        )
 
     async def validate_voice_permissions(
         self,
@@ -318,6 +243,7 @@ class PlayerManager:
     def _apply_player_defaults(self, player: CustomPlayer) -> None:
         """Apply the configured auto-pause and auto-disconnect behaviour to a new player."""
         music_config = self.bot.config.music
+        player.set_ui_hooks(self._ui_hooks)
         player.set_auto_pause(music_config.auto_pause)
         player.set_auto_disconnect(True, music_config.auto_disconnect_timeout)
 
@@ -375,9 +301,11 @@ class PlayerManager:
         if not player:
             return False
 
+        guild = ctx.guild or getattr(player, "guild", None)
         await player.destroy()
-        if ctx.guild:
-            logging.info(f"Disconnected from voice channel in {ctx.guild.name}")
+        if guild is not None:
+            await self.delete_persisted_snapshot(guild.id)
+            logging.info(f"Disconnected from voice channel in {guild.name}")
         return True
 
     async def ensure_same_voice_channel(self, ctx: commands.Context[Nameless], player: CustomPlayer) -> bool:

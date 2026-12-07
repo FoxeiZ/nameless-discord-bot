@@ -13,6 +13,7 @@ import pytest
 from nameless.command.music import MusicCommands
 from nameless.command.music.node import ResumableNode
 from nameless.command.music.player.custom_player import CustomPlayer, CustomQueue
+from nameless.command.music.ui.views import MusicControlView
 from nameless.config import LavalinkNode, NamelessConfig
 from pomice.utils import LavalinkVersion
 from websockets import exceptions as ws_exceptions
@@ -132,7 +133,10 @@ async def test_connect_nodes_passes_resume_key_and_timeout() -> None:
             return self
 
     with patch("nameless.command.music.ResumableNode", side_effect=FakeNode):
-        await cog.connect_nodes(max_retries=0)
+        try:
+            await cog.connect_nodes(max_retries=0)
+        finally:
+            pomice.NodePool._nodes.pop("primary", None)
 
     assert len(captured_kwargs) == 1
     assert captured_kwargs[0]["resume_key"] == "nameless-primary"
@@ -141,7 +145,10 @@ async def test_connect_nodes_passes_resume_key_and_timeout() -> None:
     config.music.resume_timeout = 0
     captured_kwargs.clear()
     with patch("nameless.command.music.ResumableNode", side_effect=FakeNode):
-        await cog.connect_nodes(max_retries=0)
+        try:
+            await cog.connect_nodes(max_retries=0)
+        finally:
+            pomice.NodePool._nodes.pop("primary", None)
 
     assert len(captured_kwargs) == 1
     assert captured_kwargs[0]["resume_key"] is None
@@ -475,6 +482,8 @@ async def test_websocket_closed_recoverable_codes_restore_active_session(close_c
     reconnected_handle.play.assert_awaited_once_with(stale_track, start=12_000)
     reconnected_handle.set_pause.assert_awaited_once_with(True)
     reconnected_handle.start_disconnect_timer.assert_called_once()
+    assert reconnected_handle.player._get_ui_hooks() is cog.player_manager._ui_hooks
+    assert isinstance(reconnected_handle.player._prepare_view(None, make_controller=True), MusicControlView)
 
 
 @pytest.mark.asyncio
@@ -640,3 +649,103 @@ async def test_disconnect_after_timeout_skips_already_destroying_player() -> Non
 
     handle.send_to_trigger_channel.assert_not_awaited()
     handle.destroy.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_resumable_node_listen_fails_over_after_max_failed_resume_attempts() -> None:
+    bot = _make_bot()
+    bot.user = MagicMock(id=987654)
+    bot.is_shutting_down = False
+    loop = asyncio.get_running_loop()
+    node = ResumableNode(
+        pool=pomice.NodePool,
+        bot=bot,
+        host="127.0.0.1",
+        port=2333,
+        password="secret",
+        identifier="primary-failover-test",
+        resume_key="nameless-primary-failover-test",
+        resume_timeout=60,
+        fallback=True,
+        loop=loop,
+    )
+    node._version = LavalinkVersion(4, 0, 0)
+    node._session_id = "session-primary"
+    node._available = True
+
+    fallback_node = MagicMock()
+    fallback_node._identifier = "secondary-node"
+    fallback_node.is_connected = True
+
+    async def _pop_active(*, new_node: Any) -> None:
+        node._players.pop(111, None)
+
+    async def _pop_idle() -> None:
+        node._players.pop(222, None)
+
+    active_player = MagicMock()
+    active_player.current = MagicMock()
+    active_player._swap_node = AsyncMock(side_effect=_pop_active)
+    active_player.destroy = AsyncMock()
+
+    idle_player = MagicMock()
+    idle_player.current = None
+    idle_player._swap_node = AsyncMock()
+    idle_player.destroy = AsyncMock(side_effect=_pop_idle)
+
+    node._players[111] = active_player
+    node._players[222] = idle_player
+
+    ws_closed = ws_exceptions.ConnectionClosed(Close(1006, "dropped"), None)
+    mock_ws = MagicMock()
+    mock_ws.recv = AsyncMock(side_effect=ws_closed)
+    mock_ws.close = AsyncMock()
+    node._websocket = mock_ws
+    node._session = MagicMock()
+    node._session.close = AsyncMock()
+
+    pomice.NodePool._nodes[node._identifier] = node
+    pomice.NodePool._nodes["secondary-node"] = fallback_node
+    try:
+        with (
+            patch.object(ResumableNode, "is_connected", new=property(lambda _self: False)),
+            patch.object(
+                node,
+                "connect",
+                side_effect=pomice.NodeConnectionFailure("unreachable"),
+            ) as mock_reconnect,
+            patch("nameless.command.music.node.asyncio.sleep", new=AsyncMock()),
+        ):
+            await node._listen()
+
+        assert mock_reconnect.await_count == node._max_resume_attempts_before_failover
+        active_player._swap_node.assert_awaited_once_with(new_node=fallback_node)
+        idle_player._swap_node.assert_not_awaited()
+        idle_player.destroy.assert_awaited_once()
+    finally:
+        pomice.NodePool._nodes.pop(node._identifier, None)
+        pomice.NodePool._nodes.pop("secondary-node", None)
+
+
+@pytest.mark.asyncio
+async def test_resumable_node_handle_node_switch_noop_without_connected_fallback(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    bot = _make_bot()
+    bot.user = MagicMock(id=987654)
+    node = ResumableNode(
+        pool=pomice.NodePool,
+        bot=bot,
+        host="127.0.0.1",
+        port=2333,
+        password="secret",
+        identifier="solo-node-test",
+        fallback=True,
+    )
+    pomice.NodePool._nodes[node._identifier] = node
+    try:
+        with caplog.at_level(logging.WARNING, logger="nameless.command.music.node"):
+            await node._handle_node_switch()
+        assert "no other connected Lavalink nodes" in caplog.text
+    finally:
+        pomice.NodePool._nodes.pop(node._identifier, None)

@@ -6,6 +6,8 @@ import asyncio
 import contextlib
 import json
 import logging
+import random
+import time
 from typing import Any, cast, override
 
 import pomice
@@ -37,6 +39,7 @@ class ResumableNode(pomice.Node):
 
     _frame_stats: dict[str, int] | None = None
     _disconnecting: bool = False
+    _max_resume_attempts_before_failover: int = 2
 
     @property
     def frame_stats(self) -> dict[str, int] | None:
@@ -52,6 +55,43 @@ class ResumableNode(pomice.Node):
         return (
             bool(self._resume_key) and self._resume_timeout > 0 and bool(self._session_id) and self._version.major >= 4
         )
+
+    def _has_connected_fallback_node(self) -> bool:
+        """Return whether another connected node in the pool can take failed-over players."""
+        nodes = getattr(self.pool, "_nodes", None)
+        if not isinstance(nodes, dict):
+            return False
+        return any(
+            node is not self and getattr(node, "is_connected", False) is True
+            for node in cast("dict[object, object]", nodes).values()
+        )
+
+    @override
+    async def _handle_node_switch(self) -> None:
+        """Move active players to another connected node and destroy idle ones safely."""
+        nodes = [
+            node
+            for node in cast("dict[str, pomice.Node]", getattr(self.pool, "_nodes", {})).values()
+            if node is not self and getattr(node, "is_connected", False) is True
+        ]
+        if not nodes:
+            logger.warning("Cannot fail over from node %s: no other connected Lavalink nodes", self._identifier)
+            return
+
+        new_node = random.choice(nodes)  # noqa: S311  node selection for failover does not require CSPRNG
+        logger.warning(
+            "Failing over %d player(s) from node %s to node %s",
+            self.player_count,
+            self._identifier,
+            new_node._identifier,
+        )
+        for player in list(self._players.values()):
+            if player.current is not None:
+                await player._swap_node(new_node=new_node)
+            else:
+                await player.destroy()
+
+        await self.disconnect()
 
     @override
     async def connect(self, *, reconnect: bool = False) -> pomice.Node:
@@ -75,11 +115,30 @@ class ResumableNode(pomice.Node):
     async def disconnect(self) -> None:
         """Stop the listener before closing the websocket so teardown does not log a false reconnect."""
         self._disconnecting = True
+        current_task = asyncio.current_task()
         task = getattr(self, "_task", None)
-        if isinstance(task, asyncio.Task) and not task.done():
+        if isinstance(task, asyncio.Task) and task is not current_task and not task.done():
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
+
+        if task is None or task is current_task:
+            for player in list(self._players.values()):
+                await player.destroy()
+            ws = getattr(self, "_websocket", None)
+            if ws is not None:
+                with contextlib.suppress(Exception):
+                    await ws.close()
+            session = getattr(self, "_session", None)
+            if session is not None:
+                with contextlib.suppress(Exception):
+                    await session.close()
+            nodes = getattr(self.pool, "_nodes", None)
+            if isinstance(nodes, dict):
+                cast("dict[str, object]", nodes).pop(self._identifier, None)
+            self._available = False
+            return
+
         await super().disconnect()
 
     @override
@@ -136,16 +195,19 @@ class ResumableNode(pomice.Node):
 
                 can_resume = self._can_resume()
 
-                if not can_resume and self.player_count > 0:
-                    for player in list(self._players.values()):
-                        self._loop.create_task(player.destroy())
-
-                if self._fallback and not can_resume:
-                    self._loop.create_task(self._handle_node_switch())
+                if not can_resume:
+                    if self._fallback and self._has_connected_fallback_node():
+                        await self._handle_node_switch()
+                        return
+                    if self.player_count > 0:
+                        for player in list(self._players.values()):
+                            self._loop.create_task(player.destroy())
 
                 with contextlib.suppress(Exception):
                     await self._websocket.close()
 
+                failed_attempts = 0
+                drop_started = time.monotonic()
                 while not self.is_connected:
                     if self._is_stopping():
                         return
@@ -162,6 +224,23 @@ class ResumableNode(pomice.Node):
                     try:
                         await self.connect(reconnect=True)
                     except NodeConnectionFailure:
+                        failed_attempts += 1
+                        elapsed = time.monotonic() - drop_started
+                        if (
+                            self._fallback
+                            and self._has_connected_fallback_node()
+                            and (
+                                failed_attempts >= self._max_resume_attempts_before_failover
+                                or (can_resume and elapsed >= self._resume_timeout)
+                            )
+                        ):
+                            logger.warning(
+                                "Reconnect attempts (%d) failed on node %s; switching to fallback node",
+                                failed_attempts,
+                                self._identifier,
+                            )
+                            await self._handle_node_switch()
+                            return
                         logger.warning("Reconnect attempt to Lavalink node %s failed; retrying", self._identifier)
 
                 backoff = ExponentialBackoff(base=7)

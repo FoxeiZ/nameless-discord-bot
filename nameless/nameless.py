@@ -220,6 +220,15 @@ class Nameless(commands.Bot):
         self.is_shutting_down = True
 
         cog = self.get_cog("music")
+        prepare_shutdown = getattr(cog, "prepare_for_shutdown", None)
+        if callable(prepare_shutdown):
+            try:
+                result = prepare_shutdown()
+                if inspect.isawaitable(result):
+                    await result
+            except Exception:
+                logging.exception("Error while saving active music sessions during shutdown")
+
         disconnect_nodes = getattr(cog, "disconnect_nodes", None)
         if callable(disconnect_nodes):
             # disconnect Pomice nodes before terminating Lavalink so ResumableNode does not start a reconnect loop

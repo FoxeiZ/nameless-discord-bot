@@ -52,6 +52,7 @@ chat_id = ""
 # :auto_pause | bool: Pause playback when every human leaves the voice channel
 # :auto_disconnect_timeout | int: Seconds of inactivity before the player disconnects
 # :resume_timeout | int: Seconds Lavalink keeps a resumable session alive after disconnect
+# :snapshot_restore_ttl | int: Max seconds old a persisted playback snapshot can be on startup auto-resume (0 disables)
 # :spotify_client_id | str: Optional Spotify API client ID for Spotify URL resolution
 # :spotify_client_secret | str: Optional Spotify API client secret for Spotify URL resolution
 # :apple_music | bool: Whether to enable Pomice Apple Music URL resolution
@@ -60,6 +61,7 @@ enabled = true
 auto_pause = true
 auto_disconnect_timeout = 300
 resume_timeout = 60
+snapshot_restore_ttl = 1800
 spotify_client_id = "${SPOTIFY_CLIENT_ID:-}"
 spotify_client_secret = "${SPOTIFY_CLIENT_SECRET:-}"
 apple_music = false
