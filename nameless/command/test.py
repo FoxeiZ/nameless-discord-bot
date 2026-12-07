@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, override
 import discord
 from discord.ext import commands
 
+from nameless.command.music import MusicCommands
 from nameless.custom.ui.yes_no import NamelessYesNoPrompt
 
 if TYPE_CHECKING:
@@ -215,8 +216,6 @@ class TestCommand(commands.Cog):
         bypass_checks: bool = True,
         without_user: bool = True,
     ) -> None:
-        from nameless.command.music import MusicCommands  # noqa: PLC0415
-
         channel = None
         if not without_user:
             guild = ctx.guild
@@ -248,8 +247,6 @@ class TestCommand(commands.Cog):
     @commands.hybrid_command()
     @commands.guild_only()
     async def test_eq(self, ctx: commands.Context[Nameless]) -> None:
-        from nameless.command.music import MusicCommands  # noqa: PLC0415
-
         guild = ctx.guild
         if not guild:
             raise ValueError("This command must be used in a guild.")

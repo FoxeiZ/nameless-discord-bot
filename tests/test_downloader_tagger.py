@@ -1,31 +1,45 @@
-# ruff: noqa: S607, PLC0415, S603
+# ruff: noqa: S607, S603
 from __future__ import annotations
 
 import base64
+import contextlib
 import subprocess
 import tempfile
+from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from anyio import Path as AsyncPath
 from mutagen.flac import FLAC
 from mutagen.flac import Picture as FLACPicture
 from mutagen.mp3 import MP3
 from mutagen.mp4 import MP4
 from mutagen.oggopus import OggOpus
+from nameless.command.music_downloader import Status
+from nameless.command.music_downloader.enums import StatusState
+from nameless.command.music_downloader.helpers import (
+    package_downloaded_files,
+    resolve_collection_flags,
+    upload_via_external_provider,
+)
+from nameless.command.music_downloader.models import TrackMetadata
 from nameless.command.music_downloader.tagger import (
     tag_flac,
     tag_mp3,
     tag_mp4,
     tag_opus,
 )
+from nameless.command.music_downloader.uploader import UPLOADER_REGISTRY
+from nameless.command.music_downloader.uploader.catbox.catbox import CatboxUploader
+from nameless.command.music_downloader.uploader.catbox.litterbox import LitterboxUploader
+from nameless.command.music_downloader.uploader.pomf.pomf import PomfUploader
+from nameless.command.music_downloader.uploader.telegram.telegram import TelegramUploader
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, AsyncIterator
     from typing import Protocol
-
-    from nameless.command.music_downloader.models import TrackMetadata
 
     class _Id3Frame(Protocol):
         """The frame attributes these assertions read; mutagen leaves them unannotated."""
@@ -260,14 +274,6 @@ def test_tagging_formats(requires_ffmpeg: bool):
 
 
 def test_uploader_registry_resolution():
-    from unittest.mock import MagicMock
-
-    from nameless.command.music_downloader.uploader import UPLOADER_REGISTRY
-    from nameless.command.music_downloader.uploader.catbox.catbox import CatboxUploader
-    from nameless.command.music_downloader.uploader.catbox.litterbox import LitterboxUploader
-    from nameless.command.music_downloader.uploader.pomf.pomf import PomfUploader
-    from nameless.command.music_downloader.uploader.telegram.telegram import TelegramUploader
-
     mock_session = MagicMock()
     mock_client = MagicMock()
 
@@ -290,8 +296,6 @@ def test_uploader_registry_resolution():
 
 
 def test_resolve_collection_flags():
-    from nameless.command.music_downloader.helpers import resolve_collection_flags
-
     is_album, is_playlist = resolve_collection_flags({"type": "album"})
     assert is_album is True
     assert is_playlist is False
@@ -307,11 +311,6 @@ def test_resolve_collection_flags():
 
 @pytest.mark.anyio
 async def test_package_downloaded_files_no_zip():
-    import tempfile
-    from unittest.mock import MagicMock
-
-    from nameless.command.music_downloader.helpers import package_downloaded_files
-
     mock_ctx = MagicMock()
     mock_ctx.author.id = 123456
 
@@ -332,9 +331,6 @@ async def test_package_downloaded_files_no_zip():
 
 
 def test_build_upload_progress_line_multi_links():
-    from nameless.command.music_downloader import Status
-    from nameless.command.music_downloader.enums import StatusState
-
     status = Status()
     status._provider = "telegram"
     status._uploading_state = StatusState.COMPLETED
@@ -350,11 +346,6 @@ def test_build_upload_progress_line_multi_links():
 
 @pytest.mark.anyio
 async def test_telegram_uploader_metadata():
-    import tempfile
-    from io import BytesIO
-
-    from nameless.command.music_downloader.uploader.telegram.telegram import TelegramUploader
-
     mock_client = MagicMock()
 
     async def mock_search(*args: object, **kwargs: object) -> AsyncIterator[object]:
@@ -373,8 +364,6 @@ async def test_telegram_uploader_metadata():
         return mock_msg
 
     mock_client.send_audio = mock_send_audio
-
-    from unittest.mock import AsyncMock
 
     mock_session = MagicMock()
     mock_response = AsyncMock()
@@ -426,14 +415,6 @@ async def test_telegram_uploader_metadata():
 
 @pytest.mark.anyio
 async def test_upload_via_external_provider_metadata_matching():
-    import contextlib
-    import tempfile
-    from unittest.mock import AsyncMock
-
-    from anyio import Path as AsyncPath
-    from nameless.command.music_downloader.helpers import upload_via_external_provider
-    from nameless.command.music_downloader.models import TrackMetadata
-
     mock_session = MagicMock()
     mock_tg_client = MagicMock()
     mock_controller = MagicMock()
