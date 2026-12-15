@@ -1115,9 +1115,12 @@ class CustomPlayer(pomice.Player):
     @override
     async def set_pause(self, pause: bool) -> bool:
         result = await super().set_pause(pause)
-        webradio_cog = getattr(self, "_bot", None)
-        if webradio_cog is not None:
-            cog = webradio_cog.get_cog("webradio")
+        bot = getattr(self, "_bot", None)
+        if bot is not None:
+            try:
+                cog = bot.get_cog("webradio")
+            except AttributeError:
+                cog = None
             sync_fn = getattr(cog, "sync_player_state", None)
             if callable(sync_fn):
                 sync_fn(self, event_name="state")

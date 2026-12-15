@@ -44,6 +44,15 @@ def _unwrap_command_error(error: Exception) -> Exception:
 class MusicListenersMixin(MusicCogBase):
     """Pomice playback events, voice gateway recovery, and stats recording listeners."""
 
+    def _get_webradio_cog(self) -> object | None:
+        bot = getattr(self, "bot", None)
+        if bot is None or getattr(bot, "is_shutting_down", False) is True:
+            return None
+        try:
+            return bot.get_cog("webradio")
+        except AttributeError:
+            return None
+
     async def _sync_webradio(
         self,
         player: CustomPlayer,
@@ -51,9 +60,7 @@ class MusicListenersMixin(MusicCogBase):
         event_name: str = "state",
         sync_filter: bool = False,
     ) -> None:
-        if getattr(self.bot, "is_shutting_down", False) is True:
-            return
-        cog = self.bot.get_cog("webradio")
+        cog = self._get_webradio_cog()
         if cog is None:
             return
         if sync_filter:
@@ -68,7 +75,7 @@ class MusicListenersMixin(MusicCogBase):
             sync_state_fn(player, event_name=event_name)
 
     async def _clear_webradio(self, guild_id: int) -> None:
-        cog = self.bot.get_cog("webradio")
+        cog = self._get_webradio_cog()
         clear_fn = getattr(cog, "clear_guild_state", None)
         if callable(clear_fn):
             clear_fn(guild_id)
