@@ -176,10 +176,23 @@ class MusicCommands(
                     logging.info("Restored %d persisted music playback session(s) on startup", restored)
             except Exception as exc:
                 logging.warning("Failed to restore persisted playback snapshots on startup: %s", exc, exc_info=True)
+            await self._bootstrap_webradio_station()
             self._ensure_snapshot_sync_started()
 
         if self._connect_task:
             self._connect_task = None
+
+    async def _bootstrap_webradio_station(self) -> None:
+        cog = self._get_webradio_cog()
+        start_fn = getattr(cog, "ensure_station_started", None)
+        if not callable(start_fn):
+            return
+        try:
+            started = await cast("Any", start_fn(self.player_manager))
+            if started is True:
+                logging.info("Connected 24/7 WebRadio station player on startup")
+        except Exception as exc:
+            logging.warning("Failed to bootstrap 24/7 WebRadio station on startup: %s", exc, exc_info=True)
 
     def _iter_active_players(self) -> list[CustomPlayer]:
         seen_guilds: set[int] = set()

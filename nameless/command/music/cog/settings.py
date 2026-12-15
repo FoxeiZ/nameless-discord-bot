@@ -45,9 +45,10 @@ class MusicSettingsMixin(MusicCogBase):
         volume: int | None = None,
         eq_preset: str | None = None,
         auto_pause: bool | None = None,
+        auto_disconnect: bool | None = None,
         autoplay: bool | None = None,
-    ) -> tuple[int, str | None, bool, bool, str, bool]:
-        has_updates = any(val is not None for val in (volume, eq_preset, auto_pause, autoplay))
+    ) -> tuple[int, str | None, bool, bool, bool, str, bool]:
+        has_updates = any(val is not None for val in (volume, eq_preset, auto_pause, auto_disconnect, autoplay))
 
         try:
             if not has_updates:
@@ -55,11 +56,12 @@ class MusicSettingsMixin(MusicCogBase):
                     repo = PlayerSettingsRepository(session)
                     persisted = await repo.get_by_guild_id(guild_id)
                 if persisted is None:
-                    return 100, None, self.bot.config.music.auto_pause, True, DEFAULT_SPONSORBLOCK_MODE, False
+                    return 100, None, self.bot.config.music.auto_pause, True, True, DEFAULT_SPONSORBLOCK_MODE, False
                 return (
                     persisted.default_volume,
                     persisted.default_eq_preset,
                     persisted.auto_pause,
+                    persisted.auto_disconnect,
                     persisted.autoplay,
                     persisted.sponsorblock_mode,
                     False,
@@ -78,6 +80,8 @@ class MusicSettingsMixin(MusicCogBase):
                     settings = await repo.set_default_eq_preset(guild_id, preset_value)
                 if auto_pause is not None:
                     settings = await repo.set_auto_pause(guild_id, auto_pause)
+                if auto_disconnect is not None:
+                    settings = await repo.set_auto_disconnect(guild_id, auto_disconnect)
                 if autoplay is not None:
                     settings = await repo.set_autoplay(guild_id, autoplay)
 
@@ -85,6 +89,7 @@ class MusicSettingsMixin(MusicCogBase):
                     settings.default_volume,
                     settings.default_eq_preset,
                     settings.auto_pause,
+                    settings.auto_disconnect,
                     settings.autoplay,
                     settings.sponsorblock_mode,
                     True,
@@ -187,6 +192,7 @@ class MusicSettingsMixin(MusicCogBase):
         volume="Default playback volume (0-200)",
         eq_preset="Default filter preset for new sessions ('none' clears preset)",
         auto_pause="Automatically pause when the voice channel empties",
+        auto_disconnect="Automatically disconnect when voice and WebRadio listeners are empty",
         autoplay="Enable autoplay by default for new sessions",
     )
     async def settings_defaults(
@@ -206,6 +212,7 @@ class MusicSettingsMixin(MusicCogBase):
         ]
         | None = None,
         auto_pause: bool | None = None,
+        auto_disconnect: bool | None = None,
         autoplay: bool | None = None,
     ) -> None:
         if ctx.guild is None:
@@ -218,6 +225,7 @@ class MusicSettingsMixin(MusicCogBase):
             default_volume,
             default_eq_preset,
             default_auto_pause,
+            default_auto_disconnect,
             default_autoplay,
             default_sponsorblock_mode,
             updated,
@@ -226,12 +234,14 @@ class MusicSettingsMixin(MusicCogBase):
             volume=volume,
             eq_preset=eq_preset,
             auto_pause=auto_pause,
+            auto_disconnect=auto_disconnect,
             autoplay=autoplay,
         )
         embed = create_guild_defaults_embed(
             default_volume=default_volume,
             default_eq_preset=default_eq_preset,
             auto_pause=default_auto_pause,
+            auto_disconnect=default_auto_disconnect,
             autoplay=default_autoplay,
             sponsorblock_mode=default_sponsorblock_mode,
             updated=updated,

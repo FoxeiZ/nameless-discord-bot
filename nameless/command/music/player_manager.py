@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 from typing import TYPE_CHECKING, Literal, cast, overload
 
@@ -50,8 +51,28 @@ class PlayerManager:
             is_controller_view=_is_controller_view,
             build_now_playing_embed=create_now_playing_embed,
             build_info_embed=create_info_embed,
-            on_inactivity_disconnect=self.delete_persisted_snapshot,
+            on_inactivity_disconnect=self._handle_inactivity_disconnect,
         )
+
+    async def _handle_inactivity_disconnect(self, guild_id: int) -> bool:
+        removed = await self.delete_persisted_snapshot(guild_id)
+        try:
+            cog = self.bot.get_cog("webradio")
+        except AttributeError:
+            cog = None
+        disconnect_fn = getattr(cog, "handle_player_disconnected", None)
+        if callable(disconnect_fn):
+            try:
+                result = disconnect_fn(guild_id)
+                if inspect.isawaitable(result):
+                    await result
+            except Exception as exc:
+                logging.warning(
+                    "Failed to cleanup WebRadio after inactivity disconnect for guild %s: %s",
+                    guild_id,
+                    exc,
+                )
+        return removed
 
     async def create_snapshot(self, player: CustomPlayer) -> PlayerSnapshot:
         """Capture and cache an in-memory snapshot for ``player``."""
@@ -263,6 +284,7 @@ class PlayerManager:
             return
 
         player.set_auto_pause(settings.auto_pause)
+        player.set_auto_disconnect(settings.auto_disconnect, self.bot.config.music.auto_disconnect_timeout)
         player.set_autoplay(settings.autoplay)
 
         current_volume = player.volume if hasattr(player, "_volume") else 100

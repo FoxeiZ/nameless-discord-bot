@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import socket
+import time
 from collections import deque
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
@@ -10,10 +12,13 @@ import discord
 import pomice
 import pytest
 from conftest import invoke_command
+from nameless.command.music.cog import MusicCommands
+from nameless.command.music.exceptions import AutoplayPopulateError
 from nameless.command.music.player import CustomPlayer, LavaRadioFilter, SponsorBlockSegment, TrackChapter
+from nameless.command.music.player_manager import PlayerManager
 from nameless.command.webradio.cog import WebRadioCog
-from nameless.config import NamelessConfig, NamelessWebRadio
-from nameless.db import db
+from nameless.config import NamelessConfig, NamelessWebRadio, NamelessWebRadioStation
+from nameless.db import WebRadioRepository, db
 from nameless.db.migrations import upgrade_to_head
 from nameless.nameless import Nameless
 
@@ -38,7 +43,12 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def _make_mock_bot(*, public_base_url: str = "https://radio.example.com") -> MagicMock:
+def _make_mock_bot(
+    *,
+    public_base_url: str = "https://radio.example.com",
+    station: NamelessWebRadioStation | None = None,
+    restore_public_stations: bool = False,
+) -> MagicMock:
     cfg = NamelessConfig(
         webradio=NamelessWebRadio(
             enabled=True,
@@ -48,13 +58,17 @@ def _make_mock_bot(*, public_base_url: str = "https://radio.example.com") -> Mag
             ws_port=_free_port(),
             public_base_url=public_base_url,
             ws_secret="unit-test-secret",
+            restore_public_stations=restore_public_stations,
+            station=station or NamelessWebRadioStation(),
         )
     )
     bot = MagicMock(spec=Nameless)
     bot.config = cfg
     bot.is_shutting_down = False
+    bot.user = MagicMock(spec=discord.ClientUser, id=999999)
     bot.is_owner = AsyncMock(return_value=False)
     bot.get_cog = MagicMock(return_value=None)
+    bot.get_guild = MagicMock(return_value=None)
     return bot
 
 
@@ -219,3 +233,294 @@ async def test_nameless_close_shuts_down_webradio_cog() -> None:
         await Nameless.close(fake_bot)
 
     webradio_cog.shutdown.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_audience_continuity_grace_sleep_wake_and_stale_refresh(
+    setup_webradio_cog_db: None,
+) -> None:
+    station = NamelessWebRadioStation(
+        enabled=False,
+        idle_pause_delay_seconds=0,
+        stale_refresh_seconds=60,
+    )
+    bot = _make_mock_bot(station=station)
+    cog = WebRadioCog(bot, start_servers=False)
+    await cog.cog_load()
+    try:
+        guild_id = 8101
+        async with db.get_session_context() as session:
+            settings = await WebRadioRepository(session).set_enabled(guild_id, True)
+        cog._token_cache[guild_id] = (True, settings.listen_token)
+
+        player = _make_player(guild_id)
+        player._bot = bot
+        player._is_connected = True
+        player._paused = False
+        bot_member = MagicMock(spec=discord.Member, bot=True)
+        human_member = MagicMock(spec=discord.Member, bot=False, id=55)
+        voice_channel = cast("MagicMock", player.channel)
+        voice_channel.members = [bot_member]
+        cast("Any", player.guild).voice_client = player
+
+        def _get_guild(gid: int) -> discord.Guild | None:
+            return player.guild if gid == guild_id else None
+
+        def _get_cog(name: str) -> object | None:
+            return cog if name == "webradio" else None
+
+        bot.get_guild = MagicMock(side_effect=_get_guild)
+        bot.get_cog = MagicMock(side_effect=_get_cog)
+
+        track = MagicMock(spec=pomice.Track)
+        track.title = "Track One"
+        track.author = "Artist"
+        track.identifier = "vid-1"
+        track.uri = "https://youtube.com/watch?v=vid1"
+        track.length = 240_000
+        track.is_stream = False
+        track.original = None
+        track.info = {"sourceName": "youtube"}
+        track.requester = human_member
+        player._last_position = 0
+        player._last_update = 0
+        cast("Any", player)._current = track
+
+        music_cog = MusicCommands.__new__(MusicCommands)
+        music_cog.bot = bot
+        music_cog.player_manager = MagicMock()
+        music_cog.player_manager.get_player_by_guild_id = AsyncMock(return_value=player)
+
+        # attach active web stream listener before last VC human leaves
+        hub = cog.registry.get_hub(guild_id)
+        sub, _ = hub.add_listener()
+        await asyncio.sleep(0)
+        assert player.get_effective_listener_count() == 1
+
+        before = MagicMock(channel=voice_channel)
+        after = MagicMock(channel=None)
+        human_leaving = MagicMock(guild=player.guild, id=55, bot=False)
+
+        player.set_pause = AsyncMock(return_value=True)
+        await music_cog.on_voice_state_update(human_leaving, before, after)
+        player.set_pause.assert_not_awaited()
+
+        # inactivity timeout must not disconnect while web listener stays connected
+        player._auto_disconnect_enabled = True
+        player._auto_disconnect_timeout = 0
+        player.destroy = AsyncMock()
+        player.send_to_trigger_channel = AsyncMock()
+        await player._disconnect_after_timeout()
+        player.destroy.assert_not_awaited()
+
+        # when last web listener disconnects, zero effective listeners pauses player
+        async def fake_set_pause(paused: bool) -> bool:
+            player._paused = paused
+            if not paused:
+                player._auto_paused_by_empty_vc = False
+                player._idle_paused_at = None
+            return paused
+
+        player.set_pause = AsyncMock(side_effect=fake_set_pause)
+        hub.remove_listener(sub.listener_id)
+        await asyncio.sleep(0.05)
+        player.set_pause.assert_awaited_once_with(True)
+        assert player._auto_paused_by_empty_vc is True
+        assert player._idle_paused_at is not None
+
+        # simulate > stale_refresh_seconds elapsed; reconnecting on /stream refreshes track URL
+        player._idle_paused_at = time.monotonic() - 120.0
+        player._last_position = 45_000
+        fresh_track = MagicMock(spec=pomice.Track)
+        fresh_track.title = "Track One"
+        fresh_track.author = "Artist"
+        fresh_track.identifier = "vid-1"
+        fresh_track.uri = "https://youtube.com/watch?v=vid1"
+        fresh_track.length = 240_000
+        fresh_track.is_stream = False
+        fresh_track.original = None
+        fresh_track.info = {"sourceName": "youtube"}
+        fresh_track.requester = None
+        player.get_tracks = AsyncMock(return_value=[fresh_track])
+        player.play = AsyncMock(return_value=fresh_track)
+        player.set_pause.reset_mock()
+
+        wake_sub, _ = hub.add_listener()
+        await asyncio.sleep(0.05)
+        player.get_tracks.assert_awaited_once_with("https://youtube.com/watch?v=vid1")
+        player.play.assert_awaited_once_with(fresh_track, start=45_000)
+        player.set_pause.assert_awaited_once_with(False)
+        assert fresh_track.requester is human_member
+        hub.remove_listener(wake_sub.listener_id)
+        await asyncio.sleep(0.05)
+    finally:
+        await cog.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_radio_public_discoverable_and_disconnect_privacy_reset(
+    setup_webradio_cog_db: None,
+) -> None:
+    bot = _make_mock_bot(restore_public_stations=False)
+    cog = WebRadioCog(bot, start_servers=False)
+    await cog.cog_load()
+    try:
+        guild = MagicMock(spec=discord.Guild, id=8201, name="Public Reset Guild")
+        member = MagicMock(spec=discord.Member, id=22)
+        member.guild_permissions = discord.Permissions(manage_guild=True)
+        ctx = MagicMock()
+        ctx.guild = guild
+        ctx.author = member
+        ctx.send = AsyncMock()
+
+        await invoke_command(cog.enable_radio, cog, ctx)
+        await invoke_command(cog.toggle_public_radio, cog, ctx, enabled=True)
+        await invoke_command(cog.toggle_discoverable_radio, cog, ctx, enabled=True)
+        assert cog.is_guild_public(8201) is True
+        assert cog.is_guild_discoverable(8201) is True
+
+        hub = cog.registry.get_hub(8201)
+        sub, _ = hub.add_listener()
+
+        await cog.handle_player_disconnected(8201)
+        assert cog.is_guild_public(8201) is False
+        assert cog.is_guild_discoverable(8201) is False
+        assert hub.listener_count == 0
+        assert sub.queue.get_nowait() is None
+
+        async with db.get_session_context(commit=False) as session:
+            stored = await WebRadioRepository(session).get_by_guild_id(8201)
+            assert stored is not None
+            assert stored.is_public is False
+            assert stored.is_discoverable is False
+    finally:
+        await cog.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_station_cold_boot_status_toggle_and_reseed_fallback(
+    setup_webradio_cog_db: None,
+) -> None:
+    station = NamelessWebRadioStation(
+        enabled=True,
+        guild_id=8301,
+        channel_id=8302,
+        seed_query="https://youtube.com/playlist?list=PLunit",
+        shuffle_seed=False,
+        text_channel_id=8303,
+        status_mode="single_message",
+        idle_pause_delay_seconds=0,
+        public=True,
+        discoverable=True,
+    )
+    bot = _make_mock_bot(station=station)
+    cog = WebRadioCog(bot, start_servers=False)
+
+    guild = MagicMock(spec=discord.Guild, id=8301, name="Station Guild")
+    voice_ch = MagicMock(spec=discord.VoiceChannel, id=8302, guild=guild)
+    voice_ch.members = []
+    text_ch = MagicMock(spec=discord.TextChannel, id=8303)
+    status_msg = MagicMock(spec=discord.Message)
+    status_msg.edit = AsyncMock()
+    text_ch.send = AsyncMock(return_value=status_msg)
+
+    def _get_channel(cid: int) -> discord.abc.GuildChannel | None:
+        if cid == 8302:
+            return voice_ch
+        if cid == 8303:
+            return text_ch
+        return None
+
+    def _get_guild_station(gid: int) -> discord.Guild | None:
+        return guild if gid == 8301 else None
+
+    def _get_cog_station(name: str) -> object | None:
+        return cog if name == "webradio" else None
+
+    guild.get_channel = MagicMock(side_effect=_get_channel)
+    guild.voice_client = None
+    bot.get_guild = MagicMock(side_effect=_get_guild_station)
+    bot.get_cog = MagicMock(side_effect=_get_cog_station)
+
+    await cog.cog_load()
+    try:
+        player = _make_player(8301)
+        player.channel = voice_ch
+        player._guild = guild
+        player._bot = bot
+        player._paused = False
+
+        async def fake_set_pause(paused: bool) -> bool:
+            player._paused = paused
+            return paused
+
+        player.set_pause = AsyncMock(side_effect=fake_set_pause)
+        player.set_webradio_enabled = AsyncMock()
+
+        track1 = MagicMock(spec=pomice.Track, title="Seed One", author="A", identifier="s1", uri="https://yt/1")
+        track1.length = 120_000
+        track1.is_stream = False
+        track1.original = None
+        track1.info = {"sourceName": "youtube"}
+        track2 = MagicMock(spec=pomice.Track, title="Seed Two", author="B", identifier="s2", uri="https://yt/2")
+        track2.length = 120_000
+        track2.is_stream = False
+        track2.original = None
+        track2.info = {"sourceName": "youtube"}
+        playlist = MagicMock(spec=pomice.Playlist)
+        playlist.tracks = [track1, track2]
+
+        async def fake_play(track: pomice.Track, **_kwargs: Any) -> pomice.Track:
+            cast("Any", player)._current = track
+            return track
+
+        player.get_tracks = AsyncMock(return_value=playlist)
+        player.play = AsyncMock(side_effect=fake_play)
+
+        async def fake_connect(**_kwargs: Any) -> CustomPlayer:
+            player._is_connected = True
+            player._last_position = 0
+            player._last_update = 0
+            guild.voice_client = player
+            return player
+
+        voice_ch.connect = AsyncMock(side_effect=fake_connect)
+
+        manager = PlayerManager(bot)
+        manager.get_player_by_guild_id = AsyncMock(return_value=None)
+
+        started = await cog.ensure_station_started(manager)
+        assert started is True
+        assert player.is_auto_disconnect_enabled is False
+        assert player.is_autoplay_enabled is True
+        assert player.np_message_allowed is False
+        assert len(player.queue) == 1
+        assert player.is_paused is True
+        assert player._auto_paused_by_empty_vc is True
+        text_ch.send.assert_awaited_once()
+
+        # subsequent update edits the existing message rather than spamming a new one
+        await cog.update_station_status_message(player)
+        status_msg.edit.assert_awaited_once()
+        text_ch.send.assert_awaited_once()
+
+        # toggle status mode to silent via command
+        manager_member = MagicMock(spec=discord.Member, id=22)
+        manager_member.guild_permissions = discord.Permissions(manage_guild=True)
+        ctx = MagicMock(guild=guild, author=manager_member, send=AsyncMock())
+        await invoke_command(cog.set_station_status_command, cog, ctx, mode="silent")
+        assert cog.get_station_status_mode(8301) == "silent"
+
+        # empty autoplay dry spell triggers re-seed instead of crashing on_pomice_track_end
+        music_cog = MusicCommands.__new__(MusicCommands)
+        music_cog.bot = bot
+        music_cog.player_manager = manager
+        player.queue.clear()
+        cast("Any", player)._current = None
+        player.do_next = AsyncMock(side_effect=AutoplayPopulateError())
+        cog._last_station_reseed_at = 0.0
+        await music_cog.on_pomice_track_end(player, track1, "finished")
+        assert player.get_tracks.await_count == 2
+        assert cog.is_guild_discoverable(8301) is True
+    finally:
+        await cog.shutdown()

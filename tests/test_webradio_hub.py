@@ -6,7 +6,12 @@ import struct
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from nameless.command.webradio.events import RadioTrackInfo
-from nameless.command.webradio.hub import MAX_LISTENER_QUEUE_PAGES, ListenerLimitError, WebRadioHubRegistry
+from nameless.command.webradio.hub import (
+    MAX_LISTENER_QUEUE_PAGES,
+    GuildStreamHub,
+    ListenerLimitError,
+    WebRadioHubRegistry,
+)
 from nameless.command.webradio.ogg import OPUS_SILENCE_FRAME
 from nameless.command.webradio.ws_receiver import FRAME_HEADER_STRUCT, MSG_OPUS, MSG_RESET, WebRadioWsReceiver
 
@@ -129,3 +134,45 @@ async def test_ws_receiver_authenticates_and_dispatches_frames() -> None:
                 assert struct.unpack_from("<4s", next_page, 0)[0] == b"OggS"
     finally:
         await registry.close_all()
+
+
+@pytest.mark.asyncio
+async def test_guild_stream_hub_zero_cpu_pacer_starts_and_stops_with_listeners() -> None:
+    transitions: list[tuple[int, int, int]] = []
+
+    async def on_change(guild_id: int, previous: int, current: int) -> None:
+        transitions.append((guild_id, previous, current))
+
+    hub = GuildStreamHub(4201, max_listeners=4, on_listener_change=on_change)
+    try:
+        # pushing opus with zero listeners must neither start pacer nor buffer audio
+        hub.push_opus(b"\x01\x02\x03")
+        assert hub.listener_count == 0
+        assert hub.is_pacer_running is False
+
+        sub1, _ = hub.add_listener()
+        await asyncio.sleep(0)
+        assert hub.listener_count == 1
+        assert hub.is_pacer_running is True
+        assert transitions == [(4201, 0, 1)]
+
+        sub2, _ = hub.add_listener()
+        await asyncio.sleep(0)
+        assert hub.listener_count == 2
+        assert transitions == [(4201, 0, 1)]
+
+        # removing first listener keeps pacer active without emitting 1 -> 0
+        hub.remove_listener(sub1.listener_id)
+        await asyncio.sleep(0)
+        assert hub.listener_count == 1
+        assert hub.is_pacer_running is True
+        assert transitions == [(4201, 0, 1)]
+
+        # removing final listener stops pacer task and emits 1 -> 0
+        hub.remove_listener(sub2.listener_id)
+        await asyncio.sleep(0.05)
+        assert hub.listener_count == 0
+        assert hub.is_pacer_running is False
+        assert transitions == [(4201, 0, 1), (4201, 1, 0)]
+    finally:
+        await hub.close()

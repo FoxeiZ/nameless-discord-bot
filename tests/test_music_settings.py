@@ -220,6 +220,7 @@ async def test_settings_defaults_persists_reads_and_applies_on_connect() -> None
     assert fields["Default Volume"] == "**100%**"
     assert fields["Default EQ Preset"] == "None (Flat)"
     assert fields["Auto-Pause"] == "Disabled"
+    assert fields["Auto-Disconnect"] == "Enabled"
     assert fields["Autoplay"] == "Enabled"
 
     # invalid volume raises InvalidVolumeError before touching DB
@@ -234,6 +235,7 @@ async def test_settings_defaults_persists_reads_and_applies_on_connect() -> None
         volume=70,
         eq_preset="bassboost",
         auto_pause=True,
+        auto_disconnect=False,
         autoplay=False,
     )
     updated_embed = ctx.send.call_args.kwargs["embed"]
@@ -246,6 +248,7 @@ async def test_settings_defaults_persists_reads_and_applies_on_connect() -> None
         assert stored.default_volume == 70
         assert stored.default_eq_preset == "bassboost"
         assert stored.auto_pause is True
+        assert stored.auto_disconnect is False
         assert stored.autoplay is False
 
     # verify PlayerManager applies persisted settings from /music settings defaults
@@ -260,6 +263,7 @@ async def test_settings_defaults_persists_reads_and_applies_on_connect() -> None
     player.apply_preset = apply_preset_mock
     await manager._apply_guild_settings(player)
     assert player.is_auto_pause_enabled is True
+    assert player.is_auto_disconnect_enabled is False
     assert player.is_autoplay_enabled is False
     set_volume_mock.assert_awaited_once_with(70)
     apply_preset_mock.assert_awaited_once_with("bassboost")

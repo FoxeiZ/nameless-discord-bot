@@ -12,7 +12,7 @@ from discord.ext import commands
 from discord.utils import escape_markdown
 
 from nameless.command.music.cog._base import MusicCogBase
-from nameless.command.music.exceptions import MusicError
+from nameless.command.music.exceptions import AutoplayPopulateError, MusicError
 from nameless.command.music.player import CustomPlayer
 from nameless.command.music.ui.embeds import (
     create_error_embed,
@@ -76,9 +76,44 @@ class MusicListenersMixin(MusicCogBase):
 
     async def _clear_webradio(self, guild_id: int) -> None:
         cog = self._get_webradio_cog()
+        if cog is None:
+            return
+        disconnect_fn = getattr(cog, "handle_player_disconnected", None)
+        if callable(disconnect_fn):
+            try:
+                await cast("Any", disconnect_fn(guild_id))
+                return
+            except Exception as exc:
+                logging.warning("Failed to reset WebRadio state on disconnect for guild %s: %s", guild_id, exc)
         clear_fn = getattr(cog, "clear_guild_state", None)
         if callable(clear_fn):
             clear_fn(guild_id)
+
+    async def _update_station_status(self, player: CustomPlayer) -> None:
+        cog = self._get_webradio_cog()
+        if cog is None:
+            return
+        update_fn = getattr(cog, "update_station_status_message", None)
+        if callable(update_fn):
+            with contextlib.suppress(Exception):
+                await cast("Any", update_fn(player))
+
+    async def _handle_station_queue_exhausted(self, player: CustomPlayer) -> bool:
+        cog = self._get_webradio_cog()
+        if cog is None:
+            return False
+        reseed_fn = getattr(cog, "handle_station_queue_exhausted", None)
+        if callable(reseed_fn):
+            try:
+                result = await cast("Any", reseed_fn(player))
+                return result is True
+            except Exception as exc:
+                logging.warning(
+                    "Failed to reseed 24/7 station for guild %s: %s",
+                    player.guild.id if getattr(player, "guild", None) else "Unknown",
+                    exc,
+                )
+        return False
 
     async def _sync_player_snapshot(self, player: CustomPlayer) -> None:
         if getattr(self.bot, "is_shutting_down", False) is True:
@@ -171,6 +206,7 @@ class MusicListenersMixin(MusicCogBase):
         await self._record_track_play_event(player, track)
         await self._sync_player_snapshot(player)
         await self._sync_webradio(player, event_name="nowplaying", sync_filter=True)
+        await self._update_station_status(player)
 
         if not player.np_message_allowed or player.queue.loop_mode == pomice.LoopMode.TRACK:
             return
@@ -200,10 +236,17 @@ class MusicListenersMixin(MusicCogBase):
         # https://lavalink.dev/api/websocket.html#track-end-reason
         # https://github.com/lavalink-devs/Lavalink/blob/71cde9161ffd4fdbeba99e0f2d8d766904056926/protocol/src/commonMain/kotlin/dev/arbjerg/lavalink/protocol/v4/messages.kt#L164-L200
         if reason in ("finished", "loadfailed", "stopped"):
-            await player.do_next()
+            try:
+                await player.do_next()
+            except AutoplayPopulateError:
+                if not await self._handle_station_queue_exhausted(player):
+                    raise
+            if player.current is None and player.queue.is_empty:
+                await self._handle_station_queue_exhausted(player)
             if player.current is None and player.queue.is_empty:
                 await self._clear_player_snapshot(player)
         await self._sync_webradio(player, event_name="state")
+        await self._update_station_status(player)
 
     @commands.Cog.listener()
     async def on_pomice_track_stuck(self, player: CustomPlayer, track: pomice.Track, _threshold: int) -> None:
@@ -222,6 +265,28 @@ class MusicListenersMixin(MusicCogBase):
             player.guild.id if player.guild else "Unknown",
             "\n\t".join(f"{k}={v}" for k, v in exception.items()),
         )
+
+        web_cog = self._get_webradio_cog()
+        recover_fn = getattr(web_cog, "recover_stale_track_exception", None)
+        if callable(recover_fn):
+            try:
+                recovered = await cast("Any", recover_fn(player, track))
+                if recovered is True:
+                    return
+            except Exception as exc:
+                logging.warning("Stale-track wake recovery failed: %s", exc)
+
+        is_station_fn = getattr(web_cog, "is_station_guild", None)
+        mode_fn = getattr(web_cog, "get_station_status_mode", None)
+        guild_id = player.guild.id if getattr(player, "guild", None) else None
+        if (
+            guild_id is not None
+            and callable(is_station_fn)
+            and is_station_fn(guild_id) is True
+            and callable(mode_fn)
+            and mode_fn(guild_id) == "silent"
+        ):
+            return
 
         cause = exception.get("cause", "Unknown error")
         if "403" in cause or "java.lang.RuntimeException" in cause:
@@ -396,29 +461,49 @@ class MusicListenersMixin(MusicCogBase):
             return
 
         human_members = [m for m in bot_channel.members if not m.bot]
-        if not human_members:
-            if player.is_auto_pause_enabled and player.is_playing and not player.is_paused:
-                await player.set_pause(True)
-                player._auto_paused_by_empty_vc = True
-                embed = create_info_embed(
-                    "Auto-Paused",
-                    "Playback has been auto-paused because everyone left the voice channel. "
-                    "It will automatically resume when someone joins.",
-                )
-                await player.send_to_trigger_channel(embed=embed, make_controller=False)
-                await self._sync_player_snapshot(player)
-            player.start_disconnect_timer()
+        web_cog = self._get_webradio_cog()
+        is_enabled_fn = getattr(web_cog, "is_guild_enabled", None)
+        webradio_enabled = callable(is_enabled_fn) and (is_enabled_fn(member.guild.id) is True)
+
+        if not webradio_enabled:
+            if not human_members:
+                if player.is_auto_pause_enabled and player.is_playing and not player.is_paused:
+                    await player.set_pause(True)
+                    player._auto_paused_by_empty_vc = True
+                    embed = create_info_embed(
+                        "Auto-Paused",
+                        "Playback has been auto-paused because everyone left the voice channel. "
+                        "It will automatically resume when someone joins.",
+                    )
+                    await player.send_to_trigger_channel(embed=embed, make_controller=False)
+                    await self._sync_player_snapshot(player)
+                player.start_disconnect_timer()
+            else:
+                player.cancel_disconnect_timer()
+                if player._auto_paused_by_empty_vc and player.is_paused:
+                    await player.set_pause(False)
+                    player._auto_paused_by_empty_vc = False
+                    embed = create_info_embed(
+                        "Resumed",
+                        "Playback has resumed because a user joined the voice channel.",
+                    )
+                    await player.send_to_trigger_channel(embed=embed, make_controller=False)
+                    await self._sync_player_snapshot(player)
+            return
+
+        effective_listeners = len(human_members) + player.get_web_listener_count()
+        if effective_listeners == 0:
+            schedule_fn = getattr(web_cog, "schedule_idle_pause", None)
+            if callable(schedule_fn):
+                await cast("Any", schedule_fn(player))
         else:
+            player.cancel_idle_pause_timer()
             player.cancel_disconnect_timer()
-            if player._auto_paused_by_empty_vc and player.is_paused:
-                await player.set_pause(False)
-                player._auto_paused_by_empty_vc = False
-                embed = create_info_embed(
-                    "Resumed",
-                    "Playback has resumed because a user joined the voice channel.",
-                )
-                await player.send_to_trigger_channel(embed=embed, make_controller=False)
-                await self._sync_player_snapshot(player)
+            if human_members and player._auto_paused_by_empty_vc and player.is_paused:
+                wake_fn = getattr(web_cog, "wake_player", None)
+                if callable(wake_fn):
+                    await cast("Any", wake_fn(player, reason="vc_join"))
+        await self._update_station_status(player)
 
     async def _handle_cog_after_invoke(self, ctx: commands.Context[Any]) -> None:
         if ctx.guild is None or ctx.command_failed:

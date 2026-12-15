@@ -481,6 +481,7 @@ def create_guild_defaults_embed(
     default_volume: int,
     default_eq_preset: str | None,
     auto_pause: bool,
+    auto_disconnect: bool = True,
     autoplay: bool,
     sponsorblock_mode: str = DEFAULT_SPONSORBLOCK_MODE,
     updated: bool = False,
@@ -496,6 +497,7 @@ def create_guild_defaults_embed(
         inline=True,
     )
     embed.add_field(name="Auto-Pause", value="Enabled" if auto_pause else "Disabled", inline=True)
+    embed.add_field(name="Auto-Disconnect", value="Enabled" if auto_disconnect else "Disabled", inline=True)
     embed.add_field(name="Autoplay", value="Enabled" if autoplay else "Disabled", inline=True)
     embed.add_field(name="SponsorBlock", value=f"**{sponsorblock_mode}**", inline=True)
     embed.set_footer(text="Applied automatically when the bot joins a voice channel.")

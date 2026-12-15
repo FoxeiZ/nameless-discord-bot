@@ -491,6 +491,10 @@ class CustomPlayer(pomice.Player):
         self._auto_disconnect_timeout: int = 300  # seconds
         self._auto_pause_enabled: bool = True
         self._auto_paused_by_empty_vc: bool = False
+        self._idle_paused_at: float | None = None
+        self._last_wake_at: float | None = None
+        self._idle_pause_task: asyncio.Task[None] | None = None
+        self._retrying_stale_wake: bool = False
 
         self._logger: logging.Logger = logging.getLogger(f"CustomPlayer({self.guild.id})")
         self._auto_queue: deque[pomice.Track | str] = deque()
@@ -677,6 +681,66 @@ class CustomPlayer(pomice.Player):
     def clear_auto_queue(self) -> None:
         self._auto_queue.clear()
 
+    def get_vc_human_count(self) -> int:
+        """Count non-bot Discord members currently in this player's voice channel."""
+        channel = getattr(self, "channel", None)
+        if channel is None:
+            return 0
+        members = getattr(channel, "members", None)
+        if not members:
+            return 0
+        return sum(1 for member in members if not getattr(member, "bot", False))
+
+    def get_web_listener_count(self) -> int:
+        """Return active WebRadio /stream listeners for this guild."""
+        guild = getattr(self, "guild", None)
+        bot = getattr(self, "_bot", None)
+        if guild is None or bot is None:
+            return 0
+        try:
+            cog = bot.get_cog("webradio")
+        except AttributeError:
+            return 0
+        count_fn = getattr(cog, "get_stream_listener_count", None)
+        if not callable(count_fn):
+            return 0
+        raw_count = count_fn(guild.id)
+        if isinstance(raw_count, int) and not isinstance(raw_count, bool):
+            return max(0, raw_count)
+        return 0
+
+    def get_effective_listener_count(self) -> int:
+        """Return combined active VC humans and WebRadio stream listeners."""
+        return self.get_vc_human_count() + self.get_web_listener_count()
+
+    def start_idle_pause_timer(self, delay_seconds: float, callback: Callable[[], Awaitable[None]]) -> None:
+        """Schedule an empty-audience auto-pause check after ``delay_seconds``."""
+        if self._is_destroying:
+            return
+        self.cancel_idle_pause_timer()
+
+        async def _delayed_pause() -> None:
+            current_task = asyncio.current_task()
+            try:
+                if delay_seconds > 0:
+                    await asyncio.sleep(delay_seconds)
+                if self._is_destroying or not self.is_connected:
+                    return
+                await callback()
+            except asyncio.CancelledError:
+                pass
+            finally:
+                if getattr(self, "_idle_pause_task", None) is current_task:
+                    self._idle_pause_task = None
+
+        self._idle_pause_task = asyncio.create_task(_delayed_pause())
+
+    def cancel_idle_pause_timer(self) -> None:
+        task = getattr(self, "_idle_pause_task", None)
+        if task is not None and not task.done():
+            task.cancel()
+        self._idle_pause_task = None
+
     def start_disconnect_timer(self) -> None:
         if not self._auto_disconnect_enabled or self._is_destroying:
             return
@@ -694,11 +758,9 @@ class CustomPlayer(pomice.Player):
             if self._is_destroying or not self.is_connected or getattr(self, "channel", None) is None:
                 return
 
-            is_empty_channel = False
-            if self.channel:
-                is_empty_channel = not any(not m.bot for m in self.channel.members)
+            is_empty_audience = self.get_effective_listener_count() == 0
 
-            if is_empty_channel or (not self.is_playing and not self.is_paused):
+            if is_empty_audience or (not self.is_playing and not self.is_paused):
                 guild = getattr(self, "guild", None)
                 hooks = self._get_ui_hooks()
                 embed = (
@@ -744,7 +806,11 @@ class CustomPlayer(pomice.Player):
         self._auto_queue.clear()
         self._history.clear()
         self.cancel_disconnect_timer()
+        self.cancel_idle_pause_timer()
         self._auto_paused_by_empty_vc = False
+        self._idle_paused_at = None
+        self._last_wake_at = None
+        self._retrying_stale_wake = False
         self.reset_sponsorblock_stats()
         self.reset_chapters()
         self._current_play_event_id = None
@@ -761,6 +827,7 @@ class CustomPlayer(pomice.Player):
     async def destroy(self) -> None:
         self._is_destroying = True
         self.cancel_disconnect_timer()
+        self.cancel_idle_pause_timer()
         await self.disable_last_control_view()
         with contextlib.suppress(KeyError, pomice.NodeRestException):
             await super().destroy()
@@ -1115,6 +1182,9 @@ class CustomPlayer(pomice.Player):
     @override
     async def set_pause(self, pause: bool) -> bool:
         result = await super().set_pause(pause)
+        if not pause:
+            self._auto_paused_by_empty_vc = False
+            self._idle_paused_at = None
         bot = getattr(self, "_bot", None)
         if bot is not None:
             try:
