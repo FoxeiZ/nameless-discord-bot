@@ -37,11 +37,11 @@ test = [
     "jishaku>=2.6.3",
 ]
 download = [
+    "aiohttp>=3.14.1",
+    "anyio>=4.13.0",
     "pyrofork>=2.3.69",
     "tgcrypto-pyrofork>=1.2.8",
-    "quickjs-ng",
     "mutagen",
-    "cryptography>=48.0.1",
     "yt-dlp>=2026.10.26",
 ]
 
