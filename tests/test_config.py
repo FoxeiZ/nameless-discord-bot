@@ -15,6 +15,7 @@ from nameless.config import (
     NamelessMusicConfig,
     NamelessMusicDownloaderConfig,
     NamelessWebRadio,
+    NamelessWebRadioStation,
     interpolate_env_vars,
     load_config,
     nameless_config,
@@ -400,6 +401,52 @@ def test_webradio_config_defaults_and_cog_inheritance() -> None:
     assert defaults.ws_port == 8765
     assert defaults.ws_secret == ""
     assert defaults.max_listeners_per_guild == 16
+    assert defaults.max_sse_clients_per_guild == 64
+    assert defaults.restore_public_stations is False
+    assert defaults.discovery_enabled is True
+    assert isinstance(defaults.station, NamelessWebRadioStation)
+    assert defaults.station.enabled is False
+    assert defaults.station.guild_id == 0
+    assert defaults.station.channel_id == 0
+    assert defaults.station.seed_query == ""
+    assert defaults.station.shuffle_seed is False
+    assert defaults.station.text_channel_id == 0
+    assert defaults.station.status_mode == "single_message"
+    assert defaults.station.idle_pause_delay_seconds == 15
+    assert defaults.station.stale_refresh_seconds == 3600
+    assert defaults.station.public is True
+    assert defaults.station.discoverable is True
+
+
+def test_webradio_station_validation_and_example_toml() -> None:
+    with pytest.raises(ValidationError):
+        NamelessWebRadioStation(enabled=True, guild_id=0, channel_id=1234)
+
+    with pytest.raises(ValidationError):
+        NamelessWebRadioStation(enabled=True, guild_id=1234, channel_id=0)
+
+    private_station = NamelessWebRadioStation(public=False, discoverable=True)
+    assert private_station.public is False
+    assert private_station.discoverable is False
+
+    with pytest.raises(ValidationError):
+        NamelessWebRadioStation(status_mode="invalid")  # type: ignore[arg-type]
+
+    with pytest.raises(ValidationError):
+        NamelessWebRadioStation(idle_pause_delay_seconds=-1)
+
+    with pytest.raises(ValidationError):
+        NamelessWebRadioStation(stale_refresh_seconds=-1)
+
+    with pytest.raises(ValidationError):
+        NamelessConfig.model_validate({"webradio": {"max_sse_clients_per_guild": 0}})
+
+    example_cfg = load_config(Path("nameless.example.toml"))
+    assert example_cfg.webradio.max_sse_clients_per_guild == 64
+    assert example_cfg.webradio.restore_public_stations is False
+    assert example_cfg.webradio.discovery_enabled is True
+    assert example_cfg.webradio.station.enabled is False
+    assert example_cfg.webradio.station.status_mode == "single_message"
 
 
 def test_webradio_ws_secret_falls_back_to_environment(monkeypatch: pytest.MonkeyPatch) -> None:

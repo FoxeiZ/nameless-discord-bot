@@ -85,6 +85,7 @@ class PlayerSettingsRepository(BaseRepository[PlayerSettings]):
         default_volume: int = 100,
         default_eq_preset: str | None = None,
         auto_pause: bool = True,
+        auto_disconnect: bool = True,
         autoplay: bool = True,
         sponsorblock_mode: str = DEFAULT_SPONSORBLOCK_MODE,
         sponsorblock_categories: str | None = None,
@@ -102,6 +103,7 @@ class PlayerSettingsRepository(BaseRepository[PlayerSettings]):
             default_volume=default_volume,
             default_eq_preset=default_eq_preset,
             auto_pause=auto_pause,
+            auto_disconnect=auto_disconnect,
             autoplay=autoplay,
             sponsorblock_mode=validated_mode,
             sponsorblock_categories=sponsorblock_categories,
@@ -131,6 +133,12 @@ class PlayerSettingsRepository(BaseRepository[PlayerSettings]):
         """Persist whether the player auto-pauses when the voice channel empties."""
         settings = await self.get_or_create_settings(guild_id)
         settings.auto_pause = enabled
+        return await self._commit_and_refresh(settings)
+
+    async def set_auto_disconnect(self, guild_id: int, enabled: bool) -> PlayerSettings:
+        """Persist whether the player auto-disconnects when empty or inactive."""
+        settings = await self.get_or_create_settings(guild_id)
+        settings.auto_disconnect = enabled
         return await self._commit_and_refresh(settings)
 
     async def set_autoplay(self, guild_id: int, enabled: bool) -> PlayerSettings:

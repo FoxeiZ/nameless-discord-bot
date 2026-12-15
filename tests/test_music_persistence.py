@@ -136,11 +136,13 @@ async def test_player_settings_repository_crud() -> None:
         assert created.default_volume == 100
         assert created.default_eq_preset is None
         assert created.auto_pause is True
+        assert created.auto_disconnect is True
         assert created.autoplay is True
 
         await repo.set_default_volume(guild_id, 75)
         await repo.set_default_eq_preset(guild_id, "bassboost")
         await repo.set_auto_pause(guild_id, False)
+        await repo.set_auto_disconnect(guild_id, False)
         await repo.set_autoplay(guild_id, False)
 
     async with db.get_session_context(commit=False) as session:
@@ -150,6 +152,7 @@ async def test_player_settings_repository_crud() -> None:
         assert loaded.default_volume == 75
         assert loaded.default_eq_preset == "bassboost"
         assert loaded.auto_pause is False
+        assert loaded.auto_disconnect is False
         assert loaded.autoplay is False
 
         with pytest.raises(ValueError, match="between 0 and 500"):

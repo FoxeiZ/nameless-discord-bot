@@ -42,6 +42,7 @@ __all__ = [
     "NamelessTelegramConfig",
     "NamelessToggleConfig",
     "NamelessWebRadio",
+    "NamelessWebRadioStation",
     "ensure_webradio_ws_secret",
     "interpolate_env_vars",
     "load_config",
@@ -173,6 +174,30 @@ class NamelessToggleConfig(NamelessCogConfig):
     """
 
 
+class NamelessWebRadioStation(NamelessBaseModel):
+    """Dedicated 24/7 radio station backed by Lavalink VC and YouTube autoplay."""
+
+    enabled: bool = False
+    guild_id: int = Field(default=0, ge=0)
+    channel_id: int = Field(default=0, ge=0)
+    seed_query: str = ""
+    shuffle_seed: bool = False
+    text_channel_id: int = Field(default=0, ge=0)
+    status_mode: Literal["silent", "single_message"] = "single_message"
+    idle_pause_delay_seconds: int = Field(default=15, ge=0)
+    stale_refresh_seconds: int = Field(default=3600, ge=0)
+    public: bool = True
+    discoverable: bool = True
+
+    @model_validator(mode="after")
+    def _validate_station_fields(self) -> Self:
+        if self.enabled and (self.guild_id <= 0 or self.channel_id <= 0):
+            raise ValueError("station.guild_id and station.channel_id must be positive when station.enabled is true")
+        if self.discoverable and not self.public:
+            self.discoverable = False
+        return self
+
+
 class NamelessWebRadio(NamelessCogConfig):
     """WebRadio HTTP/SSE streaming configuration."""
 
@@ -184,6 +209,10 @@ class NamelessWebRadio(NamelessCogConfig):
     ws_port: int = Field(default=8765, ge=1, le=65535)
     ws_secret: str = ""
     max_listeners_per_guild: int = Field(default=16, ge=1)
+    max_sse_clients_per_guild: int = Field(default=64, ge=1)
+    restore_public_stations: bool = False
+    discovery_enabled: bool = True
+    station: NamelessWebRadioStation = Field(default_factory=NamelessWebRadioStation)
 
     @model_validator(mode="after")
     def _resolve_ws_secret(self) -> Self:

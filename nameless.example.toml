@@ -37,6 +37,9 @@ echo = false
 # :ws_port | int: Bind port for the internal Lavalink plugin WebSocket receiver
 # :ws_secret | str: Shared secret authenticating Lavalink plugin WebSocket frames (supports env interpolation)
 # :max_listeners_per_guild | int: Maximum concurrent stream listeners per guild
+# :max_sse_clients_per_guild | int: Maximum concurrent SSE /events clients per guild
+# :restore_public_stations | bool: Keep guild is_public/is_discoverable enabled across restarts and disconnects
+# :discovery_enabled | bool: Enable the public station directory at /, /stations, and /api/stations
 [webradio]
 enabled = false
 host = "127.0.0.1"
@@ -46,6 +49,34 @@ ws_host = "127.0.0.1"
 ws_port = 8765
 ws_secret = "${WEBRADIO_WS_SECRET:-}"
 max_listeners_per_guild = 16
+max_sse_clients_per_guild = 64
+restore_public_stations = false
+discovery_enabled = true
+
+# Dedicated 24/7 radio station settings (exposed at /live when enabled)
+# :enabled | bool: Join channel_id on startup and run playlist -> autoplay 24/7 station
+# :guild_id | int: Discord guild ID hosting the 24/7 station
+# :channel_id | int: Voice channel ID for the 24/7 station
+# :seed_query | str: Playlist URL or search query used to seed initial queue and dry-spell fallback
+# :shuffle_seed | bool: Shuffle loaded playlist seed tracks on boot
+# :text_channel_id | int: Optional text channel ID for single-message station status updates (0 disables)
+# :status_mode | str: "silent" or "single_message"
+# :idle_pause_delay_seconds | int: Seconds at 0 listeners/VC humans before pausing Lavalink to idle sleep
+# :stale_refresh_seconds | int: Idle sleep duration before refreshing potentially expired stream URLs on wake
+# :public | bool: Allow tokenless playback via /live and /public/{guild_id}
+# :discoverable | bool: List the 24/7 station on / and /api/stations
+[webradio.station]
+enabled = false
+guild_id = 0
+channel_id = 0
+seed_query = ""
+shuffle_seed = false
+text_channel_id = 0
+status_mode = "single_message"
+idle_pause_delay_seconds = 15
+stale_refresh_seconds = 3600
+public = true
+discoverable = true
 
 # docs update later
 [telegram]
