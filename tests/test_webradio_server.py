@@ -117,3 +117,40 @@ async def test_http_server_streams_ogg_and_sse_events() -> None:
                 assert b"\x99\x88\x77" in audio_chunk or OPUS_SILENCE_FRAME in audio_chunk
     finally:
         await registry.close_all()
+
+
+@pytest.mark.asyncio
+async def test_http_server_disconnect_all_terminates_active_streams_and_sse() -> None:
+    registry = WebRadioHubRegistry(max_listeners_per_guild=2)
+
+    async def validate_token(guild_id: int, token: str) -> bool:
+        return guild_id == 556 and hmac.compare_digest(token, "valid-tok")
+
+    server = WebRadioHttpServer(registry, token_validator=validate_token, sse_keepalive_seconds=5.0)
+    try:
+        hub = registry.get_hub(556)
+        async with (
+            TestClient(TestServer(server.app)) as client,
+            client.get("/r/556/events?token=valid-tok") as sse_resp,
+            client.get("/r/556/stream?token=valid-tok") as stream_resp,
+        ):
+            assert sse_resp.status == 200
+            assert stream_resp.status == 200
+            await asyncio.wait_for(sse_resp.content.readuntil(b"\n\n"), timeout=1.0)
+            await asyncio.wait_for(stream_resp.content.readany(), timeout=1.0)
+            await asyncio.wait_for(sse_resp.content.readuntil(b"\n\n"), timeout=1.0)
+
+            assert hub.listener_count == 1
+            registry.disconnect_guild(556)
+            hub.push_opus(b"\xde\xad\xbe\xef")
+            hub.step_once()
+
+            sse_eof = await asyncio.wait_for(sse_resp.content.read(), timeout=1.0)
+            stream_eof = await asyncio.wait_for(stream_resp.content.read(), timeout=1.0)
+            assert sse_eof == b""
+            assert b"\xde\xad\xbe\xef" not in stream_eof
+            assert sse_resp.content.at_eof()
+            assert stream_resp.content.at_eof()
+            assert hub.listener_count == 0
+    finally:
+        await registry.close_all()

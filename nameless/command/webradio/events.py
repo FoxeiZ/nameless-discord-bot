@@ -67,15 +67,24 @@ class GuildEventBroadcaster:
 
     def __init__(self, *, max_queue_size: int = 64) -> None:
         self._max_queue_size = max_queue_size
-        self._subscribers: set[asyncio.Queue[tuple[str, dict[str, Any]]]] = set()
+        self._subscribers: set[asyncio.Queue[tuple[str, dict[str, Any]] | None]] = set()
 
-    def subscribe(self) -> asyncio.Queue[tuple[str, dict[str, Any]]]:
-        queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue(maxsize=self._max_queue_size)
+    def subscribe(self) -> asyncio.Queue[tuple[str, dict[str, Any]] | None]:
+        queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue(maxsize=self._max_queue_size)
         self._subscribers.add(queue)
         return queue
 
-    def unsubscribe(self, queue: asyncio.Queue[tuple[str, dict[str, Any]]]) -> None:
+    def unsubscribe(self, queue: asyncio.Queue[tuple[str, dict[str, Any]] | None]) -> None:
         self._subscribers.discard(queue)
+
+    def close_all(self) -> None:
+        """Signal all active SSE subscribers to terminate immediately."""
+        for queue in list(self._subscribers):
+            while not queue.empty():
+                with contextlib.suppress(asyncio.QueueEmpty):
+                    queue.get_nowait()
+            with contextlib.suppress(asyncio.QueueFull):
+                queue.put_nowait(None)
 
     def publish(self, event_name: str, payload: dict[str, Any]) -> None:
         for queue in list(self._subscribers):

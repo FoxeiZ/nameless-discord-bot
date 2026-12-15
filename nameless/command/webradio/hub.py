@@ -30,7 +30,7 @@ class ListenerSubscription:
 
     listener_id: int
     writer: OggOpusWriter
-    queue: asyncio.Queue[bytes]
+    queue: asyncio.Queue[bytes | None]
 
 
 class GuildStreamHub:
@@ -65,8 +65,21 @@ class GuildStreamHub:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
+        self.disconnect_all()
         self._packets.clear()
+
+    def disconnect_all(self) -> None:
+        """Disconnect all active audio listeners and SSE subscribers."""
+        listeners = list(self._listeners.values())
         self._listeners.clear()
+        self.state.listener_count = 0
+        for sub in listeners:
+            while not sub.queue.empty():
+                with contextlib.suppress(asyncio.QueueEmpty):
+                    sub.queue.get_nowait()
+            with contextlib.suppress(asyncio.QueueFull):
+                sub.queue.put_nowait(None)
+        self.broadcaster.close_all()
 
     def push_opus(self, opus_packet: bytes) -> None:
         if self._closed or not opus_packet:
@@ -176,6 +189,11 @@ class WebRadioHubRegistry:
         hub = self._hubs.get(guild_id)
         if hub is not None:
             hub.reset_audio()
+
+    def disconnect_guild(self, guild_id: int) -> None:
+        hub = self._hubs.get(guild_id)
+        if hub is not None:
+            hub.disconnect_all()
 
     async def close_guild(self, guild_id: int) -> None:
         hub = self._hubs.pop(guild_id, None)

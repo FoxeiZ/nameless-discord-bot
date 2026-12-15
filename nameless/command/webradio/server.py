@@ -139,10 +139,13 @@ class WebRadioHttpServer:
 
             while True:
                 try:
-                    event_name, payload = await asyncio.wait_for(
+                    event = await asyncio.wait_for(
                         queue.get(),
                         timeout=self._sse_keepalive_seconds,
                     )
+                    if event is None:
+                        break
+                    event_name, payload = event
                     await response.write(GuildEventBroadcaster.format_sse(event_name, payload))
                 except TimeoutError:
                     await response.write(b": keepalive\n\n")
@@ -177,6 +180,8 @@ class WebRadioHttpServer:
             await response.write(ogg_headers)
             while True:
                 page = await subscription.queue.get()
+                if page is None:
+                    break
                 await response.write(page)
         except (asyncio.CancelledError, ConnectionResetError, BrokenPipeError):
             pass

@@ -24,12 +24,14 @@ async def test_guild_hub_paces_live_packets_silence_and_reset() -> None:
         hub.push_opus(b"\xaa\xbb\xcc")
         hub.step_once()
         page_1 = sub.queue.get_nowait()
+        assert page_1 is not None
         assert page_1[:4] == b"OggS"
         assert b"\xaa\xbb\xcc" in page_1
 
         # empty buffer falls back to silence keepalive frame when listeners exist
         hub.step_once()
         page_2 = sub.queue.get_nowait()
+        assert page_2 is not None
         assert OPUS_SILENCE_FRAME in page_2
 
         # reset clears queued audio packets cleanly
@@ -38,6 +40,7 @@ async def test_guild_hub_paces_live_packets_silence_and_reset() -> None:
         hub.reset_audio()
         hub.step_once()
         page_3 = sub.queue.get_nowait()
+        assert page_3 is not None
         assert OPUS_SILENCE_FRAME in page_3
 
         # slow listener queue stays bounded without blocking
@@ -66,7 +69,9 @@ async def test_guild_hub_enforces_listener_limit_and_sse_events() -> None:
             length_ms=120_000,
         )
         hub.update_state(event_name="nowplaying")
-        event_name, payload = sse_queue.get_nowait()
+        event = sse_queue.get_nowait()
+        assert event is not None
+        event_name, payload = event
         assert event_name == "nowplaying"
         assert payload["now_playing"]["title"] == "Track Alpha"
 
@@ -103,6 +108,7 @@ async def test_ws_receiver_authenticates_and_dispatches_frames() -> None:
                 deadline = asyncio.get_running_loop().time() + 1.0
                 while asyncio.get_running_loop().time() < deadline:
                     page = await asyncio.wait_for(sub.queue.get(), timeout=1.0)
+                    assert page is not None
                     if b"\xde\xad\xbe\xef" in page:
                         received_payload = True
                         break
@@ -118,6 +124,7 @@ async def test_ws_receiver_authenticates_and_dispatches_frames() -> None:
                     sub.queue.get_nowait()
                 await asyncio.sleep(0.05)
                 next_page = await asyncio.wait_for(sub.queue.get(), timeout=1.0)
+                assert next_page is not None
                 assert b"\xca\xfe" not in next_page
                 assert struct.unpack_from("<4s", next_page, 0)[0] == b"OggS"
     finally:

@@ -181,6 +181,19 @@ function startVisualizer() {
   vizFrame = requestAnimationFrame(draw);
 }
 
+function stopListening() {
+  isListening = false;
+  if (audioEl) {
+    audioEl.pause();
+    audioEl.removeAttribute("src");
+    audioEl.load();
+  }
+  if (listenBtn) {
+    listenBtn.textContent = "LISTEN LIVE";
+    listenBtn.classList.remove("primary-btn--active");
+  }
+}
+
 async function toggleListen() {
   if (!audioEl || !listenBtn) return;
   if (!isListening) {
@@ -192,18 +205,16 @@ async function toggleListen() {
       await audioEl.play();
       startVisualizer();
     } catch {
-      isListening = false;
-      listenBtn.textContent = "LISTEN LIVE";
-      listenBtn.classList.remove("primary-btn--active");
+      stopListening();
     }
   } else {
-    isListening = false;
-    audioEl.pause();
-    audioEl.removeAttribute("src");
-    audioEl.load();
-    listenBtn.textContent = "LISTEN LIVE";
-    listenBtn.classList.remove("primary-btn--active");
+    stopListening();
   }
+}
+
+if (audioEl) {
+  audioEl.addEventListener("ended", stopListening);
+  audioEl.addEventListener("error", stopListening);
 }
 
 if (audioEl && volumeSlider) {
@@ -270,6 +281,9 @@ function connectSse() {
   source.onopen = () => setSseStatus("connected");
   source.onerror = () => {
     setSseStatus("disconnected");
+    if (source.readyState === EventSource.CLOSED) {
+      stopListening();
+    }
   };
   for (const name of ["state", "nowplaying", "queue", "chapter"]) {
     source.addEventListener(name, handleUpdate);

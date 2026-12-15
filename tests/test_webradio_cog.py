@@ -167,21 +167,33 @@ async def test_webradio_cog_commands_permissions_and_server_lifecycle(setup_webr
         assert old_token in (link_embed.description or "")
         assert await cog._validate_token(7001, old_token) is True
 
-        # rotate invalidates previous token immediately
+        # rotate invalidates previous token and disconnects active listeners/SSE immediately
         member.guild_permissions = discord.Permissions(manage_guild=True)
         ctx.send.reset_mock()
+        listener_sub, _ = hub.add_listener()
+        sse_queue = hub.broadcaster.subscribe()
         await invoke_command(cog.rotate_radio_token, cog, ctx)
         assert await cog._validate_token(7001, old_token) is False
+        assert hub.listener_count == 0
+        assert listener_sub.queue.get_nowait() is None
+        assert sse_queue.get_nowait() is None
+        hub.broadcaster.unsubscribe(sse_queue)
         new_token = cog._token_cache[7001][1]
         assert new_token != old_token
         assert await cog._validate_token(7001, new_token) is True
 
-        # disable removes filter and clears hub state
+        # disable removes filter, disconnects active listeners/SSE, and clears hub state
         ctx.send.reset_mock()
+        disable_sub, _ = hub.add_listener()
+        disable_sse = hub.broadcaster.subscribe()
         await invoke_command(cog.disable_radio, cog, ctx)
         assert not cog.is_guild_enabled(7001)
         assert not player.filters.has_filter(filter_tag="lavaradio")
         assert hub.state.now_playing is None
+        assert hub.listener_count == 0
+        assert disable_sub.queue.get_nowait() is None
+        assert disable_sse.get_nowait() is None
+        hub.broadcaster.unsubscribe(disable_sse)
         assert await cog._validate_token(7001, new_token) is False
     finally:
         await cog.shutdown()

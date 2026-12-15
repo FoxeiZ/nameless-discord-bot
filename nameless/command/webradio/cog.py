@@ -254,6 +254,7 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
             except (pomice.NodeException, pomice.PomiceException, OSError) as exc:
                 logger.warning("Failed to remove LavaRadio filter on guild %s: %s", ctx.guild.id, exc)
         self.clear_guild_state(ctx.guild.id)
+        self.registry.disconnect_guild(ctx.guild.id)
 
         embed = discord.Embed(
             title="WebRadio Disabled",
@@ -294,6 +295,7 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         async with db.get_session_context() as session:
             settings = await WebRadioRepository(session).rotate_token(ctx.guild.id)
         self._token_cache[ctx.guild.id] = (settings.enabled, settings.listen_token)
+        self.registry.disconnect_guild(ctx.guild.id)
 
         if not settings.enabled:
             await ctx.send(
