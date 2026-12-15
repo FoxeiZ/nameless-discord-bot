@@ -754,7 +754,7 @@ class CustomPlayer(pomice.Player):
         self._is_destroying = True
         self.cancel_disconnect_timer()
         await self.disable_last_control_view()
-        with contextlib.suppress(KeyError):
+        with contextlib.suppress(KeyError, pomice.NodeRestException):
             await super().destroy()
         self.cleanup()
 

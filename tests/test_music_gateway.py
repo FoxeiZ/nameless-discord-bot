@@ -547,6 +547,35 @@ def test_custom_player_cleanup_is_safe_when_channel_is_none() -> None:
 
 
 @pytest.mark.asyncio
+async def test_custom_player_destroy_ignores_stale_session_not_found() -> None:
+    guild = MagicMock(spec=discord.Guild, id=424242)
+    guild.change_voice_state = AsyncMock()
+    voice_channel = MagicMock(spec=discord.VoiceChannel, id=999)
+    handle = _make_runtime_player(guild, voice_channel)
+    player = handle.player
+    player.channel = None  # type: ignore[assignment]
+    player._segments_skipped = 0
+    player._sponsorblock_saved_ms = 0
+    player._chapters = ()
+    player._current_chapter = None
+    player._current_play_event_id = None
+    player._last_control_message = None
+    player._log = None
+    player._player_endpoint_uri = "sessions/stale-session/players"
+    node = MagicMock()
+    node.is_connected = True
+    node.send = AsyncMock(side_effect=pomice.NodeRestException("404 Not Found: Session not found"))
+    node._players = {guild.id: player}
+    player._node = node
+    player.destroy = CustomPlayer.destroy.__get__(player, CustomPlayer)
+
+    await player.destroy()
+
+    assert player._is_destroying is True
+    node.send.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_4014_and_voice_state_disconnect_send_single_notice() -> None:
     bot = _make_bot()
     bot.user = MagicMock(id=987654)
