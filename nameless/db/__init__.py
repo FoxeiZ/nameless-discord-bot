@@ -13,6 +13,7 @@ from .repositories import (
     PlayerSnapshotRepository,
     TrackPlayStat,
     UserRepository,
+    WebRadioRepository,
 )
 
 __all__ = [
@@ -27,6 +28,7 @@ __all__ = [
     "PlayerSnapshotRepository",
     "TrackPlayStat",
     "UserRepository",
+    "WebRadioRepository",
     "dispose",
     "get_session_context",
     "init",

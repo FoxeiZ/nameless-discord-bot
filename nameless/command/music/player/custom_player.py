@@ -35,7 +35,15 @@ if TYPE_CHECKING:
     from nameless import Nameless
 
 
-__all__ = ["CustomPlayer", "CustomQueue", "SponsorBlockSegment", "TrackChapter"]
+__all__ = ["CustomPlayer", "CustomQueue", "LavaRadioFilter", "SponsorBlockSegment", "TrackChapter"]
+
+
+class LavaRadioFilter(pomice.Filter):
+    """Lavalink AudioFilterExtension payload enabling per-guild LavaRadio audio tapping."""
+
+    def __init__(self, guild_id: int) -> None:
+        super().__init__(tag="lavaradio")
+        self.payload = {"pluginFilters": {"lavaradio": {"enabled": True, "guildId": str(guild_id)}}}
 
 
 @dataclass(frozen=True, slots=True)
@@ -1092,13 +1100,41 @@ class CustomPlayer(pomice.Player):
         else:
             await self.add_filter(channel_mix_filter, fast_apply=True)
 
+    async def set_webradio_enabled(self, enabled: bool) -> None:
+        """Attach or remove the LavaRadio plugin filter on this player."""
+        guild = getattr(self, "guild", None)
+        if guild is None:
+            return
+        if enabled:
+            if not self.filters.has_filter(filter_tag="lavaradio"):
+                await self.add_filter(LavaRadioFilter(guild.id), fast_apply=True)
+            return
+        if self.filters.has_filter(filter_tag="lavaradio"):
+            await self.remove_filter(filter_tag="lavaradio", fast_apply=True)
+
+    @override
+    async def set_pause(self, pause: bool) -> bool:
+        result = await super().set_pause(pause)
+        webradio_cog = getattr(self, "_bot", None)
+        if webradio_cog is not None:
+            cog = webradio_cog.get_cog("webradio")
+            sync_fn = getattr(cog, "sync_player_state", None)
+            if callable(sync_fn):
+                sync_fn(self, event_name="state")
+        return result
+
     async def reset_all_filters(self) -> None:
         self.speed = 1.0
         self.pitch = 1.0
         self._rate = 1.0
         self.eq_bands.clear()
         if not self.filters.empty:
-            await self.reset_filters(fast_apply=True)
+            lavaradio_filter = next((f for f in self.filters.get_filters() if f.tag == "lavaradio"), None)
+            if lavaradio_filter is None:
+                await self.reset_filters(fast_apply=True)
+            else:
+                self.filters.reset_filters()
+                await self.add_filter(lavaradio_filter, fast_apply=True)
 
     async def apply_preset(self, preset_name: str) -> FilterPreset:
         return await apply_preset_to_player(self, preset_name)

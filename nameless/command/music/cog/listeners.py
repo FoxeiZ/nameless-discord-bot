@@ -44,6 +44,35 @@ def _unwrap_command_error(error: Exception) -> Exception:
 class MusicListenersMixin(MusicCogBase):
     """Pomice playback events, voice gateway recovery, and stats recording listeners."""
 
+    async def _sync_webradio(
+        self,
+        player: CustomPlayer,
+        *,
+        event_name: str = "state",
+        sync_filter: bool = False,
+    ) -> None:
+        if getattr(self.bot, "is_shutting_down", False) is True:
+            return
+        cog = self.bot.get_cog("webradio")
+        if cog is None:
+            return
+        if sync_filter:
+            sync_filter_fn = getattr(cog, "sync_player_filter", None)
+            if callable(sync_filter_fn):
+                try:
+                    await cast("Any", sync_filter_fn(player))
+                except Exception as exc:
+                    logging.warning("Failed to sync LavaRadio filter for guild %s: %s", player.guild.id, exc)
+        sync_state_fn = getattr(cog, "sync_player_state", None)
+        if callable(sync_state_fn):
+            sync_state_fn(player, event_name=event_name)
+
+    async def _clear_webradio(self, guild_id: int) -> None:
+        cog = self.bot.get_cog("webradio")
+        clear_fn = getattr(cog, "clear_guild_state", None)
+        if callable(clear_fn):
+            clear_fn(guild_id)
+
     async def _sync_player_snapshot(self, player: CustomPlayer) -> None:
         if getattr(self.bot, "is_shutting_down", False) is True:
             return
@@ -52,6 +81,7 @@ class MusicListenersMixin(MusicCogBase):
         except Exception as exc:
             guild_id = player.guild.id if getattr(player, "guild", None) else "Unknown"
             logging.warning("Failed to persist playback snapshot for guild %s: %s", guild_id, exc)
+        await self._sync_webradio(player, event_name="queue")
 
     async def _clear_guild_snapshot(self, guild_id: int) -> None:
         if getattr(self.bot, "is_shutting_down", False) is True:
@@ -133,6 +163,7 @@ class MusicListenersMixin(MusicCogBase):
         # because sponsorblock-plugin emits ChaptersLoaded / early SegmentSkipped before TrackStartEvent
         await self._record_track_play_event(player, track)
         await self._sync_player_snapshot(player)
+        await self._sync_webradio(player, event_name="nowplaying", sync_filter=True)
 
         if not player.np_message_allowed or player.queue.loop_mode == pomice.LoopMode.TRACK:
             return
@@ -165,6 +196,7 @@ class MusicListenersMixin(MusicCogBase):
             await player.do_next()
             if player.current is None and player.queue.is_empty:
                 await self._clear_player_snapshot(player)
+        await self._sync_webradio(player, event_name="state")
 
     @commands.Cog.listener()
     async def on_pomice_track_stuck(self, player: CustomPlayer, track: pomice.Track, _threshold: int) -> None:
@@ -210,6 +242,7 @@ class MusicListenersMixin(MusicCogBase):
         player.record_segment_skipped(segment)
         await player.update_now_playing_embed()
         await self._record_sponsorblock_saved(player, segment.duration_ms)
+        await self._sync_webradio(player, event_name="state")
 
     @commands.Cog.listener()
     async def on_pomice_chapter_started(self, player: CustomPlayer, chapter: TrackChapter) -> None:
@@ -221,6 +254,7 @@ class MusicListenersMixin(MusicCogBase):
             guild_id,
         )
         await player.update_now_playing_embed()
+        await self._sync_webradio(player, event_name="chapter")
 
     async def _destroy_player_safely(self, player: CustomPlayer, *, clear_persisted: bool = True) -> bool:
         if getattr(player, "_is_destroying", False) is True:
@@ -229,6 +263,8 @@ class MusicListenersMixin(MusicCogBase):
         player.cancel_disconnect_timer()
         with contextlib.suppress(KeyError):
             await player.destroy()
+        if getattr(player, "guild", None) is not None:
+            await self._clear_webradio(player.guild.id)
         if clear_persisted:
             await self._clear_player_snapshot(player)
         return True

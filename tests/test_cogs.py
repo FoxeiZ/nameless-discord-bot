@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+import zipfile
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -26,6 +27,7 @@ from nameless.config import (
     NamelessMusicDownloaderConfig,
     NamelessTelegramConfig,
     NamelessToggleConfig,
+    NamelessWebRadio,
 )
 from nameless.nameless import Nameless
 
@@ -350,3 +352,63 @@ async def test_lavalink_service_spawns_isolated_process_group_on_windows() -> No
     mock_exec.assert_awaited_once()
     assert mock_exec.call_args.kwargs["creationflags"] == creation_flag
     fake_proc._transport.close.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_lavalink_service_injects_webradio_env_when_enabled() -> None:
+    cfg = NamelessConfig(
+        webradio=NamelessWebRadio(enabled=True, ws_host="127.0.0.1", ws_port=9988, ws_secret="secret-xyz"),
+    )
+    bot = _create_mock_bot(cfg)
+    service = LavalinkService(bot)
+
+    fake_proc = MagicMock(spec=asyncio.subprocess.Process)
+    fake_proc.stdout = None
+    fake_proc.returncode = 0
+    fake_proc._transport = MagicMock()
+
+    async def fake_wait() -> int:
+        service._stop_event.set()
+        return 0
+
+    fake_proc.wait = AsyncMock(side_effect=fake_wait)
+
+    with patch(
+        "nameless.command.music.service.asyncio.create_subprocess_exec",
+        new=AsyncMock(return_value=fake_proc),
+    ) as mock_exec:
+        await service._start_process()
+
+    env = mock_exec.call_args.kwargs["env"]
+    assert env["WEBRADIO_WS_HOST"] == "127.0.0.1"
+    assert env["WEBRADIO_WS_PORT"] == "9988"
+    assert env["WEBRADIO_WS_SECRET"] == "secret-xyz"
+
+
+@pytest.mark.asyncio
+async def test_lavalink_service_ensures_lavaradio_plugin_with_offline_fallback(tmp_path: Path) -> None:
+    cfg = NamelessConfig(
+        music=NamelessMusicConfig(host_settings=LavalinkHostSettings(auto_start=False, auto_update=False)),
+        webradio=NamelessWebRadio(enabled=True),
+    )
+    bot = _create_mock_bot(cfg)
+    service = LavalinkService(bot)
+
+    plugins_dir = tmp_path / "plugins"
+    plugins_dir.mkdir(parents=True)
+    jar_path = plugins_dir / "lavaradio-0.1.0.jar"
+    with zipfile.ZipFile(jar_path, "w") as zf:
+        zf.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n")
+
+    with (
+        patch("nameless.command.music.service.CWD", tmp_path),
+        patch("nameless.command.music.service.aiohttp.ClientSession") as mock_session,
+    ):
+        await service._ensure_lavaradio_plugin()
+        mock_session.assert_not_called()
+
+        # missing jar with network error falls back gracefully without raising
+        jar_path.unlink()
+        mock_session.return_value.__aenter__ = AsyncMock(side_effect=aiohttp.ClientError("offline"))
+        mock_session.return_value.__aexit__ = AsyncMock(return_value=None)
+        await service._ensure_lavaradio_plugin()

@@ -246,6 +246,16 @@ class Nameless(commands.Bot):
             except Exception:
                 logging.exception("Error while stopping Lavalink service during shutdown")
 
+        webradio_cog = self.get_cog("webradio")
+        webradio_shutdown = getattr(webradio_cog, "shutdown", None)
+        if callable(webradio_shutdown):
+            try:
+                result = webradio_shutdown()
+                if inspect.isawaitable(result):
+                    await result
+            except Exception:
+                logging.exception("Error while stopping WebRadio cog during shutdown")
+
         try:
             await db.dispose()
         except Exception:

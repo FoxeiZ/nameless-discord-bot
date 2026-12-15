@@ -34,7 +34,13 @@ plugins:
     remoteCipher:
       url: "https://cipher.kikkia.dev/" # The base URL of your remote cipher server.
       # password: "your_secret_password" # The password to authenticate with your remote cipher server.
-      # userAgent: "your_service_name" # Optional user-agent header, used for metrics on the backend. 
+      # userAgent: "your_service_name" # Optional user-agent header, used for metrics on the backend.
+  lavaradio:
+    enabled: true
+    wsHost: "${WEBRADIO_WS_HOST:127.0.0.1}"
+    wsPort: ${WEBRADIO_WS_PORT:8765}
+    wsSecret: "${WEBRADIO_WS_SECRET:}"
+    opusQuality: 10
 
 
 lavalink:

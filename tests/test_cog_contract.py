@@ -69,7 +69,12 @@ def test_every_cog_declares_the_restart_requirement() -> None:
 
 def test_stateful_cogs_require_a_full_restart() -> None:
     """Voice and connection-holding cogs must not be reloaded in place."""
-    expected_true = {"nameless.command.music", "nameless.command.music_downloader", "nameless.command.chatbot"}
+    expected_true = {
+        "nameless.command.music",
+        "nameless.command.music_downloader",
+        "nameless.command.chatbot",
+        "nameless.command.webradio",
+    }
 
     declared = {name: module.REQUIRES_FULL_RESTART for name, module in _declared_modules()}
 

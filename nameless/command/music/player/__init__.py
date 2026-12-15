@@ -1,5 +1,6 @@
 from nameless.command.music.player.custom_player import (
     CustomPlayer,
+    LavaRadioFilter,
     PlayerUiHooks,
     SponsorBlockSegment,
     TrackChapter,
@@ -10,6 +11,7 @@ __all__ = [
     "PRESETS",
     "CustomPlayer",
     "FilterPreset",
+    "LavaRadioFilter",
     "PlayerUiHooks",
     "PresetName",
     "SponsorBlockSegment",

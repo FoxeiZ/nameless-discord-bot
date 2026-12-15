@@ -3,6 +3,7 @@
 import logging
 import os
 import re
+import secrets
 import tomllib
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -41,6 +42,7 @@ __all__ = [
     "NamelessTelegramConfig",
     "NamelessToggleConfig",
     "NamelessWebRadio",
+    "ensure_webradio_ws_secret",
     "interpolate_env_vars",
     "load_config",
     "nameless_config",
@@ -188,6 +190,13 @@ class NamelessWebRadio(NamelessCogConfig):
         if not self.ws_secret:
             self.ws_secret = os.getenv("WEBRADIO_WS_SECRET") or ""
         return self
+
+
+def ensure_webradio_ws_secret(config: NamelessWebRadio) -> str:
+    """Return configured WebRadio WS secret or populate a process-local secret once."""
+    if not config.ws_secret:
+        config.ws_secret = secrets.token_urlsafe(32)
+    return config.ws_secret
 
 
 class NamelessTelegramConfig(NamelessBaseModel):

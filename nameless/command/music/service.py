@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING, cast
 
 import aiohttp
 
+from nameless.config import ensure_webradio_ws_secret
+
 if TYPE_CHECKING:
     from nameless.config import LavalinkHostSettings
     from nameless.nameless import Nameless
@@ -26,6 +28,7 @@ __all__ = ["LavalinkService"]
 
 CWD = Path(__file__).parent / "bin"
 LAVALINK_URL = "https://github.com/lavalink-devs/Lavalink/releases/latest/download/Lavalink.jar"
+LAVARADIO_RELEASES_URL = "https://api.github.com/repos/FoxeiZ/nameless-discord-bot/releases?per_page=10"
 LAVALINK_BIN = CWD / "Lavalink.jar"
 LAVALINK_CONFIG = CWD / "application.yml"
 DEFAULT_LAVALINK_CONFIG = CWD / "application.example.yml"
@@ -76,6 +79,7 @@ class LavalinkService:
             await self._ensure_config()
             await self._ensure_jar()
             await self._check_plugin_version(self.settings.auto_update)
+            await self._ensure_lavaradio_plugin()
             self._is_running = True
             logger.info("Lavalink server process initiated.")
             await self._start_process()
@@ -98,8 +102,16 @@ class LavalinkService:
     async def _start_process(self) -> None:
         """Start and supervise the Lavalink server subprocess."""
         while not self._stop_event.is_set():
+            env = os.environ.copy()
+            webradio_cfg = self.bot.config.webradio
+            if webradio_cfg.enabled:
+                env["WEBRADIO_WS_HOST"] = webradio_cfg.ws_host
+                env["WEBRADIO_WS_PORT"] = str(webradio_cfg.ws_port)
+                env["WEBRADIO_WS_SECRET"] = ensure_webradio_ws_secret(webradio_cfg)
+
             spawn_kwargs: dict[str, object] = {
                 "cwd": CWD,
+                "env": env,
                 "stdout": asyncio.subprocess.PIPE,
                 "stdin": asyncio.subprocess.DEVNULL,
                 "stderr": asyncio.subprocess.STDOUT,
@@ -431,6 +443,99 @@ class LavalinkService:
                 e,
             )
             return False
+
+    async def _ensure_lavaradio_plugin(self) -> None:
+        """Ensure a valid LavaRadio plugin jar exists in ``bin/plugins/`` when WebRadio is enabled."""
+        if not self.bot.config.webradio.enabled:
+            return
+
+        plugins_dir = CWD / "plugins"
+        plugins_dir.mkdir(parents=True, exist_ok=True)
+        existing_jars = sorted(plugins_dir.glob("lavaradio-*.jar"))
+        valid_jars = [jar for jar in existing_jars if await self._test_jar(jar)]
+        for corrupt in existing_jars:
+            if corrupt not in valid_jars:
+                logger.warning("Removing corrupt LavaRadio plugin jar: %s", corrupt.name)
+                corrupt.unlink(missing_ok=True)
+
+        if valid_jars and not self.settings.auto_update:
+            return
+
+        try:
+            async with (
+                aiohttp.ClientSession() as session,
+                session.get(LAVARADIO_RELEASES_URL) as resp,
+            ):
+                if resp.status != 200:
+                    logger.warning("Skipping LavaRadio plugin check; GitHub API returned HTTP %d", resp.status)
+                    return
+                releases_raw: object = await resp.json()
+        except (aiohttp.ClientError, TimeoutError) as exc:
+            logger.warning("Skipping LavaRadio plugin check due to network error: %s", exc)
+            return
+
+        if not isinstance(releases_raw, list):
+            return
+
+        download_info = self._pick_latest_lavaradio_asset(cast("list[object]", releases_raw))
+        if download_info is None:
+            if not valid_jars:
+                logger.warning("No published LavaRadio plugin release asset found and no local jar is present")
+            return
+
+        asset_name, asset_url = download_info
+        target_jar = plugins_dir / asset_name
+        if target_jar in valid_jars:
+            return
+
+        try:
+            async with (
+                aiohttp.ClientSession() as session,
+                session.get(asset_url, allow_redirects=True) as asset_resp,
+            ):
+                asset_resp.raise_for_status()
+                payload = await asset_resp.read()
+        except (aiohttp.ClientError, TimeoutError) as exc:
+            logger.warning("Failed to download LavaRadio plugin %s: %s", asset_name, exc)
+            return
+
+        await asyncio.to_thread(target_jar.write_bytes, payload)
+        if not await self._test_jar(target_jar):
+            logger.warning("Downloaded LavaRadio plugin %s failed archive verification; removing", asset_name)
+            target_jar.unlink(missing_ok=True)
+            return
+
+        for stale in valid_jars:
+            if stale != target_jar:
+                stale.unlink(missing_ok=True)
+        logger.info("Installed LavaRadio plugin %s", asset_name)
+
+    @staticmethod
+    def _pick_latest_lavaradio_asset(releases: list[object]) -> tuple[str, str] | None:
+        for release in releases:
+            if not isinstance(release, dict):
+                continue
+            release_dict = cast("dict[str, object]", release)
+            tag_name = release_dict.get("tag_name")
+            if not isinstance(tag_name, str) or not tag_name.startswith("lavaradio-v"):
+                continue
+            assets = release_dict.get("assets")
+            if not isinstance(assets, list):
+                continue
+            for asset in cast("list[object]", assets):
+                if not isinstance(asset, dict):
+                    continue
+                asset_dict = cast("dict[str, object]", asset)
+                name = asset_dict.get("name")
+                url = asset_dict.get("browser_download_url")
+                if (
+                    isinstance(name, str)
+                    and name.startswith("lavaradio-")
+                    and name.endswith(".jar")
+                    and isinstance(url, str)
+                ):
+                    return name, url
+        return None
 
     async def _download_lavalink(self) -> None:
         """Download Lavalink.jar from official repository."""
