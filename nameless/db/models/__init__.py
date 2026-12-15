@@ -10,6 +10,7 @@ from nameless.db.models.chatbot import ChatbotMessage, ChatbotSettings, ChatbotU
 from nameless.db.models.guild import Guild
 from nameless.db.models.music import MusicPlayEvent, PersistedPlayerSnapshot, PlayerSettings
 from nameless.db.models.user import User
+from nameless.db.models.webradio import WebRadioSettings
 
 __all__ = [
     "ChatbotMessage",
@@ -20,4 +21,5 @@ __all__ = [
     "PersistedPlayerSnapshot",
     "PlayerSettings",
     "User",
+    "WebRadioSettings",
 ]

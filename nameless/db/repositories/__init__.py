@@ -17,6 +17,7 @@ from nameless.db.repositories.music import (
     PlayerSnapshotRepository,
     TrackPlayStat,
 )
+from nameless.db.repositories.webradio import WebRadioRepository
 
 __all__ = [
     "ArtistPlayStat",
@@ -31,4 +32,5 @@ __all__ = [
     "PlayerSnapshotRepository",
     "TrackPlayStat",
     "UserRepository",
+    "WebRadioRepository",
 ]

@@ -7,12 +7,14 @@ import pytest
 from nameless.config import (
     LavalinkNode,
     NamelessChatbotConfig,
+    NamelessCogConfig,
     NamelessCommands,
     NamelessConfig,
     NamelessDatabaseConfig,
     NamelessDownloaderLinksConfig,
     NamelessMusicConfig,
     NamelessMusicDownloaderConfig,
+    NamelessWebRadio,
     interpolate_env_vars,
     load_config,
     nameless_config,
@@ -385,3 +387,38 @@ def test_music_snapshot_restore_ttl_defaults_and_validation() -> None:
 
     with pytest.raises(ValidationError):
         NamelessConfig.model_validate({"music": {"snapshot_restore_ttl": -1}})
+
+
+def test_webradio_config_defaults_and_cog_inheritance() -> None:
+    defaults = NamelessWebRadio()
+    assert isinstance(defaults, NamelessCogConfig)
+    assert defaults.enabled is False
+    assert defaults.host == "127.0.0.1"
+    assert defaults.port == 8080
+    assert defaults.public_base_url == ""
+    assert defaults.ws_host == "127.0.0.1"
+    assert defaults.ws_port == 8765
+    assert defaults.ws_secret == ""
+    assert defaults.max_listeners_per_guild == 16
+
+
+def test_webradio_ws_secret_falls_back_to_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("WEBRADIO_WS_SECRET", "env-ws-secret")
+
+    cfg = NamelessWebRadio()
+
+    assert cfg.ws_secret == "env-ws-secret"
+
+
+def test_webradio_config_rejects_legacy_companion_keys_and_invalid_ports() -> None:
+    with pytest.raises(ValidationError):
+        NamelessConfig.model_validate({"webradio": {"dummy_guild_id": 123456}})
+
+    with pytest.raises(ValidationError):
+        NamelessConfig.model_validate({"webradio": {"port": 0}})
+
+    with pytest.raises(ValidationError):
+        NamelessConfig.model_validate({"webradio": {"ws_port": 70000}})
+
+    with pytest.raises(ValidationError):
+        NamelessConfig.model_validate({"webradio": {"max_listeners_per_guild": 0}})

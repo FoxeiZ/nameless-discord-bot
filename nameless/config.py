@@ -171,13 +171,23 @@ class NamelessToggleConfig(NamelessCogConfig):
     """
 
 
-class NamelessWebRadio(NamelessBaseModel):
-    """WebRadio streaming configuration."""
+class NamelessWebRadio(NamelessCogConfig):
+    """WebRadio HTTP/SSE streaming configuration."""
 
     enabled: bool = False
-    dummy_guild_id: int | None = None
-    category_tracker_id: int | None = None
-    command_channel_id: int | None = None
+    host: str = "127.0.0.1"
+    port: int = Field(default=8080, ge=1, le=65535)
+    public_base_url: str = ""
+    ws_host: str = "127.0.0.1"
+    ws_port: int = Field(default=8765, ge=1, le=65535)
+    ws_secret: str = ""
+    max_listeners_per_guild: int = Field(default=16, ge=1)
+
+    @model_validator(mode="after")
+    def _resolve_ws_secret(self) -> Self:
+        if not self.ws_secret:
+            self.ws_secret = os.getenv("WEBRADIO_WS_SECRET") or ""
+        return self
 
 
 class NamelessTelegramConfig(NamelessBaseModel):

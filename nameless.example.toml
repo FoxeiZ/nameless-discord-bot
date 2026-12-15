@@ -29,15 +29,23 @@ url = "${DATABASE_URL:-sqlite+aiosqlite:///nameless.db}"
 echo = false
 
 # WebRadio settings
-# :enabled | bool: Whether the WebRadio feature is enabled
-# :dummy_guild_id | int | None: The guild ID to use for the dummy guild
-# :category_tracker_id | int | None: The category ID to track voice channels
-# :command_channel_id | int | None: The channel ID to watch for command from the master
+# :enabled | bool: Whether the WebRadio cog and server are enabled
+# :host | str: Bind host for the embedded aiohttp WebRadio HTTP/SSE server
+# :port | int: Bind port for the embedded aiohttp WebRadio HTTP/SSE server
+# :public_base_url | str: External public origin (for example https://radio.example.com behind cloudflared)
+# :ws_host | str: Bind host for the internal Lavalink plugin WebSocket receiver
+# :ws_port | int: Bind port for the internal Lavalink plugin WebSocket receiver
+# :ws_secret | str: Shared secret authenticating Lavalink plugin WebSocket frames (supports env interpolation)
+# :max_listeners_per_guild | int: Maximum concurrent stream listeners per guild
 [webradio]
-enabled = true
-dummy_guild_id = 0
-category_tracker_id = 0
-command_channel_id = 0
+enabled = false
+host = "127.0.0.1"
+port = 8080
+public_base_url = ""
+ws_host = "127.0.0.1"
+ws_port = 8765
+ws_secret = "${WEBRADIO_WS_SECRET:-}"
+max_listeners_per_guild = 16
 
 # docs update later
 [telegram]

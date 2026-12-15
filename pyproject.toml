@@ -5,6 +5,7 @@ description = "A Discord BOT, written with batteries in mind."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "aiohttp>=3.14.1",
     "aiosqlite>=0.22.1",
     "alembic>=1.20.1",
     "cachetools>=5.4.0",
@@ -30,14 +31,10 @@ dev = [
 music = [
     "pomice>=2.10.0",
 ]
-radio = [
-    "discord-ext-voice-recv>=0.5.2a179",
-]
 test = [
     "jishaku>=2.6.3",
 ]
 download = [
-    "aiohttp>=3.14.1",
     "anyio>=4.13.0",
     "pyrofork>=2.3.69",
     "tgcrypto-pyrofork>=1.2.8",
@@ -75,7 +72,7 @@ indent-width = 4
 fix = true
 src = ["nameless"]
 target-version = "py312"
-extend-exclude = ["test.py", "test_a.py", "nameless_companion"]
+extend-exclude = ["test.py", "test_a.py"]
 
 [tool.ruff.format]
 indent-style = "space"
