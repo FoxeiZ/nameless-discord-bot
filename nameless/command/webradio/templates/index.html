@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>__GUILD_NAME__ - LavaRadio</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/static/style.css" />
+    <script type="module" src="/static/app.js"></script>
+  </head>
+  <body data-guild-id="__GUILD_ID__">
+    <audio id="audio-stream-player" preload="none" aria-label="Live Ogg/Opus audio stream"></audio>
+    <div class="console-container">
+      <header class="console-masthead">
+        <div class="brand-section">
+          <span class="brand-code">LAVARADIO //</span>
+          <span class="brand-badge" id="guild-name-label">__GUILD_NAME__</span>
+        </div>
+        <div class="masthead-right">
+          <div class="volume-control">
+            <button class="btn-icon" id="mute-btn" type="button" aria-label="Toggle mute">MUTE</button>
+            <input
+              id="volume-slider"
+              class="volume-range"
+              type="range"
+              min="0"
+              max="1"
+              step="0.01"
+              value="0.8"
+              aria-label="Volume"
+            />
+          </div>
+          <div class="live-indicator live-indicator--connecting" id="sse-indicator" role="status" aria-live="polite">
+            <span class="live-dot"></span>
+            <span id="sse-status-text">CONNECTING</span>
+          </div>
+        </div>
+      </header>
+
+      <section class="nowplaying-card" aria-label="Now playing">
+        <div class="nowplaying-meta">
+          <div class="nowplaying-top-row">
+            <span class="section-label">NOW BROADCASTING</span>
+            <div class="badge-row">
+              <span class="meta-badge" id="listener-badge">0 LISTENERS</span>
+              <span class="meta-badge meta-badge--accent" id="sb-badge" hidden>0 SB SKIPS</span>
+              <span class="meta-badge" id="playback-badge">IDLE</span>
+            </div>
+          </div>
+
+          <a class="nowplaying-title" id="track-title" href="#" target="_blank" rel="noopener noreferrer">
+            Waiting for stream...
+          </a>
+          <div class="nowplaying-artist" id="track-author">Discord Voice Channel</div>
+          <div class="nowplaying-chapter" id="track-chapter" hidden></div>
+
+          <div class="player-actions">
+            <button class="primary-btn" id="listen-btn" type="button">LISTEN LIVE</button>
+            <button class="secondary-btn" id="copy-stream-btn" type="button">COPY OGG STREAM URL</button>
+            <span class="time-readout" id="track-duration">--:--</span>
+          </div>
+        </div>
+
+        <canvas class="visualizer-canvas" id="spectrum-canvas" width="320" height="84" aria-hidden="true"></canvas>
+      </section>
+
+      <section class="queue-section" aria-label="Upcoming tracks">
+        <div class="queue-header">
+          <div class="tab-group">
+            <button class="tab-btn tab-btn--active" id="tab-queue-btn" type="button">
+              UP NEXT (<span id="queue-count">0</span>)
+            </button>
+            <button class="tab-btn" id="tab-autoqueue-btn" type="button">
+              AUTOPLAY (<span id="autoqueue-count">0</span>)
+            </button>
+          </div>
+          <span class="section-hint">READ-ONLY WEB RADIO</span>
+        </div>
+
+        <ul class="queue-list" id="queue-list"></ul>
+        <div class="queue-empty" id="queue-empty">Queue is currently empty.</div>
+      </section>
+    </div>
+  </body>
+</html>
