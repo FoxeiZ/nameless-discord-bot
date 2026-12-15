@@ -1,9 +1,11 @@
 # ruff: noqa: E501
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, ClassVar, TypedDict
+from typing import TYPE_CHECKING, ClassVar, TypedDict, cast
 
-from .base import LyricsBase
+from nameless.command.music_downloader.lyrics.base import LyricsBase
+from nameless.command.music_downloader.metadata.jsonutil import as_mapping, as_sequence
+from nameless.command.music_downloader.metadata.matcher import TrackMatcher
 
 if TYPE_CHECKING:
 
@@ -55,12 +57,32 @@ class LrcLibLyrics(LyricsBase):
                 # timeout=10,
             )
             response.raise_for_status()
-            data = response.json()
+            data = as_sequence(response.json())
+            matcher = TrackMatcher()
             for item in data:
-                got_track = item.get("track_name") or item.get("trackName")
-                got_artist = item.get("artist_name") or item.get("artistName")
-                if got_track == track_name and got_artist == artist_name:
-                    return item
+                mapping = as_mapping(item)
+                if mapping is None:
+                    continue
+                got_track = mapping.get("track_name") or mapping.get("trackName")
+                got_artist = mapping.get("artist_name") or mapping.get("artistName")
+                if not isinstance(got_track, str) or not isinstance(got_artist, str):
+                    continue
+                duration = mapping.get("duration")
+                candidate_duration = (
+                    float(duration)
+                    if isinstance(duration, (int, float)) and not isinstance(duration, bool) and duration > 0
+                    else None
+                )
+                result = matcher.evaluate_candidate(
+                    track_name,
+                    artist_name,
+                    None,
+                    got_track,
+                    got_artist,
+                    candidate_duration,
+                )
+                if result.passed:
+                    return cast("LrcLibResponse", mapping)
             return None
         except Exception as e:
             self.logger.error(repr(e))

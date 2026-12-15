@@ -8,6 +8,7 @@ from .lrclib import LrcLibLyrics
 from .musixmatch import MusixMatchLyrics
 from .shazam import ShazamLyrics
 from .spoti import SpotifyLyrics
+from .youtubemusic import YouTubeMusicLyrics
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -17,6 +18,7 @@ __all__ = [
     "MusixMatchLyrics",
     "ShazamLyrics",
     "SpotifyLyrics",
+    "YouTubeMusicLyrics",
     "get_lyrics",
 ]
 
@@ -27,16 +29,24 @@ PROVIDER_CLASSES: dict[str, Callable[..., LyricsBase]] = {
     "shazam": ShazamLyrics,
     "musixmatch": MusixMatchLyrics,
     "lrclib": LrcLibLyrics,
+    "youtubemusic": YouTubeMusicLyrics,
     "spotify": SpotifyLyrics,
 }
 
 
-def get_lyrics(title: str, artist: str, spotify_id: str | None = None) -> str | None:
+def get_lyrics(
+    title: str,
+    artist: str,
+    spotify_id: str | None = None,
+    video_id: str | None = None,
+) -> str | None:
     providers: list[LyricsBase] = []
     for name, provider_cls in PROVIDER_CLASSES.items():
         if name == "spotify" and not spotify_id:
             continue
-        providers.append(provider_cls(title, artist, spotify_id=spotify_id))
+        if name == "youtubemusic" and not video_id:
+            continue
+        providers.append(provider_cls(title, artist, spotify_id=spotify_id, video_id=video_id))
 
     for provider in providers:
         try:

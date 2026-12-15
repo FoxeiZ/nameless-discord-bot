@@ -37,7 +37,11 @@ class InnerTubeBase:
         if payload.get("context") is None:
             payload["context"] = self.CLIENT_CONTEXT
 
-        response = self.session.post(url, json={**payload, "context": self.CLIENT_CONTEXT})
+        response = self.session.post(
+            url,
+            json={**payload, "context": self.CLIENT_CONTEXT},
+            headers=self.HEADERS,
+        )
         response.raise_for_status()
         return response.json()
 
@@ -53,6 +57,7 @@ class LyricsBase:
         spotify_id: str | None
         title: str
         artist: str
+        video_id: str | None
 
     name = "base_lyrics"
 
@@ -66,10 +71,12 @@ class LyricsBase:
         artist: str,
         spotify_id: str | None = None,
         session: httpx.Client | None = None,
+        video_id: str | None = None,
     ):
         self.title = title
         self.artist = artist
         self.spotify_id = spotify_id
+        self.video_id = video_id
         self.logger = logging.getLogger(f"lyrics:{self.name}")
         self.session = session or httpx.Client(http2=True)
         self.session.headers.update(self.HEADERS)

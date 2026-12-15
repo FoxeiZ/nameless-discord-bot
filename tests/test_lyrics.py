@@ -5,11 +5,16 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import httpx
-from nameless.command.music_downloader.lyrics import get_lyrics
+from nameless.command.music_downloader.lyrics import PROVIDER_CLASSES, get_lyrics
 from nameless.command.music_downloader.lyrics.lrclib import LrcLibLyrics
 from nameless.command.music_downloader.lyrics.musixmatch import MusixMatchLyrics
 from nameless.command.music_downloader.lyrics.shazam import ShazamLyrics
 from nameless.command.music_downloader.lyrics.spoti import SpotifyLyrics
+from nameless.command.music_downloader.lyrics.youtubemusic import (
+    YouTubeMusicLyrics,
+    extract_lyrics_browse_id,
+    extract_lyrics_text,
+)
 
 
 def test_lrclib_lyrics():
@@ -28,6 +33,25 @@ def test_lrclib_lyrics():
     lyrics = LrcLibLyrics("Title", "Artist", session=session_mock)
     assert lyrics.get_synced() == "[00:10.00] Synced Lyrics\n[00:15.00] Line 2"
     assert lyrics.get_unsynced() == "Plain Lyrics\nLine 2"
+
+
+def test_lrclib_accepts_official_video_suffix():
+    session_mock = MagicMock()
+    response_mock = MagicMock()
+    response_mock.json.return_value = [
+        {
+            "track_name": "Title (Official Video)",
+            "artist_name": "Artist",
+            "duration": 200,
+            "syncedLyrics": "[00:10.00] Synced Lyrics",
+            "plainLyrics": "Plain Lyrics",
+        }
+    ]
+    session_mock.get.return_value = response_mock
+
+    lyrics = LrcLibLyrics("Title", "Artist", session=session_mock)
+    assert lyrics.get_synced() == "[00:10.00] Synced Lyrics"
+    assert lyrics.get_unsynced() == "Plain Lyrics"
 
 
 def test_musixmatch_lyrics():
@@ -49,7 +73,18 @@ def test_musixmatch_lyrics():
             "header": {"status_code": 200},
             "body": {
                 "macro_calls": {
-                    "matcher.track.get": {"message": {"header": {"status_code": 200}}},
+                    "matcher.track.get": {
+                        "message": {
+                            "header": {"status_code": 200},
+                            "body": {
+                                "track": {
+                                    "track_name": "Title",
+                                    "artist_name": "Artist",
+                                    "track_length": 200,
+                                }
+                            },
+                        }
+                    },
                     "track.lyrics.get": {
                         "message": {
                             "header": {"status_code": 200},
@@ -99,6 +134,112 @@ def test_musixmatch_lyrics():
     lyrics = MusixMatchLyrics("Title", "Artist", session=session_mock)
     assert lyrics.get_synced() == "[00:10.00]MusixMatch Synced Lyrics\n[00:15.00]Line 2"
     assert lyrics.get_unsynced() == "MusixMatch Unsynced Lyrics\nLine 2"
+
+
+def test_musixmatch_rejects_mismatched_track():
+    session_mock = MagicMock()
+    token_response = MagicMock()
+    token_response.json.return_value = {
+        "message": {
+            "header": {"status_code": 200},
+            "body": {"user_token": "fake_token"},
+        }
+    }
+    macro_response = MagicMock()
+    macro_response.json.return_value = {
+        "message": {
+            "header": {"status_code": 200},
+            "body": {
+                "macro_calls": {
+                    "matcher.track.get": {
+                        "message": {
+                            "header": {"status_code": 200},
+                            "body": {
+                                "track": {
+                                    "track_name": "Different Song",
+                                    "artist_name": "Different Artist",
+                                    "track_length": 200,
+                                }
+                            },
+                        }
+                    },
+                    "track.lyrics.get": {
+                        "message": {
+                            "header": {"status_code": 200},
+                            "body": {"lyrics": {"lyrics_body": "Wrong lyrics", "restricted": False}},
+                        }
+                    },
+                    "track.subtitles.get": {"message": {"header": {"status_code": 200}, "body": {}}},
+                }
+            },
+        }
+    }
+    session_mock.get.side_effect = [token_response, macro_response, macro_response]
+    MusixMatchLyrics.token = None
+
+    lyrics = MusixMatchLyrics("Title", "Artist", session=session_mock)
+    assert lyrics.get_synced() is None
+    assert lyrics.get_unsynced() is None
+
+
+def test_youtubemusic_lyrics_extracts_unsynced_text():
+    next_payload = {
+        "contents": {
+            "singleColumnMusicWatchNextResultsRenderer": {
+                "tabbedRenderer": {
+                    "watchNextTabbedResultsRenderer": {
+                        "tabs": [
+                            {"tabRenderer": {"title": "Related"}},
+                            {
+                                "tabRenderer": {
+                                    "title": "Lyrics",
+                                    "endpoint": {"browseEndpoint": {"browseId": "MPLYt_test"}},
+                                }
+                            },
+                        ]
+                    }
+                }
+            }
+        }
+    }
+    browse_payload = {
+        "contents": {
+            "sectionListRenderer": {
+                "contents": [
+                    {
+                        "musicDescriptionShelfRenderer": {
+                            "description": {"runs": [{"text": "Line one"}, {"text": "\nLine two"}]}
+                        }
+                    }
+                ]
+            }
+        }
+    }
+
+    next_response = MagicMock()
+    next_response.json.return_value = next_payload
+    browse_response = MagicMock()
+    browse_response.json.return_value = browse_payload
+    session_mock = MagicMock()
+    session_mock.post.side_effect = [next_response, browse_response]
+
+    lyrics = YouTubeMusicLyrics("Title", "Artist", session=session_mock, video_id="abc123")
+    assert lyrics.get_synced() is None
+    assert lyrics.get_unsynced() == "Line one\nLine two"
+    assert extract_lyrics_browse_id(next_payload) == "MPLYt_test"
+    assert extract_lyrics_text(browse_payload) == "Line one\nLine two"
+
+
+def test_youtubemusic_lyrics_returns_none_without_video_id():
+    session_mock = MagicMock()
+    lyrics = YouTubeMusicLyrics("Title", "Artist", session=session_mock)
+    assert lyrics.get_synced() is None
+    assert lyrics.get_unsynced() is None
+    assert not session_mock.post.called
+
+
+def test_youtubemusic_provider_is_registered() -> None:
+    assert PROVIDER_CLASSES["youtubemusic"] is YouTubeMusicLyrics
 
 
 def test_shazam_lyrics():
@@ -178,6 +319,17 @@ def test_get_lyrics_fallback():
     with patch.dict("nameless.command.music_downloader.lyrics.PROVIDER_CLASSES", mock_classes, clear=True):
         res = get_lyrics("Title", "Artist")
         assert res == "MusixMatch Synced"
+
+
+def test_real_youtubemusic_lyrics_api(run_lyrics_api: Any) -> None:
+    session = httpx.Client(http2=True)
+    try:
+        provider = YouTubeMusicLyrics("Blinding Lights", "The Weeknd", session=session, video_id="fHI8X4OXluQ")
+        text = provider.get_unsynced()
+        assert text
+        assert len(text) > 100
+    finally:
+        session.close()
 
 
 def test_real_lyrics_api(run_lyrics_api: Any) -> None:

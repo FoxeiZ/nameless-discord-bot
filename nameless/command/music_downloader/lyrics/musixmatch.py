@@ -4,7 +4,9 @@ from __future__ import annotations
 import json
 from typing import Any, ClassVar
 
-from .base import LyricsBase
+from nameless.command.music_downloader.lyrics.base import LyricsBase
+from nameless.command.music_downloader.metadata.jsonutil import as_mapping
+from nameless.command.music_downloader.metadata.matcher import TrackMatcher
 
 
 class MusixMatchLyrics(LyricsBase):
@@ -101,12 +103,54 @@ class MusixMatchLyrics(LyricsBase):
                 self.logger.error(f"Matcher error: {body['matcher.track.get']['message']['header']}")
             return None
 
+        if not self._matches_candidate(body):
+            return None
+
         lyrics_msg = body["track.lyrics.get"]["message"]
         if lyrics_msg.get("header", {}).get("status_code") == 200 and lyrics_msg["body"]["lyrics"]["restricted"]:
             self.logger.info("Restricted lyrics.")
             return None
 
         return body
+
+    def _matches_candidate(self, body: object) -> bool:
+        body_mapping = as_mapping(body)
+        if body_mapping is None:
+            return False
+        matcher_call = as_mapping(body_mapping.get("matcher.track.get"))
+        if matcher_call is None:
+            return False
+        matcher_message = as_mapping(matcher_call.get("message"))
+        if matcher_message is None:
+            return False
+        matcher_body = as_mapping(matcher_message.get("body"))
+        if matcher_body is None:
+            return False
+        track = as_mapping(matcher_body.get("track"))
+        if track is None:
+            return False
+
+        candidate_title = track.get("track_name")
+        candidate_artist = track.get("artist_name")
+        if not isinstance(candidate_title, str) or not isinstance(candidate_artist, str):
+            return False
+        raw_duration = track.get("track_length")
+        candidate_duration = (
+            float(raw_duration)
+            if isinstance(raw_duration, (int, float)) and not isinstance(raw_duration, bool) and raw_duration > 0
+            else None
+        )
+        result = TrackMatcher().evaluate_candidate(
+            self.title or "",
+            self.artist or "",
+            None,
+            candidate_title,
+            candidate_artist,
+            candidate_duration,
+        )
+        if not result.passed:
+            self.logger.debug("MusixMatch candidate rejected for %r by %r", self.title, self.artist)
+        return result.passed
 
     def get_unsynced(self) -> str | None:
         body = self.find_lyrics(artist=self.artist, title=self.title)

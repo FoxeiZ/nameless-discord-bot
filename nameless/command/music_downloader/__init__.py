@@ -731,6 +731,7 @@ class MusicDownloaderCommand(commands.Cog):
                 track["title"],
                 track["artists"],
                 spotify_id=spotify_id,
+                video_id=track.get("id"),
             )
         except Exception as exc:
             self.logger.debug("Lyrics lookup failed for '%s': %s", track["title"], exc)
