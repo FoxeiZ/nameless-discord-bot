@@ -1,5 +1,13 @@
 # Project Guidelines: nameless-discord-bot
 
+## Start Here & Documentation Map
+
+- Documentation index and workstream rules: `.docs/README.md`
+- Cross-workstream backlog index: `.docs/BACKLOGS.md` (current execution tracker: `.docs/music-downloader-migration/backlog.md`)
+- Shared subsystem guidance: `.docs/instructions/` (`architecture.md`, `conventions.md`, `database.md`, `error-handling.md`, `music.md`)
+- Workstream status: `.docs/<workstream>/plan.md`; findings: `investigations/`; postmortems: `corrections/`
+- `.cache/` is not version controlled and must never hold source-of-truth documentation.
+
 ## 1. Commenting Guidelines
 * **No Emojis:** Do not use any emojis anywhere in the generated code, docstrings, or log messages (emojis are only permitted in end-user Discord UI display elements, such as embeds or buttons).
 * **Minimal Comments:** Avoid unnecessary or redundant comments. Comments should only be used to explain complex logic or non-obvious design choices.
@@ -79,16 +87,17 @@
 * **Development Supervisor:** `dev.py` watches `nameless/` and the two config files, restarting the bot as a child process on change. Run `uv run python dev.py`. Config is read once at import, so a restart is what makes a `nameless.toml` edit take effect. The watcher is deliberately outside the bot process — an in-loop watcher cannot replace the process image without dying itself, and would have to bridge `watchdog`'s worker thread into the event loop.
 * **Chatbot Tools:** `nameless/command/chatbot/tools.py` holds a frozen `ToolSpec` (name, description, JSON schema, handler, `announce`) and `build_tool_registry`, which is called once from `ChatbotService.__init__`. `ToolHandler` currently receives only the model's JSON arguments, so a handler that needs Discord context requires threading a context object through `generate_response` → `_run_tool_loop` → `_execute_tool_call`; the only production call site holding a live `discord.Message` is `cog._respond` (`cog.py:1254`), and tests call `generate_response` directly, so any new parameter needs a default. `announce=False` on a spec means the loop will not send an interim line for that tool. Tool definitions are sent on every request, so they cost tokens whether called or not; tool *results* are the real budget risk. Results are never persisted — only the bot's final reply reaches the database. `[chatbot.tools] max_rounds` bounds how many times the accumulated conversation is resent.
 * **Discord Intents:** `nameless/nameless.py:31-33` starts from `discord.Intents.default()` and enables `message_content` and `members`, both privileged. The bot boots today, so both are already granted in the developer portal; a privileged intent that is declared but not granted fails the handshake with close code 4014, which `discord` raises as `PrivilegedIntentsRequired`. `presences` is deliberately off, so online status and activity text are unavailable. Intents govern what the bot receives; they do not grant permission inside a channel, so a lookup can still fail with `discord.Forbidden` and that case must be distinguished from "no results".
-* **Subsystem Instructions:** There is currently no `.github/instructions/` directory. Do not reference or depend on it until it exists.
+* **Subsystem Instructions:** Shared tool-neutral guidance lives in `.docs/instructions/` (`architecture.md`, `conventions.md`, `database.md`, `error-handling.md`, `music.md`). Do not restore a vendor-specific instruction directory.
+* **Music Downloader:** `yt-dlp` is the only audio acquisition engine. Spotify, Deezer, Apple Music, Tidal, and Qobuz are metadata-only conversion inputs; never add them as audio providers. Runtime guide: `.docs/music-downloader-migration/runtime.md`.
 * **SponsorBlock & YouTube Chapters (`music/`):** `nameless/command/music/bin/Lavalink.jar` loads `sponsorblock-plugin 3.0.1` alongside `youtube-plugin 1.18.2`. `CustomPlayer.set_sponsorblock_categories()` calls `node._session.request(...)` directly because `pomice.Node.send()` converts `[]` to `{}`. Disabling SponsorBlock (`mode == "off"` / 0 categories) **must** send `DELETE .../sponsorblock/categories` rather than `PUT` with `[]`: `SponsorBlockPlugin$PlayerListener.onTrackStart` treats an empty `Set` as active and requests `?categories=%5B%5D`, causing SponsorBlock API HTTP 400 on every YouTube track start. Two upstream `sponsorblock-plugin 3.0.1` limits apply: (1) deleting categories causes `onTrackStart` to return before chapter extraction (chapters only load when SponsorBlock mode is non-`off`), and (2) `ChaptersLoaded` can arrive either before `TrackStartEvent` or while `send_to_trigger_channel()` awaits Discord HTTP (`disable_last_control_view()` clears `_last_control_message` mid-send), so `on_pomice_track_start()` checks `player.current_chapter` after sending and refreshes `sent_message` if needed.
 
 ## 8. Documentation Workflow (`.docs`)
 
 `.docs/` is a **separate Git repository**, listed in the parent `.gitignore`. It never enters application history, so add, commit, and diff docs with `git -C .docs ...`, never with a parent-repo `git add`.
 
-* **One folder per workstream.** Never scatter planning files into `.docs/` root. The root holds only `README.md` (the index).
+* **One folder per workstream.** Never scatter planning files into `.docs/` root. The root holds the index `README.md`, the shared backlog index `BACKLOGS.md`, and the shared `instructions/` directory; workstream planning files stay inside their workstream folder.
 * **Folder shape is fixed:** `<workstream>/plan.md`, `<workstream>/investigations/`, `<workstream>/corrections/`. A workstream's status lives in its `plan.md` and nowhere else.
-* **Current workstreams:** `architecture-rework/`, `music-downloader-migration/`, `codebase/`.
+* **Current workstreams:** `architecture-rework/`, `chatbot-personality/`, `chatbot-security/`, `codebase/`, `discord-tools/`, `music-downloader-migration/`, `music-player-rework/`, `remote-deployment/` (source of truth: `.docs/README.md`).
 * **Add a workstream** by creating the folder with all three entries and listing it in `.docs/README.md`. Create `investigations/` and `corrections/` even if empty, so the shape is predictable.
 * **Update the index whenever you add a folder or move a file.** A doc that is not in `.docs/README.md` will not be found.
 * **Rename or move with `git -C .docs mv`,** never a plain filesystem move, or history is lost.
