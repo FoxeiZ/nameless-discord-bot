@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from nameless.command.music_downloader import MusicDownloaderCommand
 from nameless.command.music_downloader.exceptions import DownloadCommandError
+from nameless.command.music_downloader.metadata import AlbumInfo
 from nameless.command.music_downloader.ytdlp.models import YtDlpTrack
 from nameless.command.music_downloader.ytdlp.resolve import (
     search_tracks,
@@ -15,6 +16,7 @@ from nameless.command.music_downloader.ytdlp.resolve import (
 )
 from nameless.config import (
     NamelessDownloaderLimitsConfig,
+    NamelessDownloaderMetadataConfig,
     NamelessMusicDownloaderConfig,
     nameless_config,
 )
@@ -145,6 +147,7 @@ class TestRunDownload:
 
         with (
             patch.object(cog, "_get_output_dir", return_value=tmp_path),
+            patch.object(cog, "_enrich_track", new=AsyncMock()),
             patch(
                 "nameless.command.music_downloader.YtDlpClient.download",
                 new=AsyncMock(return_value=downloaded),
@@ -242,6 +245,7 @@ class TestRunDownload:
 
         with (
             patch.object(cog, "_get_output_dir", return_value=tmp_path),
+            patch.object(cog, "_enrich_track", new=AsyncMock()),
             patch(
                 "nameless.command.music_downloader.YtDlpClient.download",
                 new=AsyncMock(return_value=downloaded),
@@ -274,6 +278,7 @@ class TestRunDownload:
 
         with (
             patch.object(cog, "_get_output_dir", return_value=tmp_path),
+            patch.object(cog, "_enrich_track", new=AsyncMock()),
             patch(
                 "nameless.command.music_downloader.YtDlpClient.download",
                 new=AsyncMock(return_value=downloaded),
@@ -317,6 +322,104 @@ class TestRunDownload:
                 controller,
                 fetch_lyrics=False,
             )
+
+
+class TestEnrichTrack:
+    @pytest.fixture
+    def cog(self) -> MusicDownloaderCommand:
+        bot = cast("Nameless", MagicMock(spec=Nameless))
+        bot.config = nameless_config
+        return MusicDownloaderCommand(bot)
+
+    @pytest.mark.asyncio
+    async def test_applies_album_enrichment_and_never_raises_on_timeout(self, cog: MusicDownloaderCommand) -> None:
+        track = _track(album="", album_artist="", isrc="")
+        album = AlbumInfo(album="Kakeashi", album_artist="SEE", release_year="2025", track_number="02")
+
+        try:
+            with (
+                patch(
+                    "nameless.command.music_downloader.resolve_album",
+                    new=AsyncMock(return_value=album),
+                ) as mock_resolve,
+                patch(
+                    "nameless.command.music_downloader.enrich_from_providers",
+                    new=AsyncMock(return_value=None),
+                ),
+            ):
+                await cog._enrich_track(track, MagicMock())  # type: ignore[arg-type]
+        finally:
+            await cog.close_metadata_client()
+
+        assert track["album"] == "Kakeashi"
+        assert track["album_artist"] == "SEE"
+        assert track["release_date"] == "2025"
+        assert track["track_number"] == 2
+        assert mock_resolve.await_args is not None
+        assert mock_resolve.await_args.kwargs["timeout"] == cog.config.music_downloader.metadata.enrich_timeout
+
+    @pytest.mark.asyncio
+    async def test_applies_provider_enrichment_when_enabled(self, cog: MusicDownloaderCommand) -> None:
+        track = _track(genre="", isrc="")
+        enriched = AlbumInfo(genre="R&B/Soul", isrc="USUG11904206")
+        config = NamelessMusicDownloaderConfig(
+            metadata=NamelessDownloaderMetadataConfig(enrich_metadata=True, enrich_timeout=7)
+        )
+        original = cog.config.music_downloader
+        cog.config.music_downloader = config
+
+        try:
+            with (
+                patch(
+                    "nameless.command.music_downloader.resolve_album",
+                    new=AsyncMock(return_value=None),
+                ),
+                patch(
+                    "nameless.command.music_downloader.enrich_from_providers",
+                    new=AsyncMock(return_value=enriched),
+                ) as mock_enrich,
+            ):
+                await cog._enrich_track(track, MagicMock())  # type: ignore[arg-type]
+        finally:
+            cog.config.music_downloader = original
+            await cog.close_metadata_client()
+
+        assert track["genre"] == "R&B/Soul"
+        assert track["isrc"] == "USUG11904206"
+        assert mock_enrich.await_args is not None
+        assert mock_enrich.await_args.kwargs["enabled"] is True
+        assert mock_enrich.await_args.kwargs["timeout"] == 7
+
+    @pytest.mark.asyncio
+    async def test_provider_failure_does_not_fail_download(self, cog: MusicDownloaderCommand) -> None:
+        track = _track()
+
+        try:
+            with (
+                patch(
+                    "nameless.command.music_downloader.resolve_album",
+                    new=AsyncMock(return_value=None),
+                ),
+                patch(
+                    "nameless.command.music_downloader.enrich_from_providers",
+                    new=AsyncMock(side_effect=RuntimeError("provider down")),
+                ),
+            ):
+                await cog._enrich_track(track, MagicMock())  # type: ignore[arg-type]
+        finally:
+            await cog.close_metadata_client()
+
+        assert track["title"] == "Test Track"
+
+    @pytest.mark.asyncio
+    async def test_metadata_clients_are_reused_per_cog(self, cog: MusicDownloaderCommand) -> None:
+        try:
+            assert cog.metadata_http is cog.metadata_http
+            assert cog.innertube_client is cog.innertube_client
+            assert cog.itunes_metadata is cog.itunes_metadata
+            assert cog.musixmatch_metadata is cog.musixmatch_metadata
+        finally:
+            await cog.close_metadata_client()
 
 
 def _async_cm(value: object) -> MagicMock:

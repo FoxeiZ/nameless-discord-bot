@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Literal
 
 import aiohttp
 import discord
+import httpx
 from discord import app_commands
 from discord.ext import commands
 from pyrogram import Client
@@ -31,6 +32,15 @@ from nameless.command.music_downloader.helpers import (
 )
 from nameless.command.music_downloader.links import convert, get_resolver
 from nameless.command.music_downloader.lyrics import get_lyrics
+from nameless.command.music_downloader.metadata import (
+    TrackMatcher,
+    apply_enrichment,
+    enrich_from_providers,
+    resolve_album,
+)
+from nameless.command.music_downloader.metadata.innertube import InnerTubeClient
+from nameless.command.music_downloader.metadata.itunes import ITunesMetadata
+from nameless.command.music_downloader.metadata.musixmatch import MusixMatchMetadata
 from nameless.command.music_downloader.tagger import embed_metadata
 from nameless.command.music_downloader.ytdlp.client import YtDlpClient
 from nameless.command.music_downloader.ytdlp.resolve import (
@@ -393,6 +403,11 @@ class MusicDownloaderCommand(commands.Cog):
         self.logger = logging.getLogger("MusicDownloaderCommand")
         self._download_root = Path("Downloads")
         self._session: aiohttp.ClientSession | None = None
+        self._metadata_http: httpx.AsyncClient | None = None
+        self._innertube_client: InnerTubeClient | None = None
+        self._itunes_metadata: ITunesMetadata | None = None
+        self._musixmatch_metadata: MusixMatchMetadata | None = None
+        self._metadata_matcher = TrackMatcher()
 
         self.config: NamelessConfig = bot.config
 
@@ -419,12 +434,44 @@ class MusicDownloaderCommand(commands.Cog):
         if self._tg_client is not None:
             await self._tg_client.stop()
             self.logger.info("Telegram uploader client stopped.")
+        await self.close_metadata_client()
+
+    async def close_metadata_client(self) -> None:
+        if self._metadata_http is not None and not self._metadata_http.is_closed:
+            await self._metadata_http.aclose()
 
     @property
     def session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
             self._session = aiohttp.ClientSession()
         return self._session
+
+    @property
+    def metadata_http(self) -> httpx.AsyncClient:
+        if self._metadata_http is None or self._metadata_http.is_closed:
+            self._metadata_http = httpx.AsyncClient(http2=True)
+            self._innertube_client = None
+            self._itunes_metadata = None
+            self._musixmatch_metadata = None
+        return self._metadata_http
+
+    @property
+    def innertube_client(self) -> InnerTubeClient:
+        if self._innertube_client is None:
+            self._innertube_client = InnerTubeClient(self.metadata_http)
+        return self._innertube_client
+
+    @property
+    def itunes_metadata(self) -> ITunesMetadata:
+        if self._itunes_metadata is None:
+            self._itunes_metadata = ITunesMetadata(self.metadata_http)
+        return self._itunes_metadata
+
+    @property
+    def musixmatch_metadata(self) -> MusixMatchMetadata:
+        if self._musixmatch_metadata is None:
+            self._musixmatch_metadata = MusixMatchMetadata(self.metadata_http)
+        return self._musixmatch_metadata
 
     def _get_output_dir(self, ctx: commands.Context[Nameless]) -> Path:
         return self._download_root / str(ctx.author.id)
@@ -555,15 +602,36 @@ class MusicDownloaderCommand(commands.Cog):
             await controller.set_failed("Failed to resolve the provided URL.")
             raise DownloadCommandError("Failed to resolve the provided URL.") from exc
 
-    async def _resolve_tracks(
-        self,
-        tracks: list[TrackMetadata],
-        controller: DownloadEmbedController,
-    ) -> list[TrackMetadata]:
-        async with controller.status_context() as status:
-            status.resolving_tracks_state = StatusState.STARTED
-            status.resolving_tracks_state = StatusState.COMPLETED
-        return tracks
+    async def _enrich_track(self, track: TrackMetadata, ytdlp_client: YtDlpClient) -> None:
+        metadata_config = self.config.music_downloader.metadata
+        timeout = metadata_config.enrich_timeout
+        if not track.get("id"):
+            return
+
+        try:
+            async with asyncio.timeout(timeout):
+                album_info = await resolve_album(
+                    track["id"],
+                    client=self.innertube_client,
+                    extractor=ytdlp_client,
+                    timeout=timeout,
+                )
+                if album_info is not None:
+                    apply_enrichment(track, album_info)
+
+                provider_info = await enrich_from_providers(
+                    track,
+                    enabled=metadata_config.enrich_metadata,
+                    providers=[self.itunes_metadata, self.musixmatch_metadata],
+                    matcher=self._metadata_matcher,
+                    timeout=timeout,
+                )
+                if provider_info is not None:
+                    apply_enrichment(track, provider_info)
+        except TimeoutError:
+            self.logger.debug("Metadata enrichment timed out for '%s'", track["title"])
+        except Exception as exc:
+            self.logger.debug("Metadata enrichment failed for '%s': %s", track["title"], exc)
 
     async def _select_tracks(
         self,
@@ -625,6 +693,8 @@ class MusicDownloaderCommand(commands.Cog):
                 downloaded_path = await ytdlp_client.download(url, output_dir, on_progress=_on_progress)
 
                 await validate_file_size(downloaded_path, self.config.music_downloader.limits.max_file_size_mb)
+
+                await self._enrich_track(track, ytdlp_client)
 
                 if fetch_lyrics:
                     await self._attach_lyrics(track)
@@ -714,7 +784,6 @@ class MusicDownloaderCommand(commands.Cog):
             await controller.set_failed("No tracks found for the provided URL.")
             return
 
-        tracks = await self._resolve_tracks(tracks, controller)
         selected_tracks = await self._select_tracks(ctx, tracks)
 
         if not selected_tracks:
@@ -775,7 +844,9 @@ async def setup(bot: Nameless) -> None:
 
 async def teardown(bot: Nameless) -> None:
     cog = bot.get_cog("MusicDownloaderCommand")
-    if cog and hasattr(cog, "_session") and cog._session:  # type: ignore
-        await cog._session.close()  # type: ignore
+    if isinstance(cog, MusicDownloaderCommand):
+        if cog._session:
+            await cog._session.close()
+        await cog.close_metadata_client()
     await bot.remove_cog(MusicDownloaderCommand.__cog_name__)
     logging.warning("%s removed!", __name__)
