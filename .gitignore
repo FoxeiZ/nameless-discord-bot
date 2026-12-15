@@ -15,6 +15,10 @@ nameless.cache
 **/bin/*
 !application.example.yml
 
+# Kotlin / Gradle plugin build artifacts
+**/.gradle/
+plugins/**/build/
+
 .cache/
 .pytest_cache/
 

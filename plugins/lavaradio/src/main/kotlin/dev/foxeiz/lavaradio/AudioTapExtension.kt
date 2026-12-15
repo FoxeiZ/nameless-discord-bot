@@ -1,0 +1,68 @@
+package dev.foxeiz.lavaradio
+
+import com.sedmelluq.discord.lavaplayer.filter.FloatPcmAudioFilter
+import com.sedmelluq.discord.lavaplayer.format.AudioDataFormat
+import dev.arbjerg.lavalink.api.AudioFilterExtension
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import org.slf4j.LoggerFactory
+import org.springframework.stereotype.Service
+
+@Service
+class AudioTapExtension(
+    private val config: RadioConfig,
+    private val relaySink: RelaySink,
+) : AudioFilterExtension {
+    private val log = LoggerFactory.getLogger(AudioTapExtension::class.java)
+
+    override val name: String = "lavaradio"
+
+    override fun isEnabled(data: JsonElement): Boolean =
+        config.enabled && parseEnabledGuildId(data) != null
+
+    override fun build(
+        data: JsonElement,
+        format: AudioDataFormat?,
+        output: FloatPcmAudioFilter?,
+    ): FloatPcmAudioFilter? {
+        if (output == null || !config.enabled) {
+            return output
+        }
+
+        val guildId = parseEnabledGuildId(data) ?: return output
+        if (format == null || format.sampleRate != OpusFrameEncoder.SAMPLE_RATE) {
+            log.warn(
+                "Unsupported audio format for lavaradio on guild {}: sampleRate={}",
+                guildId,
+                format?.sampleRate,
+            )
+            return output
+        }
+
+        return runCatching {
+            val opusCodec = LavaplayerOpusCodec(config.resolvedOpusQuality())
+            val encoder = OpusFrameEncoder(format.channelCount, opusCodec) { opusBytes ->
+                relaySink.sendOpus(guildId, opusBytes)
+            }
+            AudioTapFilter(guildId, output, encoder, relaySink)
+        }.onFailure { ex ->
+            log.warn("Failed to initialize lavaradio filter for guild {}: {}", guildId, ex.message)
+        }.getOrDefault(output)
+    }
+
+    companion object {
+        fun parseEnabledGuildId(data: JsonElement): Long? {
+            val obj = data as? JsonObject ?: return null
+            val enabled = obj["enabled"]?.jsonPrimitive?.booleanOrNull ?: false
+            if (!enabled) {
+                return null
+            }
+            val rawGuildId = obj["guildId"]?.jsonPrimitive?.contentOrNull ?: return null
+            val parsed = rawGuildId.toLongOrNull() ?: return null
+            return parsed.takeIf { it > 0L }
+        }
+    }
+}
