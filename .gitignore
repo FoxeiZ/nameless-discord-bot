@@ -17,6 +17,7 @@ nameless.cache
 
 # Kotlin / Gradle plugin build artifacts
 **/.gradle/
+**/.kotlin/
 plugins/**/build/
 
 .cache/

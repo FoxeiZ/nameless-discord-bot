@@ -54,7 +54,7 @@ async def test_http_server_auth_health_and_metadata_endpoints() -> None:
             page = await client.get("/r/1001?token=secret-alpha")
             assert page.status == 200
             body = await page.text()
-            assert "LAVARADIO //" in body
+            assert "LavaRadio" in body
             assert "Test Guild" in body
 
             np_resp = await client.get("/r/1001/np", headers={"Authorization": "Bearer secret-alpha"})
