@@ -2,6 +2,11 @@ name: Build and Release LavaRadio Plugin
 
 on:
   push:
+    branches:
+      - "**"
+    paths:
+      - "plugins/lavaradio/**"
+      - ".github/workflows/lavaradio.yml"
     tags:
       - "lavaradio-v*"
   pull_request:
@@ -35,7 +40,12 @@ jobs:
 
       - name: Build plugin jar
         working-directory: plugins/lavaradio
-        run: ./gradlew build
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/lavaradio-v* ]]; then
+            ./gradlew build -PpluginVersion="${GITHUB_REF_NAME#lavaradio-v}"
+          else
+            ./gradlew build
+          fi
 
       - name: Upload plugin jar artifact
         uses: actions/upload-artifact@v4
