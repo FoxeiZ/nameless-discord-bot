@@ -5,12 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="data:," />
     <title>Stations - LavaRadio</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
-      rel="stylesheet"
-    />
     <link rel="stylesheet" href="/static/style.css" />
     <script type="module" src="/static/stations.js"></script>
   </head>
@@ -18,15 +12,19 @@
     <div class="console-container">
       <header class="console-masthead">
         <div class="brand-section">
-          <span class="brand-wordmark">LavaRadio</span>
-          <span class="brand-sep" aria-hidden="true">&middot;</span>
           <span class="brand-guild">Public stations</span>
         </div>
         <div class="masthead-right">
-          <div class="masthead-badges">
-            <span class="status-pill" id="stations-count-badge">0 stations</span>
-            <button class="ctrl-btn" id="refresh-stations-btn" type="button">Refresh</button>
+          <div class="status-inline">
+            <span id="stations-count-badge">0 stations</span>
           </div>
+          <button class="icon-btn icon-btn--sm" id="refresh-stations-btn" type="button" title="Refresh stations" aria-label="Refresh stations">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
+          </button>
+          <button class="icon-btn icon-btn--sm" id="theme-toggle-btn" type="button" title="Switch to light theme" aria-label="Switch to light theme">
+            <svg id="icon-theme-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><line x1="12" y1="2" x2="12" y2="4"></line><line x1="12" y1="20" x2="12" y2="22"></line><line x1="4.93" y1="4.93" x2="6.34" y2="6.34"></line><line x1="17.66" y1="17.66" x2="19.07" y2="19.07"></line><line x1="2" y1="12" x2="4" y2="12"></line><line x1="20" y1="12" x2="22" y2="12"></line><line x1="6.34" y1="17.66" x2="4.93" y2="19.07"></line><line x1="19.07" y1="4.93" x2="17.66" y2="6.34"></line></svg>
+            <svg id="icon-theme-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+          </button>
         </div>
       </header>
 

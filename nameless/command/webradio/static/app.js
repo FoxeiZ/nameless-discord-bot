@@ -1,204 +1,115 @@
-const THEMES = {
-  sky: { color: "#38bdf8", fg: "#09090b" },
-  emerald: { color: "#10b981", fg: "#09090b" },
-  violet: { color: "#8b5cf6", fg: "#ffffff" },
-  amber: { color: "#f59e0b", fg: "#09090b" },
-  coral: { color: "#f43f5e", fg: "#ffffff" },
-  monochrome: { color: "#e4e4e7", fg: "#09090b" },
-};
-
-const STORAGE_KEY = "lavaradio_visualizer_v2";
+import { copyStreamUrl, createSvgIcon, initThemeToggle, setHidden, showToast } from "./common.js";
 
 const body = document.body;
 const guildId = body.dataset.guildId || "";
 const authMode = body.dataset.authMode || "token";
-const params = new URLSearchParams(window.location.search);
-const token = params.get("token") || "";
+const token = new URLSearchParams(window.location.search).get("token") || "";
 const encodedToken = encodeURIComponent(token);
-
-const baseStreamPath = body.dataset.streamPath || `/r/${guildId}/stream`;
-const baseEventsPath = body.dataset.eventsPath || `/r/${guildId}/events`;
-const baseNpPath = body.dataset.npPath || `/r/${guildId}/np`;
-const baseAuthPath = body.dataset.authPath || `/r/${guildId}/auth`;
-const baseControlPath = body.dataset.controlPath || `/r/${guildId}/control`;
 const tokenQuery = authMode !== "public" && encodedToken ? `?token=${encodedToken}` : "";
 
-const streamPath = `${baseStreamPath}${tokenQuery}`;
-const eventsPath = `${baseEventsPath}${tokenQuery}`;
-const npPath = `${baseNpPath}${tokenQuery}`;
-const authPath = `${baseAuthPath}${tokenQuery}`;
-const controlPath = `${baseControlPath}${tokenQuery}`;
+const streamPath = `${body.dataset.streamPath || `/r/${guildId}/stream`}${tokenQuery}`;
+const eventsPath = `${body.dataset.eventsPath || `/r/${guildId}/events`}${tokenQuery}`;
+const npPath = `${body.dataset.npPath || `/r/${guildId}/np`}${tokenQuery}`;
+const authPath = `${body.dataset.authPath || `/r/${guildId}/auth`}${tokenQuery}`;
+const controlPath = `${body.dataset.controlPath || `/r/${guildId}/control`}${tokenQuery}`;
 
-const audioEl = document.getElementById("audio-stream-player");
-const listenBtn = document.getElementById("listen-btn");
-const copyStreamBtn = document.getElementById("copy-stream-btn");
-const copyStreamLabel = document.getElementById("copy-stream-label");
-const authPanel = document.getElementById("auth-panel");
-const authLoginBtn = document.getElementById("auth-login-btn");
-const authUserChip = document.getElementById("auth-user-chip");
-const authAvatar = document.getElementById("auth-avatar");
-const authUsername = document.getElementById("auth-username");
-const authPermPill = document.getElementById("auth-perm-pill");
-const authLogoutBtn = document.getElementById("auth-logout-btn");
-const serverControlsBar = document.getElementById("server-controls-bar");
-const srvPauseBtn = document.getElementById("srv-pause-btn");
-const srvSkipBtn = document.getElementById("srv-skip-btn");
-const srvShuffleBtn = document.getElementById("srv-shuffle-btn");
-const srvLoopBtn = document.getElementById("srv-loop-btn");
-const srvAutoplayBtn = document.getElementById("srv-autoplay-btn");
-const queueAddForm = document.getElementById("queue-add-form");
-const queueAddInput = document.getElementById("queue-add-input");
-const queueAddNextCheckbox = document.getElementById("queue-add-next-checkbox");
-const queueAddBtn = document.getElementById("queue-add-btn");
-const tracklistActionsTh = document.getElementById("tracklist-actions-th");
-const muteBtn = document.getElementById("mute-btn");
-const iconVolumeOn = document.getElementById("icon-volume-on");
-const iconVolumeMuted = document.getElementById("icon-volume-muted");
-const volumeSlider = document.getElementById("volume-slider");
-const sseIndicator = document.getElementById("sse-indicator");
-const sseStatusText = document.getElementById("sse-status-text");
-const guildNameLabel = document.getElementById("guild-name-label");
-const listenerBadge = document.getElementById("listener-badge");
-const sbBadge = document.getElementById("sb-badge");
-const sbCountEl = document.getElementById("sb-count");
-const playbackBadge = document.getElementById("playback-badge");
-const trackArtwork = document.getElementById("track-artwork");
-const artworkFallback = document.getElementById("artwork-fallback");
-const trackSource = document.getElementById("track-source");
-const trackTitle = document.getElementById("track-title");
-const trackAuthor = document.getElementById("track-author");
-const trackChapter = document.getElementById("track-chapter");
-const progressTrackLine = document.getElementById("progress-track-line");
-const progressFill = document.getElementById("progress-fill");
-const progressCurrent = document.getElementById("progress-current");
-const progressTotal = document.getElementById("progress-total");
-const visualizerBand = document.getElementById("visualizer-band");
-const idleOverlay = document.getElementById("waveform-idle-message");
-const waveformIdleText = document.getElementById("waveform-idle-text");
-const toggleWaveformBtn = document.getElementById("toggle-waveform-btn");
-const toggleSettingsBtn = document.getElementById("toggle-settings-btn");
-const closeSettingsBtn = document.getElementById("close-settings-btn");
-const settingsPanel = document.getElementById("settings-panel");
-const modeBtnGroup = document.getElementById("mode-btn-group");
-const themeSwatchGroup = document.getElementById("theme-swatch-group");
-const densitySlider = document.getElementById("density-slider");
-const densityVal = document.getElementById("density-val");
-const gainSlider = document.getElementById("gain-slider");
-const gainVal = document.getElementById("gain-val");
-const queueCountEl = document.getElementById("queue-count");
-const autoqueueCountEl = document.getElementById("autoqueue-count");
-const queueListEl = document.getElementById("queue-list");
-const queueEmptyEl = document.getElementById("queue-empty");
-const tabQueueBtn = document.getElementById("tab-queue-btn");
-const tabAutoqueueBtn = document.getElementById("tab-autoqueue-btn");
-const toastContainer = document.getElementById("toast-container");
-const canvas = document.getElementById("spectrum-canvas");
-const canvasCtx = canvas ? canvas.getContext("2d") : null;
+const el = (id) => document.getElementById(id);
+
+const audioEl = el("audio-stream-player");
+const listenBtn = el("listen-btn");
+const iconListenPlay = el("icon-listen-play");
+const iconListenStop = el("icon-listen-stop");
+const copyStreamBtn = el("copy-stream-btn");
+const iconCopyLink = el("icon-copy-link");
+const iconCopyDone = el("icon-copy-done");
+const authPanel = el("auth-panel");
+const authLoginBtn = el("auth-login-btn");
+const authUserChip = el("auth-user-chip");
+const authAvatar = el("auth-avatar");
+const authUsername = el("auth-username");
+const authPermPill = el("auth-perm-pill");
+const authLogoutBtn = el("auth-logout-btn");
+const serverControlsBar = el("server-controls-bar");
+const srvPauseBtn = el("srv-pause-btn");
+const iconBotPause = el("icon-bot-pause");
+const iconBotResume = el("icon-bot-resume");
+const srvSkipBtn = el("srv-skip-btn");
+const srvShuffleBtn = el("srv-shuffle-btn");
+const srvLoopBtn = el("srv-loop-btn");
+const loopTrackBadge = el("loop-track-badge");
+const srvAutoplayBtn = el("srv-autoplay-btn");
+const queueAddForm = el("queue-add-form");
+const queueAddInput = el("queue-add-input");
+const queueAddNextBtn = el("queue-add-next-btn");
+const queueAddBtn = el("queue-add-btn");
+const tracklistActionsTh = el("tracklist-actions-th");
+const muteBtn = el("mute-btn");
+const iconVolumeOn = el("icon-volume-on");
+const iconVolumeMuted = el("icon-volume-muted");
+const volumeSlider = el("volume-slider");
+const statusDot = el("status-dot");
+const guildNameLabel = el("guild-name-label");
+const listenerBadge = el("listener-badge");
+const sbBadge = el("sb-badge");
+const sbCountEl = el("sb-count");
+const playbackBadge = el("playback-badge");
+const trackArtwork = el("track-artwork");
+const artworkFallback = el("artwork-fallback");
+const trackSource = el("track-source");
+const trackTitle = el("track-title");
+const trackAuthor = el("track-author");
+const trackChapter = el("track-chapter");
+const progressTrackLine = el("progress-track-line");
+const progressFill = el("progress-fill");
+const progressKnob = el("progress-knob");
+const progressCurrent = el("progress-current");
+const progressTotal = el("progress-total");
+const queueCountEl = el("queue-count");
+const autoqueueCountEl = el("autoqueue-count");
+const queueListEl = el("queue-list");
+const queueEmptyEl = el("queue-empty");
+const tabQueueBtn = el("tab-queue-btn");
+const tabAutoqueueBtn = el("tab-autoqueue-btn");
+const toastContainer = el("toast-container");
+
+const SOURCE_LABELS = {
+  youtube: "YouTube",
+  youtubemusic: "YouTube Music",
+  soundcloud: "SoundCloud",
+  spotify: "Spotify",
+  twitch: "Twitch",
+  bandcamp: "Bandcamp",
+  http: "Direct stream",
+};
 
 let activeTab = "queue";
 let isListening = false;
 let latestState = null;
+let sseConnected = false;
 let positionBaseMs = 0;
 let positionAnchorAt = performance.now();
-let showWaveform = true;
-let audioCtx = null;
-let analyser = null;
-let sourceNode = null;
-let vizFrame = null;
+let playNext = false;
 let controlBusy = false;
 let authState = {
   oauth_configured: false,
   authenticated: false,
   user: null,
-  control_mode: "off",
-  dj_role_name: null,
   can_control: false,
   reason: "",
   csrf_token: null,
 };
 
-const visualizerSettings = {
-  mode: "bars",
-  theme: "sky",
-  barCount: 48,
-  multiplier: 1.0,
-};
-
-function loadSettings() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return;
-    const parsed = JSON.parse(raw);
-    if (parsed.mode && ["bars", "waveform", "symmetric", "round_bars"].includes(parsed.mode)) {
-      visualizerSettings.mode = parsed.mode;
-    }
-    if (parsed.theme && THEMES[parsed.theme]) {
-      visualizerSettings.theme = parsed.theme;
-    }
-    if (typeof parsed.barCount === "number") {
-      visualizerSettings.barCount = Math.min(128, Math.max(16, parsed.barCount));
-    }
-    if (typeof parsed.multiplier === "number") {
-      visualizerSettings.multiplier = Math.min(2.5, Math.max(0.4, parsed.multiplier));
-    }
-  } catch {
-    // ignore invalid localStorage data
-  }
-}
-
-function saveSettings() {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(visualizerSettings));
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
 function formatTimeMs(ms) {
   if (!ms || ms <= 0) return "00:00";
   const sec = Math.floor(ms / 1000);
   const hours = Math.floor(sec / 3600);
-  const mins = Math.floor((sec % 3600) / 60);
-  const rem = sec % 60;
-  const mm = String(mins).padStart(2, "0");
-  const ss = String(rem).padStart(2, "0");
+  const mm = String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
+  const ss = String(sec % 60).padStart(2, "0");
   return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
-}
-
-function formatSourceName(raw) {
-  if (!raw || raw === "unknown") return "";
-  const map = {
-    youtube: "YouTube",
-    youtubemusic: "YouTube Music",
-    soundcloud: "SoundCloud",
-    spotify: "Spotify",
-    twitch: "Twitch",
-    bandcamp: "Bandcamp",
-    http: "Direct stream",
-  };
-  return map[raw.toLowerCase()] || raw;
-}
-
-function showToast(message, variant = "success") {
-  if (!toastContainer) return;
-  const el = document.createElement("div");
-  el.className = variant === "error" ? "toast-item toast-item--error" : "toast-item toast-item--success";
-  el.textContent = message;
-  toastContainer.appendChild(el);
-  setTimeout(() => {
-    el.remove();
-  }, 2600);
 }
 
 function canControlNow() {
   return Boolean(authState.can_control && latestState && latestState.connected);
-}
-
-function formatLoopLabel(mode) {
-  const upper = String(mode || "OFF").toUpperCase();
-  if (upper === "TRACK") return "Loop: Track";
-  if (upper === "QUEUE") return "Loop: Queue";
-  return "Loop: Off";
 }
 
 function nextLoopMode(mode) {
@@ -208,6 +119,32 @@ function nextLoopMode(mode) {
   return "OFF";
 }
 
+function syncStatusDot() {
+  if (!statusDot) return;
+  statusDot.className = "status-dot";
+  if (!sseConnected && latestState === null) {
+    statusDot.classList.add("status-dot--disconnected");
+  } else if (!latestState || !latestState.now_playing) {
+    statusDot.classList.add("status-dot--paused");
+  } else if (latestState.paused && Number(latestState.listener_count || 0) === 0) {
+    statusDot.classList.add("status-dot--standby");
+  } else if (latestState.paused) {
+    statusDot.classList.add("status-dot--paused");
+  } else {
+    statusDot.classList.add("status-dot--live");
+  }
+}
+
+function syncListenUi() {
+  setHidden(iconListenPlay, isListening);
+  setHidden(iconListenStop, !isListening);
+  if (!listenBtn) return;
+  const standby = Boolean(latestState && latestState.now_playing && latestState.paused && Number(latestState.listener_count || 0) === 0);
+  const label = isListening ? "Stop listening" : standby ? "Wake stream" : "Listen live";
+  listenBtn.title = label;
+  listenBtn.setAttribute("aria-label", label);
+}
+
 function renderAuthUi() {
   if (!authPanel || !authLoginBtn || !authUserChip) return;
   if (!authState.oauth_configured) {
@@ -215,17 +152,13 @@ function renderAuthUi() {
     return;
   }
   authPanel.hidden = false;
-  const nextTarget = `${window.location.pathname}${window.location.search}`;
-  authLoginBtn.href = `/auth/login?next=${encodeURIComponent(nextTarget)}`;
+  authLoginBtn.href = `/auth/login?next=${encodeURIComponent(`${window.location.pathname}${window.location.search}`)}`;
 
-  if (!authState.authenticated || !authState.user) {
-    authLoginBtn.hidden = false;
-    authUserChip.hidden = true;
-    return;
-  }
+  const signedIn = Boolean(authState.authenticated && authState.user);
+  authLoginBtn.hidden = signedIn;
+  authUserChip.hidden = !signedIn;
+  if (!signedIn) return;
 
-  authLoginBtn.hidden = true;
-  authUserChip.hidden = false;
   if (authUsername) {
     authUsername.textContent = authState.user.name || authState.user.username || "Discord";
   }
@@ -239,24 +172,17 @@ function renderAuthUi() {
     }
   }
   if (authPermPill) {
-    authPermPill.classList.toggle("auth-perm-pill--allowed", Boolean(authState.can_control));
-    authPermPill.textContent = authState.can_control ? "Controller" : "Read-only";
+    authPermPill.textContent = authState.can_control ? "DJ" : "Read-only";
     authPermPill.title = authState.reason || "";
   }
 }
 
 function renderControllerUi() {
   const controllable = canControlNow();
-  if (serverControlsBar) {
-    serverControlsBar.hidden = !controllable;
-  }
-  if (queueAddForm) {
-    queueAddForm.hidden = !controllable;
-  }
+  if (serverControlsBar) serverControlsBar.hidden = !controllable;
+  if (queueAddForm) queueAddForm.hidden = !controllable;
   if (!controllable) {
-    if (progressTrackLine) {
-      progressTrackLine.classList.remove("progress-track-line--seekable");
-    }
+    if (progressTrackLine) progressTrackLine.classList.remove("progress-track-line--seekable");
     return;
   }
 
@@ -264,30 +190,35 @@ function renderControllerUi() {
   const hasTrack = Boolean(np);
   const queueCount = latestState && Array.isArray(latestState.queue) ? latestState.queue.length : 0;
   if (srvPauseBtn) {
+    const paused = Boolean(latestState && latestState.paused);
+    const label = paused ? "Resume playback" : "Pause playback";
     srvPauseBtn.disabled = controlBusy || !hasTrack;
-    srvPauseBtn.textContent = latestState && latestState.paused ? "Resume" : "Pause";
+    srvPauseBtn.title = label;
+    srvPauseBtn.setAttribute("aria-label", label);
+    setHidden(iconBotPause, paused);
+    setHidden(iconBotResume, !paused);
   }
-  if (srvSkipBtn) {
-    srvSkipBtn.disabled = controlBusy || !hasTrack;
-  }
-  if (srvShuffleBtn) {
-    srvShuffleBtn.disabled = controlBusy || queueCount < 2;
-  }
+  if (srvSkipBtn) srvSkipBtn.disabled = controlBusy || !hasTrack;
+  if (srvShuffleBtn) srvShuffleBtn.disabled = controlBusy || queueCount < 2;
   if (srvLoopBtn) {
-    const mode = latestState ? latestState.loop_mode : "OFF";
+    const mode = String(latestState ? latestState.loop_mode : "OFF").toUpperCase();
+    const label = mode === "TRACK" ? "Loop: Track" : mode === "QUEUE" ? "Loop: Queue" : "Loop: Off";
     srvLoopBtn.disabled = controlBusy;
-    srvLoopBtn.textContent = formatLoopLabel(mode);
-    srvLoopBtn.classList.toggle("ctrl-btn--active", String(mode).toUpperCase() !== "OFF");
+    srvLoopBtn.title = label;
+    srvLoopBtn.setAttribute("aria-label", label);
+    srvLoopBtn.classList.toggle("icon-btn--active", mode !== "OFF");
+    if (loopTrackBadge) loopTrackBadge.hidden = mode !== "TRACK";
   }
   if (srvAutoplayBtn) {
     const autoplayOn = latestState ? latestState.autoplay !== false : true;
+    const label = autoplayOn ? "Autoplay: On" : "Autoplay: Off";
     srvAutoplayBtn.disabled = controlBusy;
-    srvAutoplayBtn.textContent = autoplayOn ? "Autoplay: On" : "Autoplay: Off";
-    srvAutoplayBtn.classList.toggle("ctrl-btn--active", autoplayOn);
+    srvAutoplayBtn.title = label;
+    srvAutoplayBtn.setAttribute("aria-label", label);
+    srvAutoplayBtn.setAttribute("aria-pressed", String(autoplayOn));
+    srvAutoplayBtn.classList.toggle("icon-btn--active", autoplayOn);
   }
-  if (queueAddBtn) {
-    queueAddBtn.disabled = controlBusy;
-  }
+  if (queueAddBtn) queueAddBtn.disabled = controlBusy;
   if (progressTrackLine) {
     const seekable = Boolean(np && !np.is_stream && Number(np.length_ms || 0) > 0);
     progressTrackLine.classList.toggle("progress-track-line--seekable", seekable);
@@ -298,8 +229,7 @@ async function fetchAuthStatus() {
   try {
     const res = await fetch(authPath, { credentials: "same-origin" });
     if (!res.ok) return;
-    const data = await res.json();
-    authState = data;
+    authState = await res.json();
     renderAuthUi();
     renderControllerUi();
     renderQueue();
@@ -310,7 +240,7 @@ async function fetchAuthStatus() {
 
 async function sendControlAction(payload, successToast = "") {
   if (!authState.can_control || !authState.csrf_token) {
-    showToast("Discord controller access required", "error");
+    showToast(toastContainer, "Discord controller access required", "error");
     return null;
   }
   if (controlBusy) return null;
@@ -328,21 +258,15 @@ async function sendControlAction(payload, successToast = "") {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      showToast(data.error || "Controller request failed", "error");
-      if (res.status === 401 || res.status === 403) {
-        await fetchAuthStatus();
-      }
+      showToast(toastContainer, data.error || "Controller request failed", "error");
+      if (res.status === 401 || res.status === 403) await fetchAuthStatus();
       return null;
     }
-    if (data && data.state) {
-      applyState(data.state);
-    }
-    if (successToast) {
-      showToast(successToast);
-    }
+    if (data && data.state) applyState(data.state);
+    if (successToast) showToast(toastContainer, successToast);
     return data;
   } catch {
-    showToast("Network error contacting server", "error");
+    showToast(toastContainer, "Network error contacting server", "error");
     return null;
   } finally {
     controlBusy = false;
@@ -351,47 +275,14 @@ async function sendControlAction(payload, successToast = "") {
   }
 }
 
-function syncAccentTheme() {
-  const theme = THEMES[visualizerSettings.theme] || THEMES.sky;
-  document.documentElement.style.setProperty("--accent-primary", theme.color);
-  document.documentElement.style.setProperty("--accent-fg", theme.fg);
-  if (themeSwatchGroup) {
-    for (const btn of themeSwatchGroup.querySelectorAll("[data-theme]")) {
-      btn.classList.toggle("settings-swatch--active", btn.dataset.theme === visualizerSettings.theme);
-    }
-  }
-  if (modeBtnGroup) {
-    for (const btn of modeBtnGroup.querySelectorAll("[data-mode]")) {
-      btn.classList.toggle("settings-btn--active", btn.dataset.mode === visualizerSettings.mode);
-    }
-  }
-  if (densitySlider && densityVal) {
-    densitySlider.value = String(visualizerSettings.barCount);
-    densityVal.textContent = String(visualizerSettings.barCount);
-  }
-  if (gainSlider && gainVal) {
-    gainSlider.value = String(visualizerSettings.multiplier.toFixed(1));
-    gainVal.textContent = `${visualizerSettings.multiplier.toFixed(1)}x`;
-  }
-}
-
 function updateVolumeIcons() {
   if (!audioEl || !iconVolumeOn || !iconVolumeMuted || !muteBtn) return;
   const muted = audioEl.muted || audioEl.volume === 0;
-  iconVolumeOn.hidden = muted;
-  iconVolumeMuted.hidden = !muted;
-  muteBtn.setAttribute("aria-label", muted ? "Unmute" : "Mute");
-}
-
-function setSseStatus(status) {
-  if (!sseIndicator || !sseStatusText) return;
-  sseIndicator.classList.remove(
-    "live-indicator--connected",
-    "live-indicator--connecting",
-    "live-indicator--disconnected",
-  );
-  sseIndicator.classList.add(`live-indicator--${status}`);
-  sseStatusText.textContent = status.charAt(0).toUpperCase() + status.slice(1);
+  setHidden(iconVolumeOn, muted);
+  setHidden(iconVolumeMuted, !muted);
+  const label = muted ? "Unmute" : "Mute";
+  muteBtn.title = label;
+  muteBtn.setAttribute("aria-label", label);
 }
 
 function updateArtwork(url, title) {
@@ -403,9 +294,7 @@ function updateArtwork(url, title) {
     artworkFallback.hidden = false;
     return;
   }
-  if (trackArtwork.getAttribute("src") !== url) {
-    trackArtwork.src = url;
-  }
+  if (trackArtwork.getAttribute("src") !== url) trackArtwork.src = url;
   trackArtwork.alt = title ? `${title} cover art` : "Track cover art";
   trackArtwork.hidden = false;
   artworkFallback.hidden = true;
@@ -423,6 +312,7 @@ function updateProgressUi() {
   const np = latestState && latestState.now_playing ? latestState.now_playing : null;
   if (!np) {
     progressFill.style.width = "0%";
+    if (progressKnob) progressKnob.style.left = "0%";
     progressCurrent.textContent = "00:00";
     progressTotal.textContent = "00:00";
     return;
@@ -435,25 +325,38 @@ function updateProgressUi() {
   const totalMs = Number(np.length_ms || 0);
   if (np.is_stream || totalMs <= 0) {
     progressFill.style.width = "100%";
+    if (progressKnob) progressKnob.style.left = "100%";
     progressCurrent.textContent = formatTimeMs(currentMs);
     progressTotal.textContent = "Live";
     return;
   }
 
   const clamped = Math.min(totalMs, Math.max(0, currentMs));
-  const pct = Math.min(100, Math.max(0, (clamped / totalMs) * 100));
-  progressFill.style.width = `${pct.toFixed(2)}%`;
+  const pct = `${Math.min(100, Math.max(0, (clamped / totalMs) * 100)).toFixed(2)}%`;
+  progressFill.style.width = pct;
+  if (progressKnob) progressKnob.style.left = pct;
   progressCurrent.textContent = formatTimeMs(clamped);
   progressTotal.textContent = formatTimeMs(totalMs);
+}
+
+function makeRowIconBtn(title, disabled, paths, onClick) {
+  const btn = document.createElement("button");
+  btn.className = "icon-btn icon-btn--sm";
+  btn.type = "button";
+  btn.title = title;
+  btn.setAttribute("aria-label", title);
+  btn.disabled = disabled;
+  btn.appendChild(createSvgIcon(paths));
+  btn.addEventListener("click", onClick);
+  return btn;
 }
 
 function renderQueue() {
   if (!latestState || !queueListEl || !queueEmptyEl) return;
   const items = activeTab === "autoqueue" ? latestState.auto_queue || [] : latestState.queue || [];
   const showActions = canControlNow() && activeTab === "queue";
-  if (tracklistActionsTh) {
-    tracklistActionsTh.hidden = !showActions;
-  }
+  if (tracklistActionsTh) tracklistActionsTh.hidden = !showActions;
+
   queueListEl.textContent = "";
   queueEmptyEl.hidden = items.length > 0;
   queueEmptyEl.textContent = activeTab === "autoqueue" ? "Autoplay queue is empty" : "Queue is empty";
@@ -479,7 +382,7 @@ function renderQueue() {
     tdTitle.appendChild(link);
 
     const tdArtist = document.createElement("td");
-    tdArtist.className = "tracklist-td";
+    tdArtist.className = "tracklist-td tracklist-td--artist";
     const artistSpan = document.createElement("span");
     artistSpan.className = "tracklist-artist-text";
     artistSpan.textContent = item.author || "Unknown artist";
@@ -497,51 +400,26 @@ function renderQueue() {
       const wrap = document.createElement("div");
       wrap.className = "queue-row-actions";
 
-      const upBtn = document.createElement("button");
-      upBtn.className = "ctrl-btn queue-row-btn";
-      upBtn.type = "button";
-      upBtn.textContent = "Up";
-      upBtn.disabled = controlBusy || index === 0;
-      upBtn.addEventListener("click", () => {
-        sendControlAction({
-          action: "move",
-          from_index: index,
-          to_index: index - 1,
-          expected_identifier: item.identifier || "",
-        });
-      });
-
-      const downBtn = document.createElement("button");
-      downBtn.className = "ctrl-btn queue-row-btn";
-      downBtn.type = "button";
-      downBtn.textContent = "Down";
-      downBtn.disabled = controlBusy || index >= items.length - 1;
-      downBtn.addEventListener("click", () => {
-        sendControlAction({
-          action: "move",
-          from_index: index,
-          to_index: index + 1,
-          expected_identifier: item.identifier || "",
-        });
-      });
-
-      const removeBtn = document.createElement("button");
-      removeBtn.className = "ctrl-btn queue-row-btn";
-      removeBtn.type = "button";
-      removeBtn.textContent = "Remove";
-      removeBtn.disabled = controlBusy;
-      removeBtn.addEventListener("click", async () => {
-        const res = await sendControlAction({
-          action: "remove",
-          index,
-          expected_identifier: item.identifier || "",
-        });
-        if (res && res.removed_title) {
-          showToast(`Removed ${res.removed_title}`);
-        }
-      });
-
-      wrap.append(upBtn, downBtn, removeBtn);
+      wrap.append(
+        makeRowIconBtn("Move up", controlBusy || index === 0, [{ tag: "polyline", attrs: { points: "18 15 12 9 6 15" } }], () =>
+          sendControlAction({ action: "move", from_index: index, to_index: index - 1, expected_identifier: item.identifier || "" }),
+        ),
+        makeRowIconBtn("Move down", controlBusy || index >= items.length - 1, [{ tag: "polyline", attrs: { points: "6 9 12 15 18 9" } }], () =>
+          sendControlAction({ action: "move", from_index: index, to_index: index + 1, expected_identifier: item.identifier || "" }),
+        ),
+        makeRowIconBtn(
+          "Remove track",
+          controlBusy,
+          [
+            { tag: "line", attrs: { x1: "18", y1: "6", x2: "6", y2: "18" } },
+            { tag: "line", attrs: { x1: "6", y1: "6", x2: "18", y2: "18" } },
+          ],
+          async () => {
+            const res = await sendControlAction({ action: "remove", index, expected_identifier: item.identifier || "" });
+            if (res && res.removed_title) showToast(toastContainer, `Removed ${res.removed_title}`);
+          },
+        ),
+      );
       tdActions.appendChild(wrap);
       tr.appendChild(tdActions);
     }
@@ -555,45 +433,31 @@ function applyState(state) {
   positionBaseMs = Math.max(0, Number(state.position_ms || 0));
   positionAnchorAt = performance.now();
 
-  if (guildNameLabel && state.guild_name) {
-    guildNameLabel.textContent = state.guild_name;
-  }
+  if (guildNameLabel && state.guild_name) guildNameLabel.textContent = state.guild_name;
   const count = Number(state.listener_count || 0);
-  if (listenerBadge) {
-    listenerBadge.textContent = `${count} listening`;
-  }
+  if (listenerBadge) listenerBadge.textContent = `${count} listening`;
   if (sbBadge && sbCountEl) {
     const skips = Number(state.sponsorblock_skips || 0);
     sbBadge.hidden = skips <= 0;
     sbCountEl.textContent = String(skips);
   }
+
   const isStandby = Boolean(state.now_playing && state.paused && count === 0);
   if (playbackBadge) {
-    playbackBadge.classList.remove("status-pill--live", "status-pill--standby");
-    if (!state.now_playing) {
-      playbackBadge.textContent = "Idle";
-    } else if (isStandby) {
-      playbackBadge.textContent = "Standby";
-      playbackBadge.classList.add("status-pill--standby");
-    } else if (state.paused) {
-      playbackBadge.textContent = "Paused";
-    } else {
-      playbackBadge.textContent = "Live";
-      playbackBadge.classList.add("status-pill--live");
-    }
+    playbackBadge.textContent = !state.now_playing ? "Idle" : isStandby ? "Standby" : state.paused ? "Paused" : "Live";
   }
-  if (waveformIdleText) {
-    waveformIdleText.textContent = isStandby ? "Standby \u00b7 Press Play to wake" : "Click Play to listen live";
-  }
+  syncStatusDot();
+  syncListenUi();
 
   const np = state.now_playing;
-  const guildLabel = state.guild_name || "LavaRadio";
-  document.title = np ? `${np.title} - ${guildLabel}` : `${guildLabel} - LavaRadio`;
+  const guildLabel = state.guild_name || "Radio";
+  document.title = np ? `${np.title} - ${guildLabel}` : guildLabel;
 
   updateArtwork(np ? np.artwork_url : null, np ? np.title : "");
 
   if (trackSource) {
-    const srcLabel = np ? formatSourceName(np.source_name) : "";
+    const rawSource = np ? np.source_name : "";
+    const srcLabel = !rawSource || rawSource === "unknown" ? "" : SOURCE_LABELS[rawSource.toLowerCase()] || rawSource;
     trackSource.hidden = !srcLabel;
     trackSource.textContent = srcLabel;
   }
@@ -601,162 +465,39 @@ function applyState(state) {
     trackTitle.textContent = np ? np.title : "Waiting for stream...";
     trackTitle.href = np && np.uri ? np.uri : "#";
   }
-  if (trackAuthor) {
-    trackAuthor.textContent = np ? np.author : "Discord Voice Channel";
-  }
+  if (trackAuthor) trackAuthor.textContent = np ? np.author : "Discord Voice Channel";
   if (trackChapter) {
-    if (np && np.chapter_title) {
-      trackChapter.hidden = false;
-      trackChapter.textContent = np.chapter_title;
-    } else {
-      trackChapter.hidden = true;
-    }
+    trackChapter.hidden = !(np && np.chapter_title);
+    if (np && np.chapter_title) trackChapter.textContent = np.chapter_title;
   }
 
-  if (queueCountEl) {
-    queueCountEl.textContent = String((state.queue || []).length);
-  }
-  if (autoqueueCountEl) {
-    autoqueueCountEl.textContent = String((state.auto_queue || []).length);
-  }
+  if (queueCountEl) queueCountEl.textContent = String((state.queue || []).length);
+  if (autoqueueCountEl) autoqueueCountEl.textContent = String((state.auto_queue || []).length);
 
   updateProgressUi();
   renderControllerUi();
   renderQueue();
 }
 
-function resizeCanvas() {
-  if (!canvas || !canvasCtx) return;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const rect = canvas.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return;
-  canvas.width = Math.floor(rect.width * dpr);
-  canvas.height = Math.floor(rect.height * dpr);
-  canvasCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-}
-
-function drawBars(width, height, freqData, accent) {
-  const bars = visualizerSettings.barCount;
-  const step = Math.max(1, Math.floor(freqData.length / bars));
-  const gap = 3;
-  const barWidth = Math.max(2, (width - gap * (bars - 1)) / bars);
-  canvasCtx.fillStyle = accent;
-
-  for (let i = 0; i < bars; i += 1) {
-    const raw = (freqData[i * step] || 0) / 255;
-    const scaled = Math.min(1, raw * visualizerSettings.multiplier);
-    const barH = Math.max(2, scaled * (height - 16));
-    const x = i * (barWidth + gap);
-    if (visualizerSettings.mode === "symmetric") {
-      const mid = height / 2;
-      canvasCtx.fillRect(x, mid - barH / 2, barWidth, barH);
-    } else if (visualizerSettings.mode === "round_bars") {
-      const y = height - barH;
-      const radius = Math.min(barWidth / 2, barH / 2, 4);
-      canvasCtx.beginPath();
-      canvasCtx.roundRect(x, y, barWidth, barH, radius);
-      canvasCtx.fill();
-    } else {
-      canvasCtx.fillRect(x, height - barH, barWidth, barH);
-    }
-  }
-}
-
-function drawWaveform(width, height, timeData, accent) {
-  canvasCtx.strokeStyle = accent;
-  canvasCtx.lineWidth = 2;
-  canvasCtx.beginPath();
-  const sliceWidth = width / timeData.length;
-  for (let i = 0; i < timeData.length; i += 1) {
-    const normalized = (timeData[i] - 128) / 128;
-    const y = height / 2 + normalized * visualizerSettings.multiplier * (height * 0.42);
-    const x = i * sliceWidth;
-    if (i === 0) {
-      canvasCtx.moveTo(x, y);
-    } else {
-      canvasCtx.lineTo(x, y);
-    }
-  }
-  canvasCtx.stroke();
-}
-
-function startVisualizer() {
-  if (!canvas || !canvasCtx || !audioEl) return;
-  resizeCanvas();
-
-  if (!audioCtx && typeof AudioContext !== "undefined") {
-    audioCtx = new AudioContext();
-    analyser = audioCtx.createAnalyser();
-    analyser.fftSize = 1024;
-    analyser.smoothingTimeConstant = 0.8;
-    sourceNode = audioCtx.createMediaElementSource(audioEl);
-    sourceNode.connect(analyser);
-    analyser.connect(audioCtx.destination);
-  }
-  if (audioCtx && audioCtx.state === "suspended") {
-    audioCtx.resume().catch(() => {});
-  }
-  if (!analyser || vizFrame !== null) return;
-
-  const freqData = new Uint8Array(analyser.frequencyBinCount);
-  const timeData = new Uint8Array(analyser.fftSize);
-
-  const draw = () => {
-    if (!isListening) {
-      vizFrame = null;
-      canvasCtx.clearRect(0, 0, canvas.width, canvas.height);
-      return;
-    }
-    const rect = canvas.getBoundingClientRect();
-    const width = rect.width || canvas.width;
-    const height = rect.height || canvas.height;
-    const theme = THEMES[visualizerSettings.theme] || THEMES.sky;
-
-    canvasCtx.clearRect(0, 0, width, height);
-    if (showWaveform) {
-      if (visualizerSettings.mode === "waveform") {
-        analyser.getByteTimeDomainData(timeData);
-        drawWaveform(width, height, timeData, theme.color);
-      } else {
-        analyser.getByteFrequencyData(freqData);
-        drawBars(width, height, freqData, theme.color);
-      }
-    }
-    vizFrame = requestAnimationFrame(draw);
-  };
-  vizFrame = requestAnimationFrame(draw);
-}
-
 function stopListening() {
   isListening = false;
-  if (idleOverlay) {
-    idleOverlay.hidden = false;
-  }
   if (audioEl) {
     audioEl.pause();
     audioEl.removeAttribute("src");
     audioEl.load();
   }
-  if (listenBtn) {
-    listenBtn.textContent = "Play";
-    listenBtn.setAttribute("aria-label", "Play stream");
-  }
+  syncListenUi();
 }
 
 async function toggleListen() {
   if (!audioEl || !listenBtn) return;
   if (!isListening) {
     isListening = true;
-    if (idleOverlay) {
-      idleOverlay.hidden = true;
-    }
     const cacheSep = streamPath.includes("?") ? "&" : "?";
     audioEl.src = `${streamPath}${cacheSep}t=${Date.now()}`;
-    listenBtn.textContent = "Stop";
-    listenBtn.setAttribute("aria-label", "Stop stream");
+    syncListenUi();
     try {
       await audioEl.play();
-      startVisualizer();
     } catch {
       stopListening();
     }
@@ -775,9 +516,7 @@ if (audioEl && volumeSlider) {
   updateVolumeIcons();
   volumeSlider.addEventListener("input", () => {
     audioEl.volume = Number(volumeSlider.value);
-    if (audioEl.volume > 0 && audioEl.muted) {
-      audioEl.muted = false;
-    }
+    if (audioEl.volume > 0 && audioEl.muted) audioEl.muted = false;
     updateVolumeIcons();
   });
 }
@@ -789,9 +528,7 @@ if (muteBtn && audioEl) {
   });
 }
 
-if (listenBtn) {
-  listenBtn.addEventListener("click", toggleListen);
-}
+if (listenBtn) listenBtn.addEventListener("click", toggleListen);
 
 if (authLogoutBtn) {
   authLogoutBtn.addEventListener("click", async () => {
@@ -814,34 +551,18 @@ if (srvPauseBtn) {
     sendControlAction({ action: paused ? "resume" : "pause" });
   });
 }
-
-if (srvSkipBtn) {
-  srvSkipBtn.addEventListener("click", () => {
-    sendControlAction({ action: "skip" }, "Skipped track");
-  });
-}
-
-if (srvShuffleBtn) {
-  srvShuffleBtn.addEventListener("click", () => {
-    sendControlAction({ action: "shuffle" }, "Shuffled queue");
-  });
-}
-
+if (srvSkipBtn) srvSkipBtn.addEventListener("click", () => sendControlAction({ action: "skip" }, "Skipped track"));
+if (srvShuffleBtn) srvShuffleBtn.addEventListener("click", () => sendControlAction({ action: "shuffle" }, "Shuffled queue"));
 if (srvLoopBtn) {
   srvLoopBtn.addEventListener("click", () => {
-    const currentMode = latestState ? latestState.loop_mode : "OFF";
-    const nextMode = nextLoopMode(currentMode);
+    const nextMode = nextLoopMode(latestState ? latestState.loop_mode : "OFF");
     sendControlAction({ action: "loop", mode: nextMode }, `Loop set to ${nextMode.toLowerCase()}`);
   });
 }
-
 if (srvAutoplayBtn) {
   srvAutoplayBtn.addEventListener("click", () => {
     const currentlyOn = latestState ? latestState.autoplay !== false : true;
-    sendControlAction(
-      { action: "autoplay", enabled: !currentlyOn },
-      !currentlyOn ? "Autoplay enabled" : "Autoplay disabled",
-    );
+    sendControlAction({ action: "autoplay", enabled: !currentlyOn }, !currentlyOn ? "Autoplay enabled" : "Autoplay disabled");
   });
 }
 
@@ -854,8 +575,15 @@ if (progressTrackLine) {
     const rect = progressTrackLine.getBoundingClientRect();
     if (rect.width <= 0) return;
     const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-    const positionMs = Math.round(ratio * totalMs);
-    sendControlAction({ action: "seek", position_ms: positionMs });
+    sendControlAction({ action: "seek", position_ms: Math.round(ratio * totalMs) });
+  });
+}
+
+if (queueAddNextBtn) {
+  queueAddNextBtn.addEventListener("click", () => {
+    playNext = !playNext;
+    queueAddNextBtn.classList.toggle("queue-next-toggle--active", playNext);
+    queueAddNextBtn.setAttribute("aria-pressed", String(playNext));
   });
 }
 
@@ -864,140 +592,63 @@ if (queueAddForm && queueAddInput) {
     event.preventDefault();
     const rawUrl = queueAddInput.value.trim();
     if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
-      showToast("Enter an http:// or https:// track or playlist URL", "error");
+      showToast(toastContainer, "Enter an http:// or https:// track or playlist URL", "error");
       return;
     }
-    const playNext = Boolean(queueAddNextCheckbox && queueAddNextCheckbox.checked);
     const result = await sendControlAction({ action: "add", url: rawUrl, play_next: playNext });
     if (result) {
       queueAddInput.value = "";
-      if (queueAddNextCheckbox) queueAddNextCheckbox.checked = false;
+      playNext = false;
+      if (queueAddNextBtn) {
+        queueAddNextBtn.classList.remove("queue-next-toggle--active");
+        queueAddNextBtn.setAttribute("aria-pressed", "false");
+      }
       const count = Number(result.added || 1);
-      const label = count > 1 ? `Added ${count} tracks` : `Added ${result.title || "track"}`;
-      showToast(label);
+      showToast(toastContainer, count > 1 ? `Added ${count} tracks` : `Added ${result.title || "track"}`);
     }
   });
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) {
-    fetchAuthStatus();
-  }
+  if (!document.hidden) fetchAuthStatus();
 });
 
 if (copyStreamBtn) {
-  copyStreamBtn.addEventListener("click", async () => {
-    const fullUrl = `${window.location.origin}${streamPath}`;
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(fullUrl);
-      if (copyStreamLabel) copyStreamLabel.textContent = "Copied";
-      showToast("Copied stream URL");
-      setTimeout(() => {
-        if (copyStreamLabel) copyStreamLabel.textContent = "Copy stream URL";
-      }, 1500);
-    }
-  });
-}
-
-if (toggleWaveformBtn && visualizerBand) {
-  toggleWaveformBtn.addEventListener("click", () => {
-    showWaveform = !showWaveform;
-    visualizerBand.classList.toggle("visualizer-band--collapsed", !showWaveform);
-    toggleWaveformBtn.classList.toggle("ctrl-btn--active", showWaveform);
-    toggleWaveformBtn.setAttribute("aria-pressed", String(showWaveform));
-    if (showWaveform) {
-      resizeCanvas();
-    }
-  });
-}
-
-function setSettingsOpen(open) {
-  if (!settingsPanel || !toggleSettingsBtn) return;
-  settingsPanel.hidden = !open;
-  toggleSettingsBtn.classList.toggle("ctrl-btn--active", open);
-  toggleSettingsBtn.setAttribute("aria-expanded", String(open));
-}
-
-if (toggleSettingsBtn) {
-  toggleSettingsBtn.addEventListener("click", () => {
-    setSettingsOpen(Boolean(settingsPanel && settingsPanel.hidden));
-  });
-}
-
-if (closeSettingsBtn) {
-  closeSettingsBtn.addEventListener("click", () => setSettingsOpen(false));
-}
-
-if (modeBtnGroup) {
-  modeBtnGroup.addEventListener("click", (event) => {
-    const btn = event.target.closest("[data-mode]");
-    if (!btn) return;
-    visualizerSettings.mode = btn.dataset.mode;
-    saveSettings();
-    syncAccentTheme();
-  });
-}
-
-if (themeSwatchGroup) {
-  themeSwatchGroup.addEventListener("click", (event) => {
-    const btn = event.target.closest("[data-theme]");
-    if (!btn) return;
-    visualizerSettings.theme = btn.dataset.theme;
-    saveSettings();
-    syncAccentTheme();
-  });
-}
-
-if (densitySlider) {
-  densitySlider.addEventListener("input", () => {
-    visualizerSettings.barCount = Number(densitySlider.value);
-    saveSettings();
-    syncAccentTheme();
-  });
-}
-
-if (gainSlider) {
-  gainSlider.addEventListener("input", () => {
-    visualizerSettings.multiplier = Number(gainSlider.value);
-    saveSettings();
-    syncAccentTheme();
-  });
+  copyStreamBtn.addEventListener("click", () =>
+    copyStreamUrl(copyStreamBtn, iconCopyLink, iconCopyDone, `${window.location.origin}${streamPath}`, toastContainer),
+  );
 }
 
 if (tabQueueBtn && tabAutoqueueBtn) {
-  tabQueueBtn.addEventListener("click", () => {
-    activeTab = "queue";
-    tabQueueBtn.classList.add("tab-link--active");
-    tabAutoqueueBtn.classList.remove("tab-link--active");
+  const switchTab = (tab) => {
+    activeTab = tab;
+    tabQueueBtn.classList.toggle("tab-link--active", tab === "queue");
+    tabAutoqueueBtn.classList.toggle("tab-link--active", tab === "autoqueue");
     renderQueue();
-  });
-  tabAutoqueueBtn.addEventListener("click", () => {
-    activeTab = "autoqueue";
-    tabAutoqueueBtn.classList.add("tab-link--active");
-    tabQueueBtn.classList.remove("tab-link--active");
-    renderQueue();
-  });
+  };
+  tabQueueBtn.addEventListener("click", () => switchTab("queue"));
+  tabAutoqueueBtn.addEventListener("click", () => switchTab("autoqueue"));
 }
 
-window.addEventListener("resize", resizeCanvas);
-
 function connectSse() {
-  setSseStatus("connecting");
+  sseConnected = false;
+  syncStatusDot();
   const source = new EventSource(eventsPath);
   const handleUpdate = (event) => {
     try {
-      const parsed = JSON.parse(event.data);
-      applyState(parsed);
+      applyState(JSON.parse(event.data));
     } catch {
       // ignore malformed payloads
     }
   };
-  source.onopen = () => setSseStatus("connected");
+  source.onopen = () => {
+    sseConnected = true;
+    syncStatusDot();
+  };
   source.onerror = () => {
-    setSseStatus("disconnected");
-    if (source.readyState === EventSource.CLOSED) {
-      stopListening();
-    }
+    sseConnected = false;
+    syncStatusDot();
+    if (source.readyState === EventSource.CLOSED) stopListening();
   };
   for (const name of ["state", "nowplaying", "queue", "chapter"]) {
     source.addEventListener(name, handleUpdate);
@@ -1005,17 +656,14 @@ function connectSse() {
   source.addEventListener("listeners", (event) => {
     try {
       const parsed = JSON.parse(event.data);
-      if (latestState) {
-        applyState({ ...latestState, listener_count: parsed.listener_count });
-      }
+      if (latestState) applyState({ ...latestState, listener_count: parsed.listener_count });
     } catch {
       // ignore malformed payloads
     }
   });
 }
 
-loadSettings();
-syncAccentTheme();
+initThemeToggle(el("theme-toggle-btn"), el("icon-theme-sun"), el("icon-theme-moon"));
 setInterval(updateProgressUi, 500);
 fetchAuthStatus();
 

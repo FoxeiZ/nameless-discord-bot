@@ -5,12 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="data:," />
     <title>__GUILD_NAME__ - LavaRadio</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
-      rel="stylesheet"
-    />
     <link rel="stylesheet" href="/static/style.css" />
     <script type="module" src="/static/app.js"></script>
   </head>
@@ -27,108 +21,53 @@
     <div class="console-container">
       <header class="console-masthead">
         <div class="brand-section">
-          <span class="brand-wordmark">LavaRadio</span>
-          <span class="brand-sep" aria-hidden="true">&middot;</span>
           <span class="brand-guild" id="guild-name-label">__GUILD_NAME__</span>
           <a class="brand-nav-link" id="directory-link" href="/stations"__DIRECTORY_HIDDEN__>Stations</a>
         </div>
         <div class="masthead-right">
-          <div class="volume-control">
-            <button class="volume-btn" id="mute-btn" type="button" aria-label="Mute">
-              <svg
-                id="icon-volume-on"
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-              </svg>
-              <svg
-                id="icon-volume-muted"
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                hidden
-              >
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                <line x1="23" y1="9" x2="17" y2="15" />
-                <line x1="17" y1="9" x2="23" y2="15" />
-              </svg>
-            </button>
-            <input
-              id="volume-slider"
-              class="volume-range"
-              type="range"
-              min="0"
-              max="1"
-              step="0.01"
-              value="0.8"
-              aria-label="Volume control"
-            />
-          </div>
-          <div class="live-indicator live-indicator--connecting" id="sse-indicator" role="status" aria-live="polite">
-            <span class="live-dot"></span>
-            <span id="sse-status-text">Connecting</span>
-          </div>
-          <div class="masthead-badges">
-            <span class="status-pill" id="listener-badge">0 listening</span>
-            <span class="status-pill" id="sb-badge" hidden>
-              <span class="status-pill-accent" id="sb-count">0</span>
-              <span>skipped</span>
+          <div class="status-inline" role="status" aria-live="polite">
+            <span class="status-dot" id="status-dot"></span>
+            <span class="status-state" id="playback-badge">Idle</span>
+            <span class="meta-sep" aria-hidden="true">&middot;</span>
+            <span id="listener-badge">0 listening</span>
+            <span id="sb-badge" hidden>
+              <span class="meta-sep" aria-hidden="true">&middot;</span>
+              <span id="sb-count">0</span> skipped
             </span>
-            <span class="status-pill" id="playback-badge">Idle</span>
           </div>
+
           <div class="auth-panel" id="auth-panel" hidden>
-            <a class="ctrl-btn auth-login-btn" id="auth-login-btn" href="#" hidden>Sign in</a>
+            <a class="icon-text-btn" id="auth-login-btn" href="#" hidden>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path><polyline points="10 17 15 12 10 7"></polyline><line x1="15" y1="12" x2="3" y2="12"></line></svg>
+              <span>Sign in</span>
+            </a>
             <div class="auth-user-chip" id="auth-user-chip" hidden>
               <img class="auth-avatar" id="auth-avatar" alt="" hidden />
               <span class="auth-username" id="auth-username"></span>
-              <span class="status-pill auth-perm-pill" id="auth-perm-pill">Read-only</span>
-              <button class="ctrl-btn auth-logout-btn" id="auth-logout-btn" type="button">Sign out</button>
+              <span class="auth-perm" id="auth-perm-pill">Read-only</span>
+              <button class="icon-btn icon-btn--sm" id="auth-logout-btn" type="button" title="Sign out" aria-label="Sign out">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
+              </button>
             </div>
           </div>
+
+          <button class="icon-btn icon-btn--sm" id="theme-toggle-btn" type="button" title="Switch to light theme" aria-label="Switch to light theme">
+            <svg id="icon-theme-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><line x1="12" y1="2" x2="12" y2="4"></line><line x1="12" y1="20" x2="12" y2="22"></line><line x1="4.93" y1="4.93" x2="6.34" y2="6.34"></line><line x1="17.66" y1="17.66" x2="19.07" y2="19.07"></line><line x1="2" y1="12" x2="4" y2="12"></line><line x1="20" y1="12" x2="22" y2="12"></line><line x1="6.34" y1="17.66" x2="4.93" y2="19.07"></line><line x1="19.07" y1="4.93" x2="17.66" y2="6.34"></line></svg>
+            <svg id="icon-theme-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+          </button>
         </div>
       </header>
 
       <section class="nowplaying-section" aria-label="Current track">
-        <div class="artwork-frame" id="artwork-frame">
+        <div class="artwork-frame">
           <img class="artwork-img" id="track-artwork" alt="" hidden />
           <div class="artwork-fallback" id="artwork-fallback" aria-hidden="true">
-            <svg
-              width="28"
-              height="28"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.75"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path d="M9 18V5l12-2v13"></path>
-              <circle cx="6" cy="18" r="3"></circle>
-              <circle cx="18" cy="16" r="3"></circle>
-            </svg>
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>
           </div>
         </div>
         <div class="nowplaying-info">
-          <div class="nowplaying-eyebrow">
-            <span class="nowplaying-label">Now playing</span>
-            <span class="nowplaying-source" id="track-source" hidden></span>
-          </div>
-          <a class="nowplaying-title" id="track-title" href="#" target="_blank" rel="noopener noreferrer">
-            Waiting for stream...
-          </a>
+          <span class="nowplaying-source" id="track-source" hidden></span>
+          <a class="nowplaying-title" id="track-title" href="#" target="_blank" rel="noopener noreferrer">Waiting for stream...</a>
           <div class="nowplaying-subtitle">
             <span class="nowplaying-artist" id="track-author">Discord Voice Channel</span>
             <span class="nowplaying-chapter" id="track-chapter" hidden></span>
@@ -136,226 +75,81 @@
         </div>
       </section>
 
-      <div class="visualizer-band" id="visualizer-band">
-        <canvas id="spectrum-canvas" class="waveform-canvas" aria-label="Audio frequency visualizer"></canvas>
-        <div class="waveform-idle-message" id="waveform-idle-message">
-          <span id="waveform-idle-text">Click Play to listen live</span>
+      <section class="player-controls-block">
+        <div class="progress-rule">
+          <div class="progress-track-line" id="progress-track-line">
+            <div class="progress-fill-line" id="progress-fill" style="width: 0%"></div>
+            <div class="progress-knob" id="progress-knob" style="left: 0%"></div>
+          </div>
+          <div class="progress-timestamps">
+            <span id="progress-current">00:00</span>
+            <span id="progress-total">00:00</span>
+          </div>
         </div>
-      </div>
 
-      <div class="progress-rule">
-        <div class="progress-track-line" id="progress-track-line">
-          <div class="progress-fill-line" id="progress-fill" style="width: 0%"></div>
-        </div>
-        <div class="progress-timestamps">
-          <span id="progress-current">00:00</span>
-          <span id="progress-total">00:00</span>
-        </div>
-      </div>
+        <div class="transport-bar">
+          <div class="transport-local">
+            <button class="play-fab" id="listen-btn" type="button" title="Listen live" aria-label="Listen live">
+              <svg id="icon-listen-play" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"></polygon></svg>
+              <svg id="icon-listen-stop" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden><rect x="5" y="5" width="14" height="14" rx="1.5"></rect></svg>
+            </button>
+            <div class="volume-control">
+              <button class="icon-btn icon-btn--sm" id="mute-btn" type="button" title="Mute" aria-label="Mute">
+                <svg id="icon-volume-on" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
+                <svg id="icon-volume-muted" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>
+              </button>
+              <input id="volume-slider" class="volume-range" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="Volume control" />
+            </div>
+          </div>
 
-      <div class="editorial-controls-bar">
-        <div class="control-group-left">
-          <button class="ctrl-btn ctrl-btn--play" id="listen-btn" type="button" aria-label="Play stream">Play</button>
-          <button class="ctrl-btn ctrl-btn--ghost" id="copy-stream-btn" type="button">
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
-              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
-            </svg>
-            <span id="copy-stream-label">Copy stream URL</span>
-          </button>
-        </div>
-        <div class="control-group-right">
-          <button
-            class="ctrl-btn ctrl-btn--active"
-            id="toggle-waveform-btn"
-            type="button"
-            aria-pressed="true"
-            aria-label="Toggle audio visualizer"
-          >
-            Visualizer
-          </button>
-          <button
-            class="ctrl-btn"
-            id="toggle-settings-btn"
-            type="button"
-            aria-expanded="false"
-            aria-label="Toggle visualizer settings"
-          >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <line x1="4" y1="21" x2="4" y2="14"></line>
-              <line x1="4" y1="10" x2="4" y2="3"></line>
-              <line x1="12" y1="21" x2="12" y2="12"></line>
-              <line x1="12" y1="8" x2="12" y2="3"></line>
-              <line x1="20" y1="21" x2="20" y2="16"></line>
-              <line x1="20" y1="12" x2="20" y2="3"></line>
-              <line x1="1" y1="14" x2="7" y2="14"></line>
-              <line x1="9" y1="8" x2="15" y2="8"></line>
-              <line x1="17" y1="16" x2="23" y2="16"></line>
-            </svg>
-            <span>Settings</span>
-          </button>
-        </div>
-      </div>
+          <div class="transport-bot" id="server-controls-bar" aria-label="Server playback controls" hidden>
+            <button class="icon-btn" id="srv-shuffle-btn" type="button" title="Shuffle queue" aria-label="Shuffle queue">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"></polyline><line x1="4" y1="20" x2="21" y2="3"></line><polyline points="21 16 21 21 16 21"></polyline><line x1="15" y1="15" x2="21" y2="21"></line><line x1="4" y1="4" x2="9" y2="9"></line></svg>
+            </button>
+            <button class="icon-btn icon-btn--emphasis" id="srv-pause-btn" type="button" title="Pause bot playback" aria-label="Pause bot playback">
+              <svg id="icon-bot-pause" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"></rect><rect x="14" y="4" width="4" height="16" rx="1"></rect></svg>
+              <svg id="icon-bot-resume" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+            </button>
+            <button class="icon-btn" id="srv-skip-btn" type="button" title="Skip track" aria-label="Skip track">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19"></line></svg>
+            </button>
+            <button class="icon-btn" id="srv-loop-btn" type="button" title="Loop: Off" aria-label="Loop mode: Off">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>
+              <span class="loop-badge" id="loop-track-badge" hidden>1</span>
+            </button>
+            <button class="icon-btn icon-btn--active" id="srv-autoplay-btn" type="button" title="Autoplay: On" aria-label="Toggle autoplay" aria-pressed="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.178 8c5.096 0 5.096 8 0 8-5.095 0-7.133-8-12.739-8-4.585 0-4.585 8 0 8 5.606 0 7.644-8 12.74-8z"></path></svg>
+            </button>
+          </div>
 
-      <section class="server-controls-bar" id="server-controls-bar" aria-label="Server playback controls" hidden>
-        <span class="server-controls-label">Bot playback</span>
-        <div class="server-controls-actions">
-          <button class="ctrl-btn" id="srv-pause-btn" type="button">Pause</button>
-          <button class="ctrl-btn" id="srv-skip-btn" type="button">Skip</button>
-          <button class="ctrl-btn" id="srv-shuffle-btn" type="button">Shuffle</button>
-          <button class="ctrl-btn" id="srv-loop-btn" type="button">Loop: Off</button>
-          <button class="ctrl-btn" id="srv-autoplay-btn" type="button">Autoplay: On</button>
+          <div class="transport-utils">
+            <button class="icon-btn" id="copy-stream-btn" type="button" title="Copy stream URL" aria-label="Copy stream URL">
+              <svg id="icon-copy-link" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
+              <svg id="icon-copy-done" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><polyline points="20 6 9 17 4 12"></polyline></svg>
+            </button>
+          </div>
         </div>
       </section>
-
-      <div class="settings-panel" id="settings-panel" hidden>
-        <div class="settings-header">
-          <span class="settings-title">Visualizer settings</span>
-          <button class="ctrl-btn settings-close-btn" id="close-settings-btn" type="button">Done</button>
-        </div>
-        <div class="settings-grid">
-          <div class="settings-cell">
-            <div class="settings-label-row">
-              <span>Style</span>
-            </div>
-            <div class="settings-btn-group" id="mode-btn-group">
-              <button class="settings-btn settings-btn--active" type="button" data-mode="bars">Bars</button>
-              <button class="settings-btn" type="button" data-mode="waveform">Waveform</button>
-              <button class="settings-btn" type="button" data-mode="symmetric">Symmetric</button>
-              <button class="settings-btn" type="button" data-mode="round_bars">Pill bars</button>
-            </div>
-          </div>
-          <div class="settings-cell">
-            <div class="settings-label-row">
-              <span>Accent</span>
-            </div>
-            <div class="settings-swatches" id="theme-swatch-group">
-              <button
-                class="settings-swatch settings-swatch--active"
-                type="button"
-                data-theme="sky"
-                aria-label="Sky blue accent"
-                style="background-color: #38bdf8"
-              ></button>
-              <button
-                class="settings-swatch"
-                type="button"
-                data-theme="emerald"
-                aria-label="Emerald accent"
-                style="background-color: #10b981"
-              ></button>
-              <button
-                class="settings-swatch"
-                type="button"
-                data-theme="violet"
-                aria-label="Violet accent"
-                style="background-color: #8b5cf6"
-              ></button>
-              <button
-                class="settings-swatch"
-                type="button"
-                data-theme="amber"
-                aria-label="Amber accent"
-                style="background-color: #f59e0b"
-              ></button>
-              <button
-                class="settings-swatch"
-                type="button"
-                data-theme="coral"
-                aria-label="Coral accent"
-                style="background-color: #f43f5e"
-              ></button>
-              <button
-                class="settings-swatch"
-                type="button"
-                data-theme="monochrome"
-                aria-label="Monochrome accent"
-                style="background-color: #e4e4e7"
-              ></button>
-            </div>
-          </div>
-          <div class="settings-cell">
-            <div class="settings-label-row">
-              <span>Bar density</span>
-              <span class="settings-val" id="density-val">48</span>
-            </div>
-            <input
-              id="density-slider"
-              class="settings-slider"
-              type="range"
-              min="16"
-              max="128"
-              step="4"
-              value="48"
-              aria-label="Bar density"
-            />
-          </div>
-          <div class="settings-cell">
-            <div class="settings-label-row">
-              <span>Gain</span>
-              <span class="settings-val" id="gain-val">1.0x</span>
-            </div>
-            <input
-              id="gain-slider"
-              class="settings-slider"
-              type="range"
-              min="0.4"
-              max="2.5"
-              step="0.1"
-              value="1.0"
-              aria-label="Gain multiplier"
-            />
-          </div>
-        </div>
-      </div>
 
       <section class="tracklist-section" aria-label="Upcoming tracks">
         <div class="tracklist-nav">
           <div class="tracklist-tabs">
-            <button class="tab-link tab-link--active" id="tab-queue-btn" type="button">
-              Up next (<span id="queue-count">0</span>)
-            </button>
-            <button class="tab-link" id="tab-autoqueue-btn" type="button">
-              Autoplay (<span id="autoqueue-count">0</span>)
-            </button>
+            <button class="tab-link tab-link--active" id="tab-queue-btn" type="button">Up next (<span id="queue-count">0</span>)</button>
+            <button class="tab-link" id="tab-autoqueue-btn" type="button">Autoplay (<span id="autoqueue-count">0</span>)</button>
           </div>
-          <span class="tracklist-hint">Ogg Opus 48 kHz</span>
         </div>
 
         <form class="queue-add-form" id="queue-add-form" hidden>
-          <input
-            class="queue-add-input"
-            id="queue-add-input"
-            type="url"
-            placeholder="Paste track or playlist link (https://...)"
-            aria-label="Track or playlist link"
-            required
-          />
-          <label class="queue-add-next">
-            <input type="checkbox" id="queue-add-next-checkbox" />
-            <span>Play next</span>
-          </label>
-          <button class="ctrl-btn ctrl-btn--active" id="queue-add-btn" type="submit">Add link</button>
+          <div class="queue-input-wrap">
+            <input class="queue-add-input" id="queue-add-input" type="url" placeholder="Paste track or playlist link..." aria-label="Track or playlist link" required />
+            <button class="queue-next-toggle" id="queue-add-next-btn" type="button" title="Insert at top of queue" aria-pressed="false">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 14 4 9 9 4"></polyline><path d="M20 20v-7a4 4 0 0 0-4-4H4"></path></svg>
+              <span>Next</span>
+            </button>
+          </div>
+          <button class="icon-btn icon-btn--surface" id="queue-add-btn" type="submit" title="Add to queue" aria-label="Add to queue">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+          </button>
         </form>
 
         <table class="tracklist-table" id="tracklist-table">
@@ -363,16 +157,14 @@
             <tr class="tracklist-header-row">
               <th class="tracklist-th tracklist-th--num">#</th>
               <th class="tracklist-th">Title</th>
-              <th class="tracklist-th">Artist</th>
-              <th class="tracklist-th tracklist-th--duration">Duration</th>
-              <th class="tracklist-th tracklist-th--actions" id="tracklist-actions-th" hidden>Actions</th>
+              <th class="tracklist-th tracklist-th--artist">Artist</th>
+              <th class="tracklist-th tracklist-th--duration">Length</th>
+              <th class="tracklist-th tracklist-th--actions" id="tracklist-actions-th" hidden><span class="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody id="queue-list"></tbody>
         </table>
-        <div class="tracklist-empty" id="queue-empty">
-          <span>Queue is empty</span>
-        </div>
+        <div class="tracklist-empty" id="queue-empty"><span>Queue is empty</span></div>
       </section>
     </div>
 

@@ -1,31 +1,29 @@
+import { copyStreamUrl, createSvgIcon, initThemeToggle, setHidden } from "./common.js";
+
 const stationsGrid = document.getElementById("stations-grid");
 const stationsEmpty = document.getElementById("stations-empty");
 const countBadge = document.getElementById("stations-count-badge");
 const refreshBtn = document.getElementById("refresh-stations-btn");
 const toastContainer = document.getElementById("toast-container");
 
-function showToast(message) {
-  if (!toastContainer) return;
-  const el = document.createElement("div");
-  el.className = "toast-item toast-item--success";
-  el.textContent = message;
-  toastContainer.appendChild(el);
-  setTimeout(() => {
-    el.remove();
-  }, 2400);
-}
-
 function statusMeta(status) {
   switch (status) {
     case "live":
-      return { label: "Live", cls: "status-pill--live" };
+      return { label: "Live", dotClass: "status-dot status-dot--live", labelClass: "station-status-live" };
     case "standby":
-      return { label: "Standby", cls: "status-pill--standby" };
+      return { label: "Standby", dotClass: "status-dot status-dot--standby", labelClass: "" };
     case "paused":
-      return { label: "Paused", cls: "" };
+      return { label: "Paused", dotClass: "status-dot status-dot--paused", labelClass: "" };
     default:
-      return { label: "Idle", cls: "" };
+      return { label: "Idle", dotClass: "status-dot status-dot--paused", labelClass: "" };
   }
+}
+
+function appendMetaSep(parent) {
+  const sep = document.createElement("span");
+  sep.textContent = "\u00b7";
+  sep.setAttribute("aria-hidden", "true");
+  parent.appendChild(sep);
 }
 
 function renderStations(stations) {
@@ -33,9 +31,7 @@ function renderStations(stations) {
   stationsGrid.textContent = "";
 
   const total = stations.length;
-  if (countBadge) {
-    countBadge.textContent = total === 1 ? "1 station" : `${total} stations`;
-  }
+  if (countBadge) countBadge.textContent = total === 1 ? "1 station" : `${total} stations`;
 
   stationsGrid.hidden = total === 0;
   stationsEmpty.hidden = total > 0;
@@ -55,27 +51,63 @@ function renderStations(stations) {
     nameEl.textContent = station.guild_name || `Server ${station.guild_id}`;
     titleGroup.appendChild(nameEl);
 
-    if (station.is_station) {
-      const kindPill = document.createElement("span");
-      kindPill.className = "status-pill station-pill";
-      kindPill.textContent = "24/7 Station";
-      titleGroup.appendChild(kindPill);
-    }
-
-    const badges = document.createElement("div");
-    badges.className = "station-card-badges";
-
-    const listenersPill = document.createElement("span");
-    listenersPill.className = "status-pill";
-    listenersPill.textContent = `${Number(station.listener_count || 0)} listening`;
+    const metaRow = document.createElement("div");
+    metaRow.className = "station-card-meta";
 
     const meta = statusMeta(station.status);
-    const statePill = document.createElement("span");
-    statePill.className = meta.cls ? `status-pill ${meta.cls}` : "status-pill";
-    statePill.textContent = meta.label;
+    const dot = document.createElement("span");
+    dot.className = meta.dotClass;
+    const statusLabel = document.createElement("span");
+    if (meta.labelClass) statusLabel.className = meta.labelClass;
+    statusLabel.textContent = meta.label;
 
-    badges.append(listenersPill, statePill);
-    header.append(titleGroup, badges);
+    const listenersEl = document.createElement("span");
+    listenersEl.textContent = `${Number(station.listener_count || 0)} listening`;
+
+    metaRow.append(dot, statusLabel);
+    appendMetaSep(metaRow);
+    metaRow.appendChild(listenersEl);
+
+    if (station.is_station) {
+      appendMetaSep(metaRow);
+      const kindEl = document.createElement("span");
+      kindEl.textContent = "24/7";
+      metaRow.appendChild(kindEl);
+    }
+
+    titleGroup.appendChild(metaRow);
+
+    const actions = document.createElement("div");
+    actions.className = "station-card-actions";
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "icon-btn icon-btn--sm";
+    copyBtn.title = "Copy stream URL";
+    copyBtn.setAttribute("aria-label", "Copy stream URL");
+    const linkSvg = createSvgIcon(
+      [
+        { tag: "path", attrs: { d: "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" } },
+        { tag: "path", attrs: { d: "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" } },
+      ],
+      15,
+    );
+    const checkSvg = createSvgIcon([{ tag: "polyline", attrs: { points: "20 6 9 17 4 12" } }], 15);
+    setHidden(checkSvg, true);
+    copyBtn.append(linkSvg, checkSvg);
+    copyBtn.addEventListener("click", () =>
+      copyStreamUrl(copyBtn, linkSvg, checkSvg, `${window.location.origin}${station.stream_url || ""}`, toastContainer),
+    );
+
+    const openLink = document.createElement("a");
+    openLink.className = "play-fab play-fab--sm";
+    openLink.href = station.player_url || `/public/${station.guild_id}`;
+    openLink.title = "Open player";
+    openLink.setAttribute("aria-label", `Open ${station.guild_name || "station"} player`);
+    openLink.appendChild(createSvgIcon([{ tag: "polygon", attrs: { points: "6 3 20 12 6 21 6 3" } }], 14, true));
+
+    actions.append(copyBtn, openLink);
+    header.append(titleGroup, actions);
 
     const trackRow = document.createElement("div");
     trackRow.className = "station-card-track";
@@ -96,32 +128,7 @@ function renderStations(stations) {
       trackRow.appendChild(emptyTrack);
     }
 
-    const actions = document.createElement("div");
-    actions.className = "station-card-actions";
-
-    const openLink = document.createElement("a");
-    openLink.className = "ctrl-btn ctrl-btn--play";
-    openLink.href = station.player_url || `/public/${station.guild_id}`;
-    openLink.textContent = "Open player";
-
-    const copyBtn = document.createElement("button");
-    copyBtn.type = "button";
-    copyBtn.className = "ctrl-btn ctrl-btn--ghost";
-    copyBtn.textContent = "Copy stream URL";
-    copyBtn.addEventListener("click", async () => {
-      const fullUrl = `${window.location.origin}${station.stream_url || ""}`;
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(fullUrl);
-        copyBtn.textContent = "Copied";
-        showToast("Copied stream URL");
-        setTimeout(() => {
-          copyBtn.textContent = "Copy stream URL";
-        }, 1500);
-      }
-    });
-
-    actions.append(openLink, copyBtn);
-    card.append(header, trackRow, actions);
+    card.append(header, trackRow);
     stationsGrid.appendChild(card);
   }
 }
@@ -137,13 +144,14 @@ async function fetchStations() {
   }
 }
 
-if (refreshBtn) {
-  refreshBtn.addEventListener("click", fetchStations);
-}
+if (refreshBtn) refreshBtn.addEventListener("click", fetchStations);
 
+initThemeToggle(
+  document.getElementById("theme-toggle-btn"),
+  document.getElementById("icon-theme-sun"),
+  document.getElementById("icon-theme-moon"),
+);
 fetchStations();
 setInterval(() => {
-  if (!document.hidden) {
-    fetchStations();
-  }
+  if (!document.hidden) fetchStations();
 }, 15000);
