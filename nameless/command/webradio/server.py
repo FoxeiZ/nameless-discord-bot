@@ -44,6 +44,7 @@ TEMPLATE_PATH: Final[Path] = TEMPLATES_DIR / "index.html"
 STATIONS_TEMPLATE_PATH: Final[Path] = TEMPLATES_DIR / "stations.html"
 DEFAULT_SSE_KEEPALIVE_SECONDS: Final[float] = 15.0
 DEFAULT_MAX_SSE_CLIENTS_PER_GUILD: Final[int] = 64
+LIVE_STATION_DISPLAY_NAME: Final[str] = "Radio Station"
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,9 +226,11 @@ class WebRadioHttpServer:
         *,
         auth_mode: str,
         route_prefix: str,
+        guild_name_override: str | None = None,
     ) -> web.Response:
         hub = self._registry.get_hub(guild_id)
-        guild_name = html.escape(hub.state.guild_name or "Discord Voice", quote=True)
+        display_name = guild_name_override or hub.state.guild_name or "Discord Voice"
+        guild_name = html.escape(display_name, quote=True)
         template = TEMPLATE_PATH.read_text(encoding="utf-8")
         rendered = (
             template.replace("__GUILD_ID__", html.escape(str(guild_id), quote=True))
@@ -246,12 +249,20 @@ class WebRadioHttpServer:
             headers={"Cache-Control": "no-store"},
         )
 
-    def _serve_now_playing(self, guild_id: int) -> web.Response:
+    def _serve_now_playing(self, guild_id: int, *, guild_name_override: str | None = None) -> web.Response:
         hub = self._registry.get_hub(guild_id)
         payload: dict[str, Any] = hub.state.to_payload()
+        if guild_name_override is not None:
+            payload["guild_name"] = guild_name_override
         return web.json_response(payload, headers={"Cache-Control": "no-store"})
 
-    async def _serve_events(self, request: web.Request, guild_id: int) -> web.StreamResponse:
+    async def _serve_events(
+        self,
+        request: web.Request,
+        guild_id: int,
+        *,
+        guild_name_override: str | None = None,
+    ) -> web.StreamResponse:
         hub = self._registry.get_hub(guild_id)
         if hub.broadcaster.subscriber_count >= self._max_sse_clients_per_guild:
             raise web.HTTPServiceUnavailable(
@@ -270,7 +281,10 @@ class WebRadioHttpServer:
         )
         try:
             await response.prepare(request)
-            initial = GuildEventBroadcaster.format_sse("state", hub.state.to_payload())
+            initial_payload = hub.state.to_payload()
+            if guild_name_override is not None:
+                initial_payload["guild_name"] = guild_name_override
+            initial = GuildEventBroadcaster.format_sse("state", initial_payload)
             await response.write(initial)
 
             while True:
@@ -282,6 +296,8 @@ class WebRadioHttpServer:
                     if event is None:
                         break
                     event_name, payload = event
+                    if guild_name_override is not None and "guild_name" in payload:
+                        payload = {**payload, "guild_name": guild_name_override}
                     await response.write(GuildEventBroadcaster.format_sse(event_name, payload))
                 except TimeoutError:
                     await response.write(b": keepalive\n\n")
@@ -559,15 +575,20 @@ class WebRadioHttpServer:
 
     async def _handle_live_index(self, request: web.Request) -> web.Response:
         guild_id = await self._authorize_live_station()
-        return self._render_player_page(guild_id, auth_mode="public", route_prefix="/live")
+        return self._render_player_page(
+            guild_id,
+            auth_mode="public",
+            route_prefix="/live",
+            guild_name_override=LIVE_STATION_DISPLAY_NAME,
+        )
 
     async def _handle_live_now_playing(self, request: web.Request) -> web.Response:
         guild_id = await self._authorize_live_station()
-        return self._serve_now_playing(guild_id)
+        return self._serve_now_playing(guild_id, guild_name_override=LIVE_STATION_DISPLAY_NAME)
 
     async def _handle_live_events(self, request: web.Request) -> web.StreamResponse:
         guild_id = await self._authorize_live_station()
-        return await self._serve_events(request, guild_id)
+        return await self._serve_events(request, guild_id, guild_name_override=LIVE_STATION_DISPLAY_NAME)
 
     async def _handle_live_stream(self, request: web.Request) -> web.StreamResponse:
         guild_id = await self._authorize_live_station()

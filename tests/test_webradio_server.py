@@ -436,10 +436,22 @@ async def test_cog_discovery_directory_strictly_filters_privacy_and_never_leaks_
             returned_ids = [item["guild_id"] for item in data["stations"]]
             assert returned_ids == ["9101", "9104"]
             assert data["stations"][0]["is_station"] is True
+            assert data["stations"][0]["guild_name"] == "Radio Station"
             assert data["stations"][0]["player_url"] == "/live"
             assert data["stations"][0]["status"] == "standby"
+            assert "Alpha Station" not in raw_json
+            assert data["stations"][1]["guild_name"] == "Delta Public"
             assert data["stations"][1]["player_url"] == "/public/9104"
             assert data["stations"][1]["status"] == "live"
+
+            live_page = await client.get("/live")
+            assert live_page.status == 200
+            live_html = await live_page.text()
+            assert "Radio Station" in live_html
+            assert "Alpha Station" not in live_html
+
+            live_np = await (await client.get("/live/np")).json()
+            assert live_np["guild_name"] == "Radio Station"
 
             # unlisted 9103 is playable at /public/9103 even though hidden from directory
             assert (await client.get("/public/9103")).status == 200

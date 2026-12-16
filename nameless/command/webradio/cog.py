@@ -26,7 +26,12 @@ from nameless.command.webradio.playlist_fallback import (
     load_tracks_with_playlist_fallback,
     resolve_urls_to_pomice_tracks,
 )
-from nameless.command.webradio.server import ControlActionError, OAuthRuntimeSettings, WebRadioHttpServer
+from nameless.command.webradio.server import (
+    LIVE_STATION_DISPLAY_NAME,
+    ControlActionError,
+    OAuthRuntimeSettings,
+    WebRadioHttpServer,
+)
 from nameless.command.webradio.ws_receiver import WebRadioWsReceiver
 from nameless.config import ensure_webradio_session_secret, ensure_webradio_ws_secret
 from nameless.db import WebRadioRepository, db
@@ -362,13 +367,16 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
             is_station = self.is_station_guild(guild_id)
             hub = self.registry.find_hub(guild_id)
             guild = self.bot.get_guild(guild_id)
-            hub_name = hub.state.guild_name if hub is not None else ""
-            if hub_name and hub_name != "Discord Voice":
-                guild_name = hub_name
-            elif guild is not None:
-                guild_name = guild.name
+            if is_station:
+                guild_name = LIVE_STATION_DISPLAY_NAME
             else:
-                guild_name = f"Server {guild_id}"
+                hub_name = hub.state.guild_name if hub is not None else ""
+                if hub_name and hub_name != "Discord Voice":
+                    guild_name = hub_name
+                elif guild is not None:
+                    guild_name = guild.name
+                else:
+                    guild_name = f"Server {guild_id}"
 
             track_info = hub.state.now_playing if hub is not None else None
             now_playing = track_info.to_dict() if track_info is not None else None
@@ -1023,7 +1031,8 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         hub.state.loop_mode = loop_name
         hub.state.autoplay = bool(getattr(player, "is_autoplay_enabled", True))
         hub.state.mark_position_synced()
-        hub.update_state(event_name=event_name, guild_name=guild.name)
+        display_name = LIVE_STATION_DISPLAY_NAME if self.is_station_guild(guild.id) else guild.name
+        hub.update_state(event_name=event_name, guild_name=display_name)
         self._schedule_station_topup(player)
 
     def sync_player_position(self, player: CustomPlayer) -> None:
