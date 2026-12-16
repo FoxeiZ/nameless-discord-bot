@@ -78,6 +78,21 @@ stale_refresh_seconds = 3600
 public = true
 discoverable = true
 
+# WebRadio Discord OAuth2 controller settings
+# :client_id | str: Discord application client ID (falls back to DISCORD_OAUTH_CLIENT_ID or bot user ID)
+# :client_secret | str: Discord OAuth2 client secret (falls back to DISCORD_OAUTH_CLIENT_SECRET)
+# :session_secret | str: HMAC key for signed web session cookies (falls back to WEBRADIO_SESSION_SECRET)
+# :redirect_uri | str: Explicit OAuth2 callback URL (defaults to <origin>/auth/discord/callback)
+# :session_ttl_seconds | int: Signed session cookie lifetime in seconds
+# :action_cooldown_seconds | float: Per-user cooldown between mutating control requests
+[webradio.oauth]
+client_id = "${DISCORD_OAUTH_CLIENT_ID:-}"
+client_secret = "${DISCORD_OAUTH_CLIENT_SECRET:-}"
+session_secret = "${WEBRADIO_SESSION_SECRET:-}"
+redirect_uri = ""
+session_ttl_seconds = 604800
+action_cooldown_seconds = 0.75
+
 # docs update later
 [telegram]
 enabled = false

@@ -20,6 +20,8 @@
     data-stream-path="__STREAM_PATH__"
     data-events-path="__EVENTS_PATH__"
     data-np-path="__NP_PATH__"
+    data-auth-path="__AUTH_PATH__"
+    data-control-path="__CONTROL_PATH__"
   >
     <audio id="audio-stream-player" preload="none" aria-label="Live Ogg/Opus audio stream"></audio>
     <div class="console-container">
@@ -87,6 +89,15 @@
             </span>
             <span class="status-pill" id="playback-badge">Idle</span>
           </div>
+          <div class="auth-panel" id="auth-panel" hidden>
+            <a class="ctrl-btn auth-login-btn" id="auth-login-btn" href="#" hidden>Sign in</a>
+            <div class="auth-user-chip" id="auth-user-chip" hidden>
+              <img class="auth-avatar" id="auth-avatar" alt="" hidden />
+              <span class="auth-username" id="auth-username"></span>
+              <span class="status-pill auth-perm-pill" id="auth-perm-pill">Read-only</span>
+              <button class="ctrl-btn auth-logout-btn" id="auth-logout-btn" type="button">Sign out</button>
+            </div>
+          </div>
         </div>
       </header>
 
@@ -133,7 +144,7 @@
       </div>
 
       <div class="progress-rule">
-        <div class="progress-track-line" aria-hidden="true">
+        <div class="progress-track-line" id="progress-track-line">
           <div class="progress-fill-line" id="progress-fill" style="width: 0%"></div>
         </div>
         <div class="progress-timestamps">
@@ -205,6 +216,17 @@
           </button>
         </div>
       </div>
+
+      <section class="server-controls-bar" id="server-controls-bar" aria-label="Server playback controls" hidden>
+        <span class="server-controls-label">Bot playback</span>
+        <div class="server-controls-actions">
+          <button class="ctrl-btn" id="srv-pause-btn" type="button">Pause</button>
+          <button class="ctrl-btn" id="srv-skip-btn" type="button">Skip</button>
+          <button class="ctrl-btn" id="srv-shuffle-btn" type="button">Shuffle</button>
+          <button class="ctrl-btn" id="srv-loop-btn" type="button">Loop: Off</button>
+          <button class="ctrl-btn" id="srv-autoplay-btn" type="button">Autoplay: On</button>
+        </div>
+      </section>
 
       <div class="settings-panel" id="settings-panel" hidden>
         <div class="settings-header">
@@ -320,6 +342,22 @@
           <span class="tracklist-hint">Ogg Opus 48 kHz</span>
         </div>
 
+        <form class="queue-add-form" id="queue-add-form" hidden>
+          <input
+            class="queue-add-input"
+            id="queue-add-input"
+            type="url"
+            placeholder="Paste track or playlist link (https://...)"
+            aria-label="Track or playlist link"
+            required
+          />
+          <label class="queue-add-next">
+            <input type="checkbox" id="queue-add-next-checkbox" />
+            <span>Play next</span>
+          </label>
+          <button class="ctrl-btn ctrl-btn--active" id="queue-add-btn" type="submit">Add link</button>
+        </form>
+
         <table class="tracklist-table" id="tracklist-table">
           <thead>
             <tr class="tracklist-header-row">
@@ -327,6 +365,7 @@
               <th class="tracklist-th">Title</th>
               <th class="tracklist-th">Artist</th>
               <th class="tracklist-th tracklist-th--duration">Duration</th>
+              <th class="tracklist-th tracklist-th--actions" id="tracklist-actions-th" hidden>Actions</th>
             </tr>
           </thead>
           <tbody id="queue-list"></tbody>

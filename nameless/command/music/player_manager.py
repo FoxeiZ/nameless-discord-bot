@@ -50,12 +50,15 @@ class PlayerManager:
             on_inactivity_disconnect=self._handle_inactivity_disconnect,
         )
 
+    def _get_webradio_cog(self) -> object | None:
+        try:
+            return self.bot.get_cog("webradio")
+        except AttributeError:
+            return None
+
     async def _handle_inactivity_disconnect(self, guild_id: int) -> bool:
         removed = await self.delete_persisted_snapshot(guild_id)
-        try:
-            cog = self.bot.get_cog("webradio")
-        except AttributeError:
-            cog = None
+        cog = self._get_webradio_cog()
         disconnect_fn = getattr(cog, "handle_player_disconnected", None)
         if callable(disconnect_fn):
             try:
@@ -310,8 +313,18 @@ class PlayerManager:
             return False
 
         guild = ctx.guild or getattr(player, "guild", None)
+        web_cog = self._get_webradio_cog() if guild is not None else None
+        if guild is not None:
+            mark_fn = getattr(web_cog, "mark_station_manual_disconnect", None)
+            if callable(mark_fn):
+                mark_fn(guild.id)
         await player.destroy()
         if guild is not None:
+            disconnect_fn = getattr(web_cog, "handle_player_disconnected", None)
+            if callable(disconnect_fn):
+                result = disconnect_fn(guild.id)
+                if inspect.isawaitable(result):
+                    await result
             await self.delete_persisted_snapshot(guild.id)
             logging.info(f"Disconnected from voice channel in {guild.name}")
         return True

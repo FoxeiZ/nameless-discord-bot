@@ -451,12 +451,20 @@ class MusicListenersMixin(MusicCogBase):
         player = await self.player_manager.get_player_by_guild_id(member.guild.id)
 
         if member.id == self.bot.user.id:
+            web_cog = self._get_webradio_cog()
             if not after.channel:
                 if player is not None and await self._destroy_player_safely(player):
                     embed = create_info_embed("Disconnected", "I have been disconnected from the voice channel.")
                     await player.send_to_trigger_channel(embed=embed, make_controller=False)
                 else:
                     await self._clear_guild_snapshot(member.guild.id)
+                    schedule_fn = getattr(web_cog, "schedule_station_reconnect", None)
+                    if callable(schedule_fn):
+                        schedule_fn(member.guild.id)
+            else:
+                clear_fn = getattr(web_cog, "clear_station_manual_disconnect", None)
+                if callable(clear_fn):
+                    clear_fn(member.guild.id)
             return
 
         if not player:

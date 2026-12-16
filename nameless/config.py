@@ -42,7 +42,9 @@ __all__ = [
     "NamelessTelegramConfig",
     "NamelessToggleConfig",
     "NamelessWebRadio",
+    "NamelessWebRadioOAuth",
     "NamelessWebRadioStation",
+    "ensure_webradio_session_secret",
     "ensure_webradio_ws_secret",
     "interpolate_env_vars",
     "load_config",
@@ -177,6 +179,25 @@ class NamelessWebRadioStation(NamelessBaseModel):
         return self
 
 
+class NamelessWebRadioOAuth(NamelessBaseModel):
+    client_id: str = ""
+    client_secret: str = ""
+    session_secret: str = ""
+    redirect_uri: str = ""
+    session_ttl_seconds: int = Field(default=604800, ge=60)
+    action_cooldown_seconds: float = Field(default=0.75, ge=0.0)
+
+    @model_validator(mode="after")
+    def _resolve_env_secrets(self) -> Self:
+        if not self.client_id:
+            self.client_id = os.getenv("DISCORD_OAUTH_CLIENT_ID") or ""
+        if not self.client_secret:
+            self.client_secret = os.getenv("DISCORD_OAUTH_CLIENT_SECRET") or ""
+        if not self.session_secret:
+            self.session_secret = os.getenv("WEBRADIO_SESSION_SECRET") or ""
+        return self
+
+
 class NamelessWebRadio(NamelessCogConfig):
     enabled: bool = False
     host: str = "127.0.0.1"
@@ -190,6 +211,7 @@ class NamelessWebRadio(NamelessCogConfig):
     restore_public_stations: bool = False
     discovery_enabled: bool = True
     station: NamelessWebRadioStation = Field(default_factory=NamelessWebRadioStation)
+    oauth: NamelessWebRadioOAuth = Field(default_factory=NamelessWebRadioOAuth)
 
     @model_validator(mode="after")
     def _resolve_ws_secret(self) -> Self:
@@ -202,6 +224,12 @@ def ensure_webradio_ws_secret(config: NamelessWebRadio) -> str:
     if not config.ws_secret:
         config.ws_secret = secrets.token_urlsafe(32)
     return config.ws_secret
+
+
+def ensure_webradio_session_secret(config: NamelessWebRadio) -> str:
+    if not config.oauth.session_secret:
+        config.oauth.session_secret = secrets.token_urlsafe(32)
+    return config.oauth.session_secret
 
 
 class NamelessTelegramConfig(NamelessBaseModel):

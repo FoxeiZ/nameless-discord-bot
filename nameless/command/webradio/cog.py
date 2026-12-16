@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hmac
 import ipaddress
 import logging
@@ -17,15 +18,18 @@ from discord.utils import escape_markdown
 from nameless.command.music.exceptions import AutoplayPopulateError
 from nameless.command.music.player import CustomPlayer
 from nameless.command.music.ui.embeds import create_info_embed
+from nameless.command.webradio.auth import ControlPermissionResult, SessionUser
+from nameless.command.webradio.controller import execute_player_control_action
 from nameless.command.webradio.events import RadioTrackInfo
 from nameless.command.webradio.hub import WebRadioHubRegistry
-from nameless.command.webradio.server import WebRadioHttpServer
+from nameless.command.webradio.server import ControlActionError, OAuthRuntimeSettings, WebRadioHttpServer
 from nameless.command.webradio.ws_receiver import WebRadioWsReceiver
-from nameless.config import ensure_webradio_ws_secret
+from nameless.config import ensure_webradio_session_secret, ensure_webradio_ws_secret
 from nameless.db import WebRadioRepository, db
 
 if TYPE_CHECKING:
     from nameless.command.music.player_manager import PlayerManager
+    from nameless.db.models.webradio import WebRadioSettings
     from nameless.nameless import Nameless
 
 logger = logging.getLogger("nameless.webradio.cog")
@@ -77,6 +81,7 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         self.config = bot.config.webradio
         self._start_servers = start_servers
         ws_secret = ensure_webradio_ws_secret(self.config)
+        ensure_webradio_session_secret(self.config)
 
         self.registry = WebRadioHubRegistry(
             max_listeners_per_guild=self.config.max_listeners_per_guild,
@@ -91,13 +96,19 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
             stations_provider=self._list_public_stations,
             discovery_enabled=self.config.discovery_enabled,
             max_sse_clients_per_guild=self.config.max_sse_clients_per_guild,
+            oauth_settings_provider=self._get_oauth_runtime_settings,
+            permission_checker=self._check_control_permission,
+            control_handler=self._handle_control_action,
         )
         self._token_cache: dict[int, tuple[bool, str]] = {}
         self._visibility_cache: dict[int, tuple[bool, bool, str | None]] = {}
+        self._control_cache: dict[int, tuple[str, int | None]] = {}
         self._lifecycle_locks: dict[int, asyncio.Lock] = {}
         self._status_message_lock = asyncio.Lock()
         self._station_status_message: discord.Message | None = None
         self._last_station_reseed_at: float = 0.0
+        self._station_manual_disconnect: bool = False
+        self._station_reconnect_task: asyncio.Task[None] | None = None
 
     def _get_lock(self, guild_id: int) -> asyncio.Lock:
         lock = self._lifecycle_locks.get(guild_id)
@@ -125,6 +136,15 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
                 if station.public:
                     await repo.set_discoverable(station.guild_id, station.discoverable)
 
+    def _cache_settings(self, row: WebRadioSettings) -> None:
+        self._token_cache[row.guild_id] = (row.enabled, row.listen_token)
+        self._visibility_cache[row.guild_id] = (
+            row.is_public,
+            row.is_discoverable,
+            row.station_status_mode,
+        )
+        self._control_cache[row.guild_id] = (row.control_mode, row.dj_role_id)
+
     async def _hydrate_token_cache(self) -> None:
         try:
             async with db.get_session_context() as session:
@@ -136,12 +156,7 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
                 await self._ensure_station_db_row(repo)
                 rows = await repo.list_enabled()
                 for row in rows:
-                    self._token_cache[row.guild_id] = (row.enabled, row.listen_token)
-                    self._visibility_cache[row.guild_id] = (
-                        row.is_public,
-                        row.is_discoverable,
-                        row.station_status_mode,
-                    )
+                    self._cache_settings(row)
         except RuntimeError as exc:
             if "not initialized" in str(exc).lower():
                 logger.debug("Database not initialized; skipping WebRadio token cache warmup")
@@ -156,6 +171,11 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
             await self.http_server.start(host=self.config.host, port=self.config.port)
 
     async def shutdown(self) -> None:
+        if self._station_reconnect_task is not None and not self._station_reconnect_task.done():
+            self._station_reconnect_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._station_reconnect_task
+        self._station_reconnect_task = None
         await self.http_server.stop()
         await self.ws_receiver.stop()
         await self.registry.close_all()
@@ -172,8 +192,7 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
                 row = await WebRadioRepository(session).get_by_guild_id(guild_id)
                 if row is None:
                     return False
-                self._token_cache[guild_id] = (row.enabled, row.listen_token)
-                self._visibility_cache[guild_id] = (row.is_public, row.is_discoverable, row.station_status_mode)
+                self._cache_settings(row)
                 return True
         except RuntimeError:
             return False
@@ -190,6 +209,117 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
     async def _is_public_access_allowed(self, guild_id: int) -> bool:
         await self._ensure_guild_cache(guild_id)
         return self.is_guild_public(guild_id)
+
+    def _get_oauth_runtime_settings(self) -> OAuthRuntimeSettings:
+        oauth = self.config.oauth
+        bot_user = getattr(self.bot, "user", None)
+        client_id = oauth.client_id.strip() or (str(bot_user.id) if bot_user is not None else "")
+        session_secret = ensure_webradio_session_secret(self.config)
+        return OAuthRuntimeSettings(
+            client_id=client_id,
+            client_secret=oauth.client_secret.strip(),
+            session_secret=session_secret,
+            redirect_uri=oauth.redirect_uri.strip(),
+            default_origin=self._build_origin(),
+            public_base_url=self.config.public_base_url.strip(),
+            session_ttl_seconds=oauth.session_ttl_seconds,
+            action_cooldown_seconds=oauth.action_cooldown_seconds,
+        )
+
+    async def _check_control_permission(self, guild_id: int, user: SessionUser | None) -> ControlPermissionResult:
+        await self._ensure_guild_cache(guild_id)
+        control_mode, dj_role_id = self.get_control_settings(guild_id)
+        guild = self.bot.get_guild(guild_id)
+        dj_role = guild.get_role(dj_role_id) if (guild is not None and dj_role_id is not None) else None
+        dj_role_name = dj_role.name if dj_role is not None else None
+
+        if control_mode == "off":
+            return ControlPermissionResult(
+                False, control_mode, dj_role_id, dj_role_name, "Web controller is disabled for this server."
+            )
+        if user is None:
+            return ControlPermissionResult(
+                False, control_mode, dj_role_id, dj_role_name, "Sign in with Discord to use server playback controls."
+            )
+        if guild is None:
+            return ControlPermissionResult(False, control_mode, dj_role_id, dj_role_name, "Server unavailable.")
+
+        member = guild.get_member(user.user_id)
+        if member is None:
+            try:
+                member = await guild.fetch_member(user.user_id)
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                member = None
+        if member is None:
+            return ControlPermissionResult(
+                False, control_mode, dj_role_id, dj_role_name, "You must be a member of this Discord server."
+            )
+
+        is_owner = await self.bot.is_owner(member)
+        perms = member.guild_permissions
+        if is_owner or perms.administrator or perms.manage_guild:
+            return ControlPermissionResult(True, control_mode, dj_role_id, dj_role_name, "")
+
+        if control_mode == "members":
+            return ControlPermissionResult(True, control_mode, dj_role_id, dj_role_name, "")
+
+        if dj_role_id is not None and member.get_role(dj_role_id) is not None:
+            return ControlPermissionResult(True, control_mode, dj_role_id, dj_role_name, "")
+
+        role_hint = f"@{dj_role_name}" if dj_role_name else "Configured DJ role"
+        return ControlPermissionResult(
+            False,
+            control_mode,
+            dj_role_id,
+            dj_role_name,
+            f"{role_hint} or Manage Server permission required.",
+        )
+
+    async def _handle_control_action(
+        self,
+        guild_id: int,
+        user: SessionUser,
+        body: dict[str, Any],
+    ) -> dict[str, Any]:
+        if not self.is_guild_enabled(guild_id):
+            raise ControlActionError(409, "WebRadio is disabled for this server.")
+
+        guild = self.bot.get_guild(guild_id)
+        member = guild.get_member(user.user_id) if guild is not None else None
+        if guild is not None and member is None:
+            try:
+                member = await guild.fetch_member(user.user_id)
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                member = None
+
+        async with self._get_lock(guild_id):
+            player = self._get_guild_player(guild_id)
+            if player is None or not getattr(player, "is_connected", False):
+                raise ControlActionError(409, "Bot is not connected to a voice channel.")
+
+            event_name, extra = await execute_player_control_action(player, member, body)
+            position_override = extra.get("position_ms")
+            self.sync_player_state(
+                player,
+                event_name=event_name,
+                position_override_ms=position_override if isinstance(position_override, int) else None,
+            )
+            try:
+                await player.update_now_playing_embed(user=member)
+            except Exception as exc:
+                logger.debug("Failed to refresh Discord now-playing embed on guild %s: %s", guild_id, exc)
+            if self.is_station_guild(guild_id):
+                await self.update_station_status_message(player)
+            await self._persist_snapshot_safely(player)
+
+        hub = self.registry.get_hub(guild_id)
+        action_name = str(body.get("action", "")).strip().lower()
+        return {
+            "ok": True,
+            "action": action_name,
+            "state": hub.state.to_payload(),
+            **extra,
+        }
 
     def _resolve_station_guild_id(self) -> int | None:
         station = self.config.station
@@ -300,6 +430,9 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         if cached is not None and cached[2] is not None:
             return cached[2]
         return self.config.station.status_mode
+
+    def get_control_settings(self, guild_id: int) -> tuple[str, int | None]:
+        return self._control_cache.get(guild_id, ("off", None))
 
     def get_idle_pause_delay_seconds(self) -> int:
         return max(0, int(self.config.station.idle_pause_delay_seconds))
@@ -637,16 +770,12 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
                 await self._ensure_station_db_row(WebRadioRepository(session))
                 row = await WebRadioRepository(session).get_by_guild_id(guild.id)
                 if row is not None:
-                    self._token_cache[row.guild_id] = (row.enabled, row.listen_token)
-                    self._visibility_cache[row.guild_id] = (
-                        row.is_public,
-                        row.is_discoverable,
-                        row.station_status_mode,
-                    )
+                    self._cache_settings(row)
         except RuntimeError as exc:
             if "not initialized" not in str(exc).lower():
                 raise
 
+        self.clear_station_manual_disconnect(guild.id)
         existing = await player_manager.get_player_by_guild_id(guild.id)
         if existing is not None:
             existing.set_auto_disconnect(False)
@@ -685,10 +814,74 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         await self.sync_player_filter(player)
         return await self.seed_station_player(player, allow_idle_sleep=True)
 
+    def mark_station_manual_disconnect(self, guild_id: int) -> None:
+        if not self.is_station_guild(guild_id):
+            return
+        self._station_manual_disconnect = True
+        if self._station_reconnect_task is not None and not self._station_reconnect_task.done():
+            self._station_reconnect_task.cancel()
+            self._station_reconnect_task = None
+
+    def clear_station_manual_disconnect(self, guild_id: int) -> None:
+        if self.is_station_guild(guild_id):
+            self._station_manual_disconnect = False
+
+    def schedule_station_reconnect(self, guild_id: int) -> bool:
+        if not self.is_station_guild(guild_id):
+            return False
+        if self._station_manual_disconnect or getattr(self.bot, "is_shutting_down", False) is True:
+            return False
+        if self._get_guild_player(guild_id) is not None:
+            return False
+        if self._station_reconnect_task is not None and not self._station_reconnect_task.done():
+            return True
+        self._station_reconnect_task = asyncio.create_task(
+            self._run_station_reconnect(guild_id),
+            name=f"webradio_station_reconnect_{guild_id}",
+        )
+        return True
+
+    async def _run_station_reconnect(self, guild_id: int) -> None:
+        delays = (3.0, 8.0, 15.0, 30.0)
+        try:
+            for attempt, delay in enumerate(delays, start=1):
+                await asyncio.sleep(delay)
+                if (
+                    getattr(self.bot, "is_shutting_down", False) is True
+                    or not self.is_station_guild(guild_id)
+                    or self._station_manual_disconnect
+                    or self._get_guild_player(guild_id) is not None
+                ):
+                    return
+                music_cog = self.bot.get_cog("music")
+                player_manager = getattr(music_cog, "player_manager", None)
+                if player_manager is None:
+                    logger.warning("Cannot reconnect 24/7 station: music cog unavailable")
+                    return
+                logger.info(
+                    "Attempting automatic 24/7 station reconnect in guild %s (attempt %d/%d)",
+                    guild_id,
+                    attempt,
+                    len(delays),
+                )
+                started = await self.ensure_station_started(player_manager)
+                if started or self._get_guild_player(guild_id) is not None:
+                    logger.info("Reconnected 24/7 station in guild %s", guild_id)
+                    return
+            logger.warning("Failed to reconnect 24/7 station in guild %s after %d attempts", guild_id, len(delays))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("24/7 station reconnect task errored on guild %s: %s", guild_id, exc)
+        finally:
+            if self._station_reconnect_task is asyncio.current_task():
+                self._station_reconnect_task = None
+
     async def handle_player_disconnected(self, guild_id: int) -> None:
         self.clear_guild_state(guild_id)
         if self.is_station_guild(guild_id):
             self._station_status_message = None
+            self.schedule_station_reconnect(guild_id)
             return
         if self.config.restore_public_stations:
             return
@@ -711,7 +904,13 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
             return
         await player.set_webradio_enabled(self.is_guild_enabled(guild.id))
 
-    def sync_player_state(self, player: CustomPlayer, *, event_name: str = "state") -> None:
+    def sync_player_state(
+        self,
+        player: CustomPlayer,
+        *,
+        event_name: str = "state",
+        position_override_ms: int | None = None,
+    ) -> None:
         guild = getattr(player, "guild", None)
         if guild is None or not self.is_guild_enabled(guild.id):
             return
@@ -720,14 +919,21 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         current_track = getattr(player, "current", None)
         chapter = getattr(player, "current_chapter", None)
         chapter_title = chapter.name if chapter is not None else None
+        raw_loop = getattr(player.queue, "loop_mode", None)
+        loop_name = str(getattr(raw_loop, "name", "OFF") or "OFF")
 
         hub.state.now_playing = _track_to_info(current_track, chapter_title=chapter_title) if current_track else None
         hub.state.queue = [_track_to_info(item) for item in list(player.queue)]
         hub.state.auto_queue = [_track_to_info(item) for item in list(getattr(player, "_auto_queue", ()))]
         hub.state.paused = getattr(player, "_paused", None) is True or bool(getattr(player, "is_paused", False))
-        hub.state.position_ms = max(0, int(getattr(player, "position", 0) or 0)) if current_track else 0
+        if position_override_ms is not None and current_track is not None:
+            hub.state.position_ms = max(0, position_override_ms)
+        else:
+            hub.state.position_ms = max(0, int(getattr(player, "position", 0) or 0)) if current_track else 0
         hub.state.connected = bool(getattr(player, "is_connected", False))
         hub.state.sponsorblock_skips = int(getattr(player, "segments_skipped", 0) or 0)
+        hub.state.loop_mode = loop_name
+        hub.state.autoplay = bool(getattr(player, "is_autoplay_enabled", True))
         hub.state.mark_position_synced()
         hub.update_state(event_name=event_name, guild_name=guild.name)
 
@@ -766,6 +972,8 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         hub.state.position_synced_at = None
         hub.state.connected = False
         hub.state.sponsorblock_skips = 0
+        hub.state.loop_mode = "OFF"
+        hub.state.autoplay = True
         hub.update_state(event_name="state")
 
     @staticmethod
@@ -796,7 +1004,7 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
     async def _can_manage(self, ctx: commands.Context[Any]) -> bool:
         if ctx.guild is None or not isinstance(ctx.author, discord.Member):
             return False
-        if ctx.author.guild_permissions.manage_guild:
+        if ctx.author.guild_permissions.administrator or ctx.author.guild_permissions.manage_guild:
             return True
         return await self.bot.is_owner(ctx.author)
 
@@ -825,12 +1033,7 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
 
         async with db.get_session_context() as session:
             settings = await WebRadioRepository(session).set_enabled(ctx.guild.id, True)
-        self._token_cache[ctx.guild.id] = (True, settings.listen_token)
-        self._visibility_cache[ctx.guild.id] = (
-            settings.is_public,
-            settings.is_discoverable,
-            settings.station_status_mode,
-        )
+        self._cache_settings(settings)
 
         voice_client = ctx.guild.voice_client
         if isinstance(voice_client, CustomPlayer):
@@ -855,8 +1058,7 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
 
         async with db.get_session_context() as session:
             settings = await WebRadioRepository(session).set_enabled(ctx.guild.id, False)
-        self._token_cache[ctx.guild.id] = (False, settings.listen_token)
-        self._visibility_cache[ctx.guild.id] = (False, False, settings.station_status_mode)
+        self._cache_settings(settings)
 
         voice_client = ctx.guild.voice_client
         if isinstance(voice_client, CustomPlayer):
@@ -889,12 +1091,7 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
             )
             return
 
-        self._token_cache[ctx.guild.id] = (settings.enabled, settings.listen_token)
-        self._visibility_cache[ctx.guild.id] = (
-            settings.is_public,
-            settings.is_discoverable,
-            settings.station_status_mode,
-        )
+        self._cache_settings(settings)
         web_url, stream_url = self._build_urls(ctx.guild.id, settings.listen_token)
         embed = self._build_link_embed(ctx.guild.name, web_url, stream_url, title="WebRadio Listen Link")
         await ctx.send(embed=embed, ephemeral=True)
@@ -910,12 +1107,7 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
 
         async with db.get_session_context() as session:
             settings = await WebRadioRepository(session).rotate_token(ctx.guild.id)
-        self._token_cache[ctx.guild.id] = (settings.enabled, settings.listen_token)
-        self._visibility_cache[ctx.guild.id] = (
-            settings.is_public,
-            settings.is_discoverable,
-            settings.station_status_mode,
-        )
+        self._cache_settings(settings)
         self.registry.disconnect_guild(ctx.guild.id)
 
         if not settings.enabled:
@@ -953,12 +1145,7 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
                 return
             settings = await repo.set_public(ctx.guild.id, target)
 
-        self._token_cache[ctx.guild.id] = (settings.enabled, settings.listen_token)
-        self._visibility_cache[ctx.guild.id] = (
-            settings.is_public,
-            settings.is_discoverable,
-            settings.station_status_mode,
-        )
+        self._cache_settings(settings)
         if not settings.is_public:
             self.registry.disconnect_guild(ctx.guild.id)
 
@@ -1005,12 +1192,7 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
                 return
             settings = await repo.set_discoverable(ctx.guild.id, target)
 
-        self._token_cache[ctx.guild.id] = (settings.enabled, settings.listen_token)
-        self._visibility_cache[ctx.guild.id] = (
-            settings.is_public,
-            settings.is_discoverable,
-            settings.station_status_mode,
-        )
+        self._cache_settings(settings)
 
         status_text = (
             "listed in the public station directory"
@@ -1048,16 +1230,84 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
 
         async with db.get_session_context() as session:
             settings = await WebRadioRepository(session).set_station_status_mode(ctx.guild.id, mode)
-        self._visibility_cache[ctx.guild.id] = (
-            settings.is_public,
-            settings.is_discoverable,
-            settings.station_status_mode,
-        )
+        self._cache_settings(settings)
         player = self._get_guild_player(ctx.guild.id)
         if player is not None and mode == "single_message":
             await self.update_station_status_message(player)
 
         await ctx.send(f"Station Discord status mode set to **{mode}**.", ephemeral=True)
+
+    def _is_oauth_configured(self) -> bool:
+        oauth = self.config.oauth
+        client_id = oauth.client_id.strip() or (str(self.bot.user.id) if self.bot.user is not None else "")
+        return bool(client_id and oauth.client_secret.strip())
+
+    @commands.hybrid_command(name="controllers", description="Configure who can control playback from the WebRadio UI")
+    @app_commands.describe(
+        mode="off (read-only), dj (managers + DJ role), or members (all server members)",
+        dj_role="Role allowed to control playback when mode is dj",
+        clear_dj_role="Clear the configured DJ role",
+    )
+    async def set_controllers_command(
+        self,
+        ctx: commands.Context[Any],
+        mode: Literal["off", "dj", "members"] | None = None,
+        dj_role: discord.Role | None = None,
+        clear_dj_role: bool = False,
+    ) -> None:
+        if ctx.guild is None:
+            await ctx.send("This command can only be used inside a server.", ephemeral=True)
+            return
+        if not await self._can_manage(ctx):
+            await ctx.send(
+                "Only server managers or the bot owner can configure web controller permissions.", ephemeral=True
+            )
+            return
+
+        if mode is None and dj_role is None and not clear_dj_role:
+            async with db.get_session_context(commit=False) as session:
+                current = await WebRadioRepository(session).get_by_guild_id(ctx.guild.id)
+            current_mode = current.control_mode if current is not None else "off"
+            current_role_id = current.dj_role_id if current is not None else None
+            role_text = f"<@&{current_role_id}>" if current_role_id is not None else "None"
+            oauth_note = (
+                "Discord OAuth2 login is configured."
+                if self._is_oauth_configured()
+                else "Discord OAuth2 client credentials are not configured yet (`[webradio.oauth]`)."
+            )
+            embed = discord.Embed(
+                title="WebRadio Controller Permissions",
+                description=(f"**Control Mode:** `{current_mode}`\n**DJ Role:** {role_text}\n**OAuth2:** {oauth_note}"),
+                color=discord.Color.teal(),
+            )
+            await ctx.send(embed=embed, ephemeral=True)
+            return
+
+        async with db.get_session_context() as session:
+            settings = await WebRadioRepository(session).set_control_settings(
+                ctx.guild.id,
+                control_mode=mode,
+                dj_role_id=dj_role.id if dj_role is not None else None,
+                clear_dj_role=clear_dj_role,
+            )
+        self._cache_settings(settings)
+        hub = self.registry.find_hub(ctx.guild.id)
+        if hub is not None:
+            hub.update_state(event_name="state")
+
+        role_text = f"<@&{settings.dj_role_id}>" if settings.dj_role_id is not None else "None"
+        warning = ""
+        if settings.control_mode == "dj" and settings.dj_role_id is None:
+            warning = "\nNote: No DJ role is selected yet, so only server managers/admins can control playback."
+        if not self._is_oauth_configured():
+            warning += "\nNote: `[webradio.oauth].client_secret` is not set, so browser OAuth2 sign-in is disabled."
+
+        embed = discord.Embed(
+            title="WebRadio Controller Updated",
+            description=f"**Control Mode:** `{settings.control_mode}`\n**DJ Role:** {role_text}{warning}",
+            color=discord.Color.teal() if settings.control_mode != "off" else discord.Color.orange(),
+        )
+        await ctx.send(embed=embed, ephemeral=True)
 
 
 async def setup(bot: Nameless) -> None:

@@ -19,16 +19,38 @@ const encodedToken = encodeURIComponent(token);
 const baseStreamPath = body.dataset.streamPath || `/r/${guildId}/stream`;
 const baseEventsPath = body.dataset.eventsPath || `/r/${guildId}/events`;
 const baseNpPath = body.dataset.npPath || `/r/${guildId}/np`;
+const baseAuthPath = body.dataset.authPath || `/r/${guildId}/auth`;
+const baseControlPath = body.dataset.controlPath || `/r/${guildId}/control`;
 const tokenQuery = authMode !== "public" && encodedToken ? `?token=${encodedToken}` : "";
 
 const streamPath = `${baseStreamPath}${tokenQuery}`;
 const eventsPath = `${baseEventsPath}${tokenQuery}`;
 const npPath = `${baseNpPath}${tokenQuery}`;
+const authPath = `${baseAuthPath}${tokenQuery}`;
+const controlPath = `${baseControlPath}${tokenQuery}`;
 
 const audioEl = document.getElementById("audio-stream-player");
 const listenBtn = document.getElementById("listen-btn");
 const copyStreamBtn = document.getElementById("copy-stream-btn");
 const copyStreamLabel = document.getElementById("copy-stream-label");
+const authPanel = document.getElementById("auth-panel");
+const authLoginBtn = document.getElementById("auth-login-btn");
+const authUserChip = document.getElementById("auth-user-chip");
+const authAvatar = document.getElementById("auth-avatar");
+const authUsername = document.getElementById("auth-username");
+const authPermPill = document.getElementById("auth-perm-pill");
+const authLogoutBtn = document.getElementById("auth-logout-btn");
+const serverControlsBar = document.getElementById("server-controls-bar");
+const srvPauseBtn = document.getElementById("srv-pause-btn");
+const srvSkipBtn = document.getElementById("srv-skip-btn");
+const srvShuffleBtn = document.getElementById("srv-shuffle-btn");
+const srvLoopBtn = document.getElementById("srv-loop-btn");
+const srvAutoplayBtn = document.getElementById("srv-autoplay-btn");
+const queueAddForm = document.getElementById("queue-add-form");
+const queueAddInput = document.getElementById("queue-add-input");
+const queueAddNextCheckbox = document.getElementById("queue-add-next-checkbox");
+const queueAddBtn = document.getElementById("queue-add-btn");
+const tracklistActionsTh = document.getElementById("tracklist-actions-th");
 const muteBtn = document.getElementById("mute-btn");
 const iconVolumeOn = document.getElementById("icon-volume-on");
 const iconVolumeMuted = document.getElementById("icon-volume-muted");
@@ -46,6 +68,7 @@ const trackSource = document.getElementById("track-source");
 const trackTitle = document.getElementById("track-title");
 const trackAuthor = document.getElementById("track-author");
 const trackChapter = document.getElementById("track-chapter");
+const progressTrackLine = document.getElementById("progress-track-line");
 const progressFill = document.getElementById("progress-fill");
 const progressCurrent = document.getElementById("progress-current");
 const progressTotal = document.getElementById("progress-total");
@@ -82,6 +105,17 @@ let audioCtx = null;
 let analyser = null;
 let sourceNode = null;
 let vizFrame = null;
+let controlBusy = false;
+let authState = {
+  oauth_configured: false,
+  authenticated: false,
+  user: null,
+  control_mode: "off",
+  dj_role_name: null,
+  can_control: false,
+  reason: "",
+  csrf_token: null,
+};
 
 const visualizerSettings = {
   mode: "bars",
@@ -145,15 +179,176 @@ function formatSourceName(raw) {
   return map[raw.toLowerCase()] || raw;
 }
 
-function showToast(message) {
+function showToast(message, variant = "success") {
   if (!toastContainer) return;
   const el = document.createElement("div");
-  el.className = "toast-item toast-item--success";
+  el.className = variant === "error" ? "toast-item toast-item--error" : "toast-item toast-item--success";
   el.textContent = message;
   toastContainer.appendChild(el);
   setTimeout(() => {
     el.remove();
-  }, 2400);
+  }, 2600);
+}
+
+function canControlNow() {
+  return Boolean(authState.can_control && latestState && latestState.connected);
+}
+
+function formatLoopLabel(mode) {
+  const upper = String(mode || "OFF").toUpperCase();
+  if (upper === "TRACK") return "Loop: Track";
+  if (upper === "QUEUE") return "Loop: Queue";
+  return "Loop: Off";
+}
+
+function nextLoopMode(mode) {
+  const upper = String(mode || "OFF").toUpperCase();
+  if (upper === "OFF") return "TRACK";
+  if (upper === "TRACK") return "QUEUE";
+  return "OFF";
+}
+
+function renderAuthUi() {
+  if (!authPanel || !authLoginBtn || !authUserChip) return;
+  if (!authState.oauth_configured) {
+    authPanel.hidden = true;
+    return;
+  }
+  authPanel.hidden = false;
+  const nextTarget = `${window.location.pathname}${window.location.search}`;
+  authLoginBtn.href = `/auth/login?next=${encodeURIComponent(nextTarget)}`;
+
+  if (!authState.authenticated || !authState.user) {
+    authLoginBtn.hidden = false;
+    authUserChip.hidden = true;
+    return;
+  }
+
+  authLoginBtn.hidden = true;
+  authUserChip.hidden = false;
+  if (authUsername) {
+    authUsername.textContent = authState.user.name || authState.user.username || "Discord";
+  }
+  if (authAvatar) {
+    if (authState.user.avatar_url) {
+      authAvatar.src = authState.user.avatar_url;
+      authAvatar.hidden = false;
+    } else {
+      authAvatar.hidden = true;
+      authAvatar.removeAttribute("src");
+    }
+  }
+  if (authPermPill) {
+    authPermPill.classList.toggle("auth-perm-pill--allowed", Boolean(authState.can_control));
+    authPermPill.textContent = authState.can_control ? "Controller" : "Read-only";
+    authPermPill.title = authState.reason || "";
+  }
+}
+
+function renderControllerUi() {
+  const controllable = canControlNow();
+  if (serverControlsBar) {
+    serverControlsBar.hidden = !controllable;
+  }
+  if (queueAddForm) {
+    queueAddForm.hidden = !controllable;
+  }
+  if (!controllable) {
+    if (progressTrackLine) {
+      progressTrackLine.classList.remove("progress-track-line--seekable");
+    }
+    return;
+  }
+
+  const np = latestState ? latestState.now_playing : null;
+  const hasTrack = Boolean(np);
+  const queueCount = latestState && Array.isArray(latestState.queue) ? latestState.queue.length : 0;
+  if (srvPauseBtn) {
+    srvPauseBtn.disabled = controlBusy || !hasTrack;
+    srvPauseBtn.textContent = latestState && latestState.paused ? "Resume" : "Pause";
+  }
+  if (srvSkipBtn) {
+    srvSkipBtn.disabled = controlBusy || !hasTrack;
+  }
+  if (srvShuffleBtn) {
+    srvShuffleBtn.disabled = controlBusy || queueCount < 2;
+  }
+  if (srvLoopBtn) {
+    const mode = latestState ? latestState.loop_mode : "OFF";
+    srvLoopBtn.disabled = controlBusy;
+    srvLoopBtn.textContent = formatLoopLabel(mode);
+    srvLoopBtn.classList.toggle("ctrl-btn--active", String(mode).toUpperCase() !== "OFF");
+  }
+  if (srvAutoplayBtn) {
+    const autoplayOn = latestState ? latestState.autoplay !== false : true;
+    srvAutoplayBtn.disabled = controlBusy;
+    srvAutoplayBtn.textContent = autoplayOn ? "Autoplay: On" : "Autoplay: Off";
+    srvAutoplayBtn.classList.toggle("ctrl-btn--active", autoplayOn);
+  }
+  if (queueAddBtn) {
+    queueAddBtn.disabled = controlBusy;
+  }
+  if (progressTrackLine) {
+    const seekable = Boolean(np && !np.is_stream && Number(np.length_ms || 0) > 0);
+    progressTrackLine.classList.toggle("progress-track-line--seekable", seekable);
+  }
+}
+
+async function fetchAuthStatus() {
+  try {
+    const res = await fetch(authPath, { credentials: "same-origin" });
+    if (!res.ok) return;
+    const data = await res.json();
+    authState = data;
+    renderAuthUi();
+    renderControllerUi();
+    renderQueue();
+  } catch {
+    // keep current state on transient network failure
+  }
+}
+
+async function sendControlAction(payload, successToast = "") {
+  if (!authState.can_control || !authState.csrf_token) {
+    showToast("Discord controller access required", "error");
+    return null;
+  }
+  if (controlBusy) return null;
+  controlBusy = true;
+  renderControllerUi();
+  try {
+    const res = await fetch(controlPath, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+        "X-CSRF-Token": authState.csrf_token,
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showToast(data.error || "Controller request failed", "error");
+      if (res.status === 401 || res.status === 403) {
+        await fetchAuthStatus();
+      }
+      return null;
+    }
+    if (data && data.state) {
+      applyState(data.state);
+    }
+    if (successToast) {
+      showToast(successToast);
+    }
+    return data;
+  } catch {
+    showToast("Network error contacting server", "error");
+    return null;
+  } finally {
+    controlBusy = false;
+    renderControllerUi();
+    renderQueue();
+  }
 }
 
 function syncAccentTheme() {
@@ -255,6 +450,10 @@ function updateProgressUi() {
 function renderQueue() {
   if (!latestState || !queueListEl || !queueEmptyEl) return;
   const items = activeTab === "autoqueue" ? latestState.auto_queue || [] : latestState.queue || [];
+  const showActions = canControlNow() && activeTab === "queue";
+  if (tracklistActionsTh) {
+    tracklistActionsTh.hidden = !showActions;
+  }
   queueListEl.textContent = "";
   queueEmptyEl.hidden = items.length > 0;
   queueEmptyEl.textContent = activeTab === "autoqueue" ? "Autoplay queue is empty" : "Queue is empty";
@@ -291,6 +490,62 @@ function renderQueue() {
     tdDuration.textContent = item.is_stream ? "Live" : item.length_ms > 0 ? formatTimeMs(item.length_ms) : "--:--";
 
     tr.append(tdNum, tdTitle, tdArtist, tdDuration);
+
+    if (showActions) {
+      const tdActions = document.createElement("td");
+      tdActions.className = "tracklist-td tracklist-td--actions";
+      const wrap = document.createElement("div");
+      wrap.className = "queue-row-actions";
+
+      const upBtn = document.createElement("button");
+      upBtn.className = "ctrl-btn queue-row-btn";
+      upBtn.type = "button";
+      upBtn.textContent = "Up";
+      upBtn.disabled = controlBusy || index === 0;
+      upBtn.addEventListener("click", () => {
+        sendControlAction({
+          action: "move",
+          from_index: index,
+          to_index: index - 1,
+          expected_identifier: item.identifier || "",
+        });
+      });
+
+      const downBtn = document.createElement("button");
+      downBtn.className = "ctrl-btn queue-row-btn";
+      downBtn.type = "button";
+      downBtn.textContent = "Down";
+      downBtn.disabled = controlBusy || index >= items.length - 1;
+      downBtn.addEventListener("click", () => {
+        sendControlAction({
+          action: "move",
+          from_index: index,
+          to_index: index + 1,
+          expected_identifier: item.identifier || "",
+        });
+      });
+
+      const removeBtn = document.createElement("button");
+      removeBtn.className = "ctrl-btn queue-row-btn";
+      removeBtn.type = "button";
+      removeBtn.textContent = "Remove";
+      removeBtn.disabled = controlBusy;
+      removeBtn.addEventListener("click", async () => {
+        const res = await sendControlAction({
+          action: "remove",
+          index,
+          expected_identifier: item.identifier || "",
+        });
+        if (res && res.removed_title) {
+          showToast(`Removed ${res.removed_title}`);
+        }
+      });
+
+      wrap.append(upBtn, downBtn, removeBtn);
+      tdActions.appendChild(wrap);
+      tr.appendChild(tdActions);
+    }
+
     queueListEl.appendChild(tr);
   });
 }
@@ -366,6 +621,7 @@ function applyState(state) {
   }
 
   updateProgressUi();
+  renderControllerUi();
   renderQueue();
 }
 
@@ -537,6 +793,98 @@ if (listenBtn) {
   listenBtn.addEventListener("click", toggleListen);
 }
 
+if (authLogoutBtn) {
+  authLogoutBtn.addEventListener("click", async () => {
+    if (!authState.csrf_token) return;
+    try {
+      await fetch("/auth/logout", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "X-CSRF-Token": authState.csrf_token },
+      });
+    } finally {
+      await fetchAuthStatus();
+    }
+  });
+}
+
+if (srvPauseBtn) {
+  srvPauseBtn.addEventListener("click", () => {
+    const paused = Boolean(latestState && latestState.paused);
+    sendControlAction({ action: paused ? "resume" : "pause" });
+  });
+}
+
+if (srvSkipBtn) {
+  srvSkipBtn.addEventListener("click", () => {
+    sendControlAction({ action: "skip" }, "Skipped track");
+  });
+}
+
+if (srvShuffleBtn) {
+  srvShuffleBtn.addEventListener("click", () => {
+    sendControlAction({ action: "shuffle" }, "Shuffled queue");
+  });
+}
+
+if (srvLoopBtn) {
+  srvLoopBtn.addEventListener("click", () => {
+    const currentMode = latestState ? latestState.loop_mode : "OFF";
+    const nextMode = nextLoopMode(currentMode);
+    sendControlAction({ action: "loop", mode: nextMode }, `Loop set to ${nextMode.toLowerCase()}`);
+  });
+}
+
+if (srvAutoplayBtn) {
+  srvAutoplayBtn.addEventListener("click", () => {
+    const currentlyOn = latestState ? latestState.autoplay !== false : true;
+    sendControlAction(
+      { action: "autoplay", enabled: !currentlyOn },
+      !currentlyOn ? "Autoplay enabled" : "Autoplay disabled",
+    );
+  });
+}
+
+if (progressTrackLine) {
+  progressTrackLine.addEventListener("click", (event) => {
+    if (!canControlNow() || !latestState || !latestState.now_playing) return;
+    const np = latestState.now_playing;
+    const totalMs = Number(np.length_ms || 0);
+    if (np.is_stream || totalMs <= 0) return;
+    const rect = progressTrackLine.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+    const positionMs = Math.round(ratio * totalMs);
+    sendControlAction({ action: "seek", position_ms: positionMs });
+  });
+}
+
+if (queueAddForm && queueAddInput) {
+  queueAddForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const rawUrl = queueAddInput.value.trim();
+    if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
+      showToast("Enter an http:// or https:// track or playlist URL", "error");
+      return;
+    }
+    const playNext = Boolean(queueAddNextCheckbox && queueAddNextCheckbox.checked);
+    const result = await sendControlAction({ action: "add", url: rawUrl, play_next: playNext });
+    if (result) {
+      queueAddInput.value = "";
+      if (queueAddNextCheckbox) queueAddNextCheckbox.checked = false;
+      const count = Number(result.added || 1);
+      const label = count > 1 ? `Added ${count} tracks` : `Added ${result.title || "track"}`;
+      showToast(label);
+    }
+  });
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    fetchAuthStatus();
+  }
+});
+
 if (copyStreamBtn) {
   copyStreamBtn.addEventListener("click", async () => {
     const fullUrl = `${window.location.origin}${streamPath}`;
@@ -669,6 +1017,7 @@ function connectSse() {
 loadSettings();
 syncAccentTheme();
 setInterval(updateProgressUi, 500);
+fetchAuthStatus();
 
 fetch(npPath)
   .then((res) => (res.ok ? res.json() : null))

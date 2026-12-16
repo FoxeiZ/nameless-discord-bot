@@ -15,7 +15,9 @@ from nameless.config import (
     NamelessMusicConfig,
     NamelessMusicDownloaderConfig,
     NamelessWebRadio,
+    NamelessWebRadioOAuth,
     NamelessWebRadioStation,
+    ensure_webradio_session_secret,
     interpolate_env_vars,
     load_config,
     nameless_config,
@@ -469,3 +471,37 @@ def test_webradio_config_rejects_legacy_companion_keys_and_invalid_ports() -> No
 
     with pytest.raises(ValidationError):
         NamelessConfig.model_validate({"webradio": {"max_listeners_per_guild": 0}})
+
+
+def test_webradio_oauth_config_defaults_env_and_validation(monkeypatch: pytest.MonkeyPatch) -> None:
+    defaults = NamelessWebRadioOAuth()
+    assert defaults.client_id == ""
+    assert defaults.client_secret == ""
+    assert defaults.session_secret == ""
+    assert defaults.redirect_uri == ""
+    assert defaults.session_ttl_seconds == 604800
+    assert defaults.action_cooldown_seconds == 0.75
+
+    example_cfg = load_config(Path("nameless.example.toml"))
+    assert example_cfg.webradio.oauth.session_ttl_seconds == 604800
+    assert example_cfg.webradio.oauth.action_cooldown_seconds == 0.75
+
+    monkeypatch.setenv("DISCORD_OAUTH_CLIENT_ID", "client-123")
+    monkeypatch.setenv("DISCORD_OAUTH_CLIENT_SECRET", "secret-456")
+    monkeypatch.setenv("WEBRADIO_SESSION_SECRET", "session-789")
+    env_cfg = NamelessWebRadio()
+    assert env_cfg.oauth.client_id == "client-123"
+    assert env_cfg.oauth.client_secret == "secret-456"
+    assert env_cfg.oauth.session_secret == "session-789"
+
+    monkeypatch.delenv("WEBRADIO_SESSION_SECRET")
+    ephemeral_cfg = NamelessWebRadio()
+    generated = ensure_webradio_session_secret(ephemeral_cfg)
+    assert generated
+    assert ensure_webradio_session_secret(ephemeral_cfg) == generated
+
+    with pytest.raises(ValidationError):
+        NamelessWebRadioOAuth(session_ttl_seconds=30)
+
+    with pytest.raises(ValidationError):
+        NamelessWebRadioOAuth(action_cooldown_seconds=-0.1)

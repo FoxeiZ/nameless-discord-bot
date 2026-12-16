@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from sqlmodel import col, or_, select
 
 from nameless.db.models.webradio import (
+    VALID_CONTROL_MODES,
     VALID_STATION_STATUS_MODES,
     WebRadioSettings,
     generate_listen_token,
@@ -94,6 +95,32 @@ class WebRadioRepository(BaseRepository[WebRadioSettings]):
             validated = self._validate_station_status_mode(mode)
         settings = await self.get_or_create_settings(guild_id)
         settings.station_status_mode = validated
+        settings.updated_at = datetime.now(UTC)
+        return await self._commit_and_refresh(settings)
+
+    @staticmethod
+    def _validate_control_mode(mode: str) -> str:
+        normalized = mode.strip().lower()
+        if normalized not in VALID_CONTROL_MODES:
+            valid = ", ".join(VALID_CONTROL_MODES)
+            raise ValueError(f"control_mode must be one of {valid}, got {mode!r}")
+        return normalized
+
+    async def set_control_settings(
+        self,
+        guild_id: int,
+        *,
+        control_mode: str | None = None,
+        dj_role_id: int | None = None,
+        clear_dj_role: bool = False,
+    ) -> WebRadioSettings:
+        settings = await self.get_or_create_settings(guild_id)
+        if control_mode is not None:
+            settings.control_mode = self._validate_control_mode(control_mode)
+        if clear_dj_role:
+            settings.dj_role_id = None
+        elif dj_role_id is not None:
+            settings.dj_role_id = dj_role_id
         settings.updated_at = datetime.now(UTC)
         return await self._commit_and_refresh(settings)
 

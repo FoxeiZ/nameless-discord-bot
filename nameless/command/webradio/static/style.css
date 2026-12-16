@@ -800,6 +800,146 @@ body {
   border-color: rgba(34, 197, 94, 0.45);
 }
 
+.toast-item--error {
+  border-color: rgba(239, 68, 68, 0.55);
+  color: #fecaca;
+}
+
+/* discord controller auth & server controls */
+.auth-panel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.auth-user-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 4px 3px 8px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--line-hairline);
+  border-radius: var(--radius-sm);
+}
+
+.auth-avatar {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.auth-username {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auth-perm-pill {
+  padding: 2px 7px;
+  font-size: 0.72rem;
+}
+
+.auth-perm-pill--allowed {
+  border-color: rgba(34, 197, 94, 0.45);
+  color: #86efac;
+}
+
+.auth-login-btn,
+.auth-logout-btn {
+  padding: 5px 10px;
+  font-size: 0.78rem;
+}
+
+.progress-track-line--seekable {
+  height: 7px;
+  cursor: pointer;
+}
+
+.server-controls-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--line-hairline);
+  border-radius: var(--radius-md);
+  flex-wrap: wrap;
+}
+
+.server-controls-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.server-controls-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.queue-add-form {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.queue-add-input {
+  flex: 1 1 260px;
+  min-width: 0;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--line-hairline-bright);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.84rem;
+  padding: 8px 12px;
+  outline: none;
+  transition: border-color var(--transition-fast);
+}
+
+.queue-add-input:focus {
+  border-color: var(--accent-primary);
+}
+
+.queue-add-next {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.tracklist-th--actions,
+.tracklist-td--actions {
+  width: 120px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.queue-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.queue-row-btn {
+  padding: 4px 8px;
+  font-size: 0.74rem;
+}
+
 /* public station directory */
 .stations-section {
   display: flex;
@@ -940,5 +1080,14 @@ body {
 
   .tracklist-artist-text {
     max-width: 140px;
+  }
+
+  .server-controls-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .queue-add-form {
+    align-items: stretch;
   }
 }

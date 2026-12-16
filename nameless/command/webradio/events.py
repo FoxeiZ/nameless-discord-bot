@@ -41,6 +41,8 @@ class RadioGuildState:
     connected: bool = False
     sponsorblock_skips: int = 0
     listener_count: int = 0
+    loop_mode: str = "OFF"
+    autoplay: bool = True
     position_synced_at: float | None = field(default=None, repr=False)
 
     def mark_position_synced(self, synced_at: float | None = None) -> None:
@@ -69,6 +71,8 @@ class RadioGuildState:
             "connected": self.connected,
             "sponsorblock_skips": self.sponsorblock_skips,
             "listener_count": self.listener_count,
+            "loop_mode": self.loop_mode,
+            "autoplay": self.autoplay,
         }
 
 
