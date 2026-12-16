@@ -5,8 +5,8 @@ import contextlib
 import hmac
 import ipaddress
 import logging
-import random
 import time
+from collections import deque
 from typing import TYPE_CHECKING, Any, Literal, cast, final, override
 
 import discord
@@ -22,6 +22,10 @@ from nameless.command.webradio.auth import ControlPermissionResult, SessionUser
 from nameless.command.webradio.controller import execute_player_control_action
 from nameless.command.webradio.events import RadioTrackInfo
 from nameless.command.webradio.hub import WebRadioHubRegistry
+from nameless.command.webradio.playlist_fallback import (
+    load_tracks_with_playlist_fallback,
+    resolve_urls_to_pomice_tracks,
+)
 from nameless.command.webradio.server import ControlActionError, OAuthRuntimeSettings, WebRadioHttpServer
 from nameless.command.webradio.ws_receiver import WebRadioWsReceiver
 from nameless.config import ensure_webradio_session_secret, ensure_webradio_ws_secret
@@ -109,6 +113,8 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         self._last_station_reseed_at: float = 0.0
         self._station_manual_disconnect: bool = False
         self._station_reconnect_task: asyncio.Task[None] | None = None
+        self._station_pending_urls: deque[str] = deque()
+        self._station_topup_task: asyncio.Task[None] | None = None
 
     def _get_lock(self, guild_id: int) -> asyncio.Lock:
         lock = self._lifecycle_locks.get(guild_id)
@@ -176,6 +182,12 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
             with contextlib.suppress(asyncio.CancelledError):
                 await self._station_reconnect_task
         self._station_reconnect_task = None
+        if self._station_topup_task is not None and not self._station_topup_task.done():
+            self._station_topup_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._station_topup_task
+        self._station_topup_task = None
+        self._station_pending_urls.clear()
         await self.http_server.stop()
         await self.ws_receiver.stop()
         await self.registry.close_all()
@@ -297,7 +309,12 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
             if player is None or not getattr(player, "is_connected", False):
                 raise ControlActionError(409, "Bot is not connected to a voice channel.")
 
-            event_name, extra = await execute_player_control_action(player, member, body)
+            event_name, extra = await execute_player_control_action(
+                player,
+                member,
+                body,
+                dl_config=self.bot.config.music_downloader,
+            )
             position_override = extra.get("position_ms")
             self.sync_player_state(
                 player,
@@ -624,28 +641,13 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         finally:
             player._retrying_stale_wake = False
 
-    async def seed_station_player(self, player: CustomPlayer, *, allow_idle_sleep: bool) -> bool:
-        station = self.config.station
-        query = station.seed_query.strip()
-        if not query:
-            self.sync_player_state(player, event_name="state")
-            await self.update_station_status_message(player)
-            return False
-
-        try:
-            results = await player.get_tracks(query)
-        except Exception as exc:
-            logger.warning("Failed to load 24/7 station seed query %r: %s", query, exc)
-            return False
-
-        tracks = list(results.tracks) if isinstance(results, pomice.Playlist) else (list(results) if results else [])
-        if not tracks:
-            logger.warning("24/7 station seed query %r returned no tracks", query)
-            return False
-
-        if station.shuffle_seed:
-            random.shuffle(tracks)
-
+    async def _start_station_batch(
+        self,
+        player: CustomPlayer,
+        tracks: list[pomice.Track],
+        *,
+        allow_idle_sleep: bool,
+    ) -> None:
         bot_user = self.bot.user
         for item in tracks:
             if bot_user is not None:
@@ -664,12 +666,97 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
 
         self.sync_player_state(player, event_name="nowplaying")
         await self.update_station_status_message(player)
+
+    async def seed_station_player(self, player: CustomPlayer, *, allow_idle_sleep: bool) -> bool:
+        station = self.config.station
+        query = station.seed_query.strip()
+        if not query:
+            self.sync_player_state(player, event_name="state")
+            await self.update_station_status_message(player)
+            return False
+
+        try:
+            tracks, remaining_urls = await load_tracks_with_playlist_fallback(
+                player,
+                query,
+                config=self.bot.config.music_downloader,
+                batch_limit=15,
+                max_extract=500,
+                shuffle_fallback=station.shuffle_seed,
+            )
+        except Exception as exc:
+            logger.warning("Failed to load 24/7 station seed query %r: %s", query, exc)
+            self.sync_player_state(player, event_name="state")
+            await self.update_station_status_message(player)
+            return False
+
+        if not tracks:
+            logger.warning("24/7 station seed query %r returned no tracks", query)
+            self.sync_player_state(player, event_name="state")
+            await self.update_station_status_message(player)
+            return False
+
+        self._station_pending_urls = deque(remaining_urls)
+        await self._start_station_batch(player, tracks, allow_idle_sleep=allow_idle_sleep)
         return True
+
+    def _schedule_station_topup(self, player: CustomPlayer) -> None:
+        guild = getattr(player, "guild", None)
+        if guild is None or not self.is_station_guild(guild.id):
+            return
+        if not self._station_pending_urls or len(player.queue) >= 5:
+            return
+        if getattr(self.bot, "is_shutting_down", False) is True:
+            return
+        if self._station_topup_task is not None and not self._station_topup_task.done():
+            return
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._station_topup_task = asyncio.create_task(
+            self._run_station_topup(guild.id),
+            name=f"webradio_station_topup_{guild.id}",
+        )
+
+    async def _run_station_topup(self, guild_id: int) -> None:
+        try:
+            player = self._get_guild_player(guild_id)
+            if player is None or not self._station_pending_urls:
+                return
+            batch = [self._station_pending_urls.popleft() for _ in range(min(10, len(self._station_pending_urls)))]
+            resolved = await resolve_urls_to_pomice_tracks(player, batch)
+            if not resolved:
+                return
+            async with self._get_lock(guild_id):
+                live_player = self._get_guild_player(guild_id)
+                if live_player is None:
+                    return
+                bot_user = self.bot.user
+                for item in resolved:
+                    if bot_user is not None:
+                        item.requester = bot_user
+                    live_player.queue.put(item)
+                self.sync_player_state(live_player, event_name="queue")
+                await self.update_station_status_message(live_player)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.debug("Failed to top up 24/7 station queue on guild %s: %s", guild_id, exc)
+        finally:
+            if self._station_topup_task is asyncio.current_task():
+                self._station_topup_task = None
 
     async def reseed_station(self, player: CustomPlayer, *, allow_idle_sleep: bool = False) -> bool:
         guild = getattr(player, "guild", None)
         if guild is None or not self.is_station_guild(guild.id):
             return False
+        if self._station_pending_urls:
+            batch = [self._station_pending_urls.popleft() for _ in range(min(15, len(self._station_pending_urls)))]
+            resolved = await resolve_urls_to_pomice_tracks(player, batch)
+            if resolved:
+                await self._start_station_batch(player, resolved, allow_idle_sleep=allow_idle_sleep)
+                return True
         now = time.monotonic()
         if (now - self._last_station_reseed_at) < 15.0:
             return False
@@ -881,6 +968,7 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         self.clear_guild_state(guild_id)
         if self.is_station_guild(guild_id):
             self._station_status_message = None
+            self._station_pending_urls.clear()
             self.schedule_station_reconnect(guild_id)
             return
         if self.config.restore_public_stations:
@@ -936,6 +1024,7 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         hub.state.autoplay = bool(getattr(player, "is_autoplay_enabled", True))
         hub.state.mark_position_synced()
         hub.update_state(event_name=event_name, guild_name=guild.name)
+        self._schedule_station_topup(player)
 
     def sync_player_position(self, player: CustomPlayer) -> None:
         guild = getattr(player, "guild", None)

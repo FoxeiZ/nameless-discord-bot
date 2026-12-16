@@ -16,6 +16,7 @@ from nameless.command.music.player_manager import PlayerManager
 from nameless.command.webradio.auth import SessionUser
 from nameless.command.webradio.cog import WebRadioCog
 from nameless.command.webradio.controller import validate_web_add_url
+from nameless.command.webradio.playlist_fallback import is_youtube_playlist_url
 from nameless.command.webradio.server import ControlActionError
 from nameless.config import NamelessConfig, NamelessWebRadio, NamelessWebRadioStation
 from nameless.db import WebRadioRepository, db
@@ -404,5 +405,67 @@ async def test_station_unexpected_drop_reconnects_and_manual_disconnect_stops() 
         after_state = MagicMock(spec=discord.VoiceState, channel=None)
         await music_cog.on_voice_state_update(bot_member, before_state, after_state)
         assert cog._station_reconnect_task is not None
+    finally:
+        await cog.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_station_playlist_ytdlp_fallback_batches_and_reseeds() -> None:
+    assert is_youtube_playlist_url("https://music.youtube.com/playlist?list=PLOgTB25V_ClU") is True
+    assert is_youtube_playlist_url("https://www.youtube.com/playlist?list=PL123") is True
+    assert is_youtube_playlist_url("https://youtube.com/watch?v=abc") is False
+    assert is_youtube_playlist_url("https://soundcloud.com/artist/sets/mix") is False
+
+    station = NamelessWebRadioStation(
+        enabled=True,
+        guild_id=9401,
+        channel_id=9402,
+        seed_query="https://music.youtube.com/playlist?list=PLOgTB25V_ClU",
+    )
+    bot = _make_mock_bot(station=station)
+    cog = WebRadioCog(bot, start_servers=False)
+    cog._token_cache[9401] = (True, "tok")
+    guild = MagicMock(spec=discord.Guild, id=9401, name="Fallback Guild")
+    guild.voice_client = None
+    bot.get_guild = MagicMock(return_value=guild)
+    player, _ = _make_player(guild)
+    guild.voice_client = player
+
+    async def _fake_get_tracks(identifier: str) -> list[pomice.Track]:
+        if "list=" in identifier:
+            raise pomice.TrackLoadError("Could not find tracks from playlist.")
+        vid = identifier.rsplit("v=", maxsplit=1)[-1]
+        return [_make_track(vid, f"Track {vid}")]
+
+    cast("Any", player).get_tracks = AsyncMock(side_effect=_fake_get_tracks)
+    fake_urls = [f"https://www.youtube.com/watch?v=vid{i}" for i in range(18)]
+
+    try:
+        with patch(
+            "nameless.command.webradio.playlist_fallback.extract_youtube_playlist_urls",
+            new=AsyncMock(return_value=fake_urls),
+        ) as extract_mock:
+            ok = await cog.seed_station_player(player, allow_idle_sleep=True)
+            assert ok is True
+            assert extract_mock.await_count == 1
+            assert player.current is not None
+            assert player.current.identifier == "vid0"
+            assert player._paused is True
+            assert len(player.queue) == 14
+            assert list(cog._station_pending_urls) == [
+                "https://www.youtube.com/watch?v=vid15",
+                "https://www.youtube.com/watch?v=vid16",
+                "https://www.youtube.com/watch?v=vid17",
+            ]
+
+            player.queue.clear()
+            reseed_ok = await cog.reseed_station(player, allow_idle_sleep=False)
+            assert reseed_ok is True
+            # served from remaining pending URLs without hitting extract_youtube_playlist_urls again
+            assert extract_mock.await_count == 1
+            assert player.current is not None
+            assert player.current.identifier == "vid15"
+            assert [t.identifier for t in list(player.queue)] == ["vid16", "vid17"]
+            assert len(cog._station_pending_urls) == 0
     finally:
         await cog.shutdown()

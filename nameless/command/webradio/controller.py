@@ -8,7 +8,9 @@ from typing import TYPE_CHECKING, Any, TypeGuard
 
 import pomice
 
+from nameless.command.webradio.playlist_fallback import load_tracks_with_playlist_fallback
 from nameless.command.webradio.server import ControlActionError
+from nameless.config import NamelessMusicDownloaderConfig
 
 if TYPE_CHECKING:
     import discord
@@ -86,19 +88,34 @@ async def _handle_add(
     player: CustomPlayer,
     member: discord.Member | None,
     body: dict[str, Any],
+    *,
+    dl_config: NamelessMusicDownloaderConfig | None = None,
 ) -> tuple[str, dict[str, Any]]:
     url = validate_web_add_url(body.get("url"))
     raw_play_next = body.get("play_next", False)
     if not isinstance(raw_play_next, bool):
         raise ControlActionError(400, "play_next must be a boolean.")
 
+    effective_dl_cfg = dl_config
+    if effective_dl_cfg is None:
+        bot_cfg: object = getattr(getattr(player, "_bot", None), "config", None)
+        bot_dl: object = getattr(bot_cfg, "music_downloader", None)
+        effective_dl_cfg = (
+            bot_dl if isinstance(bot_dl, NamelessMusicDownloaderConfig) else NamelessMusicDownloaderConfig()
+        )
+
     try:
-        results = await player.get_tracks(url)
+        tracks, _ = await load_tracks_with_playlist_fallback(
+            player,
+            url,
+            config=effective_dl_cfg,
+            batch_limit=25,
+            max_extract=25,
+        )
     except Exception as exc:
         logger.warning("WebRadio link load failed for %r: %s", url, exc)
         raise ControlActionError(400, "Failed to load tracks from that link.") from exc
 
-    tracks = list(results.tracks) if isinstance(results, pomice.Playlist) else (list(results) if results else [])
     if not tracks:
         raise ControlActionError(404, "No playable tracks found at that link.")
 
@@ -132,6 +149,8 @@ async def execute_player_control_action(
     player: CustomPlayer,
     member: discord.Member | None,
     body: dict[str, Any],
+    *,
+    dl_config: NamelessMusicDownloaderConfig | None = None,
 ) -> tuple[str, dict[str, Any]]:
     raw_action = body.get("action")
     if not isinstance(raw_action, str) or not raw_action.strip():
@@ -234,6 +253,6 @@ async def execute_player_control_action(
         return "queue", {}
 
     if action == "add":
-        return await _handle_add(player, member, body)
+        return await _handle_add(player, member, body, dl_config=dl_config)
 
     raise ControlActionError(400, f"Unsupported controller action: {action}")
