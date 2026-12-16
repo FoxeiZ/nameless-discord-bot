@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service
 class AudioTapExtension(
     private val config: RadioConfig,
     private val relaySink: RelaySink,
+    private val tapTracker: TapStateTracker,
 ) : AudioFilterExtension {
     private val log = LoggerFactory.getLogger(AudioTapExtension::class.java)
 
@@ -47,7 +48,8 @@ class AudioTapExtension(
             val encoder = OpusFrameEncoder(format.channelCount, opusCodec) { opusBytes ->
                 relaySink.sendOpus(guildId, opusBytes)
             }
-            AudioTapFilter(guildId, output, encoder, relaySink)
+            val handle = tapTracker.registerTap(guildId)
+            AudioTapFilter(guildId, output, encoder, relaySink) { handle.close() }
         }.onFailure { ex ->
             log.warn("Failed to initialize lavaradio filter for guild {}: {}", guildId, ex.message)
         }.getOrDefault(output)

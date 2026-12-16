@@ -8,6 +8,7 @@ class AudioTapFilter(
     private val output: FloatPcmAudioFilter,
     private val encoder: OpusFrameEncoder,
     private val relaySink: RelaySink,
+    private val onClose: () -> Unit = {},
 ) : FloatPcmAudioFilter {
     private val log = LoggerFactory.getLogger(AudioTapFilter::class.java)
 
@@ -42,6 +43,7 @@ class AudioTapFilter(
 
     override fun close() {
         runCatching {
+            onClose()
             encoder.close()
             relaySink.sendReset(guildId)
         }.onFailure { ex ->

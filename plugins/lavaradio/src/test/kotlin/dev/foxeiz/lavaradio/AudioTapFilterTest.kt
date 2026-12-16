@@ -58,7 +58,7 @@ class AudioTapFilterTest {
             override fun sendOpus(guildId: Long, opusBytes: ByteArray) {}
             override fun sendReset(guildId: Long) {}
         }
-        val extension = AudioTapExtension(config, relay)
+        val extension = AudioTapExtension(config, relay, NoOpTapStateTracker)
         val downstream = RecordingFilter()
 
         val disabledJson = Json.parseToJsonElement("""{"enabled": false, "guildId": "123456"}""")
@@ -87,8 +87,16 @@ class AudioTapFilterTest {
                 throw IllegalStateException("simulated native failure")
             }
         }
+        var onCloseCalls = 0
         val encoder = OpusFrameEncoder(channelCount = 2, codec = throwingCodec) {}
-        val filter = AudioTapFilter(guildId = 999L, output = downstream, encoder = encoder, relaySink = relay)
+        val filter = AudioTapFilter(
+            guildId = 999L,
+            output = downstream,
+            encoder = encoder,
+            relaySink = relay,
+        ) {
+            onCloseCalls += 1
+        }
 
         val samples = arrayOf(FloatArray(960) { 0.1f }, FloatArray(960) { 0.1f })
         filter.process(samples, 0, 960)
@@ -100,6 +108,7 @@ class AudioTapFilterTest {
         assertEquals(1, downstream.seekCalls)
         assertEquals(1, downstream.flushCalls)
         assertEquals(1, downstream.closeCalls)
+        assertEquals(1, onCloseCalls)
         assertEquals(listOf(999L, 999L), resetGuilds)
     }
 }
