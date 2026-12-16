@@ -18,6 +18,7 @@ class PlayerSettings(BaseUUIDModel, table=True):
     autoplay: bool = Field(default=True, nullable=False)
     sponsorblock_mode: str = Field(default="music", nullable=False)
     sponsorblock_categories: str | None = Field(default=None)
+    youtube_visitor_data: str | None = Field(default=None)
 
     Guild: Optional["Guild"] = Relationship(back_populates="PlayerSettings")
 

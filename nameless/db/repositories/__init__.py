@@ -11,6 +11,7 @@ from nameless.db.repositories.chatbot import (
 from nameless.db.repositories.guild import GuildRepository, UserRepository
 from nameless.db.repositories.music import (
     ArtistPlayStat,
+    GuildAutoplayContext,
     MusicListeningStats,
     MusicStatsRepository,
     PlayerSettingsRepository,
@@ -25,6 +26,7 @@ __all__ = [
     "ChatbotMessageRepository",
     "ChatbotSettingsRepository",
     "ChatbotUserPrivacyRepository",
+    "GuildAutoplayContext",
     "GuildRepository",
     "MusicListeningStats",
     "MusicStatsRepository",

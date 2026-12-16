@@ -201,6 +201,11 @@ class MusicListenersMixin(MusicCogBase):
         # chapters and SponsorBlock skip stats are reset in CustomPlayer.play() and on_pomice_track_end()
         # because sponsorblock-plugin emits ChaptersLoaded / early SegmentSkipped before TrackStartEvent
         await self._record_track_play_event(player, track)
+        queue = getattr(player, "queue", None)
+        if getattr(queue, "loop_mode", None) != pomice.LoopMode.TRACK:
+            record_history = getattr(player, "record_history_track", None)
+            if callable(record_history):
+                record_history(track)
         await self._sync_player_snapshot(player)
         await self._sync_webradio(player, event_name="nowplaying", sync_filter=True)
         await self._update_station_status(player)

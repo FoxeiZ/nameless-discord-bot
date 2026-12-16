@@ -4,17 +4,20 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import re
 from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast, final, override
+from urllib.parse import parse_qs, urlparse
 
 import discord
 import httpx
 import pomice
 from pomice import events as pomice_events
 
+from nameless.command.music.exceptions import AutoplayPopulateError
 from nameless.command.music.node import ResumableNode
 from nameless.command.music.player.presets import FilterPreset, apply_preset_to_player
 from nameless.command.music.player.sponsorblock import (
@@ -24,19 +27,42 @@ from nameless.command.music.player.sponsorblock import (
 )
 from nameless.custom.track_cache import track_info_cache
 
-from ..exceptions import AutoplayPopulateError
-
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Iterable, Mapping
+    from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+    from collections.abc import Set as AbstractSet
     from typing import Any
 
     from discord.abc import Messageable
     from discord.ext.commands.context import Context
 
     from nameless import Nameless
+    from nameless.db.repositories.music import GuildAutoplayContext
 
 
-__all__ = ["CustomPlayer", "CustomQueue", "LavaRadioFilter", "SponsorBlockSegment", "TrackChapter"]
+__all__ = [
+    "CustomPlayer",
+    "CustomQueue",
+    "LavaRadioFilter",
+    "RelatedTrackCandidate",
+    "SponsorBlockSegment",
+    "TrackChapter",
+    "get_youtube_music_related_candidates",
+    "get_youtube_music_related_tracks",
+    "mint_youtube_visitor_data",
+    "rank_autoplay_candidates",
+]
+
+YOUTUBE_MUSIC_API_KEY = "AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30"
+YOUTUBE_MUSIC_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:88.0) Gecko/20100101 Firefox/88.0"
+
+
+@dataclass(frozen=True, slots=True)
+class RelatedTrackCandidate:
+    video_id: str
+    url: str
+    title: str = ""
+    author: str = ""
+    mix_index: int = 0
 
 
 class LavaRadioFilter(pomice.Filter):
@@ -298,13 +324,87 @@ async def get_youtube_related_tracks(current_track_id: str) -> list[str]:
         return related_tracks
 
 
-def _parser_youtube_music_related_tracks(item: Mapping[str, Any]) -> str | None:
+def _build_youtube_music_client_context(visitor_data: str | None = None) -> dict[str, Any]:
+    client: dict[str, Any] = {
+        "hl": "en",
+        "gl": "US",
+        "clientName": "WEB_REMIX",
+        "clientVersion": "1.20220918.01.00",
+        "originalUrl": "https://www.youtube.com",
+        "platform": "DESKTOP",
+    }
+    if visitor_data:
+        client["visitorData"] = visitor_data
+    return client
+
+
+def _build_youtube_music_headers(visitor_data: str | None = None) -> dict[str, str]:
+    headers = {"User-Agent": YOUTUBE_MUSIC_USER_AGENT}
+    if visitor_data:
+        headers["X-Goog-Visitor-Id"] = visitor_data
+    return headers
+
+
+def _extract_youtube_video_id(value: str) -> str:
+    text = value.strip()
+    if not text:
+        return ""
+    if "://" not in text and "/" not in text and "?" not in text:
+        return text
+    parsed = urlparse(text)
+    query_id = parse_qs(parsed.query).get("v")
+    if query_id and query_id[0]:
+        return query_id[0].strip()
+    if parsed.hostname and "youtu.be" in parsed.hostname:
+        segment = parsed.path.strip("/").split("/", 1)[0]
+        if segment:
+            return segment.strip()
+    return text
+
+
+def _extract_track_identifier(item: pomice.Track | str | RelatedTrackCandidate) -> str:
+    if isinstance(item, RelatedTrackCandidate):
+        return item.video_id
+    if isinstance(item, str):
+        return _extract_youtube_video_id(item)
+    identifier = getattr(item, "identifier", None)
+    if isinstance(identifier, str) and identifier.strip():
+        return identifier.strip()
+    uri = getattr(item, "uri", None)
+    if isinstance(uri, str) and uri.strip():
+        return _extract_youtube_video_id(uri)
+    return ""
+
+
+async def mint_youtube_visitor_data() -> str | None:
+    payload = {"context": {"client": _build_youtube_music_client_context()}}
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as session:
+            response = await session.post(
+                f"https://music.youtube.com/youtubei/v1/visitor_id?key={YOUTUBE_MUSIC_API_KEY}&alt=json",
+                json=payload,
+                headers=_build_youtube_music_headers(),
+            )
+    except httpx.HTTPError as exc:
+        logging.warning("Failed to mint YouTube visitorData: %s", exc)
+        return None
+
+    if response.status_code != 200:
+        logging.warning("Failed to mint YouTube visitorData, status code: %s", response.status_code)
+        return None
+
+    data = cast("dict[str, Any]", response.json())
+    raw_visitor = get_and_cast(data, ("responseContext", "visitorData"), "")
+    return raw_visitor.strip() if isinstance(raw_visitor, str) and raw_visitor.strip() else None
+
+
+def _parse_youtube_music_candidate(item: Mapping[str, Any], *, mix_index: int = 0) -> RelatedTrackCandidate | None:
     panel_renderer = item.get("playlistPanelVideoRenderer")
     if not panel_renderer:
         return None
 
     video_id = panel_renderer.get("videoId")
-    if not video_id:
+    if not isinstance(video_id, str) or not video_id.strip():
         return None
 
     duration = time_string_to_seconds(
@@ -322,75 +422,186 @@ def _parser_youtube_music_related_tracks(item: Mapping[str, Any]) -> str | None:
     if duration < 30 or duration > 540:
         return None
 
-    return f"https://www.youtube.com/watch?v={video_id}"
+    clean_id = video_id.strip()
+    title = get_and_cast(panel_renderer, ("title", "runs", 0, "text"), "")
+    author = get_and_cast(panel_renderer, ("shortBylineText", "runs", 0, "text"), "") or get_and_cast(
+        panel_renderer,
+        ("longBylineText", "runs", 0, "text"),
+        "",
+    )
+    return RelatedTrackCandidate(
+        video_id=clean_id,
+        url=f"https://www.youtube.com/watch?v={clean_id}",
+        title=title.strip() if isinstance(title, str) else "",
+        author=author.strip() if isinstance(author, str) else "",
+        mix_index=mix_index,
+    )
 
 
-@track_info_cache
-async def get_youtube_music_related_tracks(current_track_id: str) -> list[str]:
+def _parser_youtube_music_related_tracks(item: Mapping[str, Any]) -> str | None:
+    candidate = _parse_youtube_music_candidate(item)
+    return candidate.url if candidate is not None else None
+
+
+async def _fetch_youtube_music_next(
+    current_track_id: str,
+    visitor_data: str | None = None,
+) -> tuple[tuple[RelatedTrackCandidate, ...], str | None]:
+    clean_id = current_track_id.strip()
+    if not clean_id:
+        return (), None
+
     body = {
         "context": {
-            "client": {
-                "hl": "en",
-                "gl": "US",
-                "clientName": "WEB_REMIX",
-                "clientVersion": "1.20220918.01.00",
-                "originalUrl": "https://www.youtube.com",
-                "platform": "DESKTOP",
-            },
+            "client": _build_youtube_music_client_context(visitor_data),
         },
         "enablePersistentPlaylistPanel": True,
         "isAudioOnly": True,
         "tunerSettingValue": "AUTOMIX_SETTING_NORMAL",
-        "playlistId": f"RDAMVM{current_track_id}",
+        "playlistId": f"RDAMVM{clean_id}",
         "params": "wAEB",
     }
-    async with httpx.AsyncClient() as session:
-        response = await session.post(
-            "https://music.youtube.com/youtubei/v1/next?key=AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30&alt=json",
-            json=body,
-            headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:88.0) Gecko/20100101 Firefox/88.0",
-            },
-        )
-
-        if response.status_code != 200:
-            logging.error(f"failed to fetch related tracks, status code: {response.status_code}")
-            return []
-
-        data: dict[str, Any] = response.json()
-        try:
-            sections = get_and_cast(
-                data,
-                (
-                    "contents",
-                    "singleColumnMusicWatchNextResultsRenderer",
-                    "tabbedRenderer",
-                    "watchNextTabbedResultsRenderer",
-                    "tabs",
-                    0,
-                    "tabRenderer",
-                    "content",
-                    "musicQueueRenderer",
-                    "content",
-                    "playlistPanelRenderer",
-                    "contents",
-                ),
-                [],
-                strict=True,
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as session:
+            response = await session.post(
+                f"https://music.youtube.com/youtubei/v1/next?key={YOUTUBE_MUSIC_API_KEY}&alt=json",
+                json=body,
+                headers=_build_youtube_music_headers(visitor_data),
             )
-        except KeyError as e:
-            logging.error(f"error parsing related tracks response: {e}")
-            return []
+    except httpx.HTTPError as exc:
+        logging.error("Failed to fetch YouTube Music related tracks: %s", exc)
+        return (), None
 
-        related_tracks: list[str] = []
-        for section in sections:
-            parsed = _parser_youtube_music_related_tracks(section)
-            if parsed:
-                logging.info(f"related track found: {parsed}")
-                related_tracks.append(parsed)
+    if response.status_code != 200:
+        logging.error("failed to fetch related tracks, status code: %s", response.status_code)
+        return (), None
 
-        logging.info(f"fetched {len(related_tracks)} related tracks from youtube music")
-        return related_tracks
+    data: dict[str, Any] = response.json()
+    raw_visitor = get_and_cast(data, ("responseContext", "visitorData"), "")
+    returned_visitor = raw_visitor.strip() if isinstance(raw_visitor, str) and raw_visitor.strip() else None
+
+    try:
+        sections = get_and_cast(
+            data,
+            (
+                "contents",
+                "singleColumnMusicWatchNextResultsRenderer",
+                "tabbedRenderer",
+                "watchNextTabbedResultsRenderer",
+                "tabs",
+                0,
+                "tabRenderer",
+                "content",
+                "musicQueueRenderer",
+                "content",
+                "playlistPanelRenderer",
+                "contents",
+            ),
+            [],
+            strict=True,
+        )
+    except KeyError as e:
+        logging.error(f"error parsing related tracks response: {e}")
+        return (), returned_visitor
+
+    candidates: list[RelatedTrackCandidate] = []
+    for section in sections:
+        parsed = _parse_youtube_music_candidate(section, mix_index=len(candidates))
+        if parsed is not None:
+            candidates.append(parsed)
+
+    logging.info("fetched %d related tracks from youtube music", len(candidates))
+    return tuple(candidates), returned_visitor
+
+
+@track_info_cache
+async def get_youtube_music_related_candidates(
+    current_track_id: str,
+    visitor_data: str | None = None,
+) -> tuple[RelatedTrackCandidate, ...]:
+    candidates, _ = await _fetch_youtube_music_next(current_track_id, visitor_data=visitor_data)
+    return candidates
+
+
+async def get_youtube_music_related_tracks(
+    current_track_id: str,
+    visitor_data: str | None = None,
+) -> list[str]:
+    candidates = await get_youtube_music_related_candidates(current_track_id, visitor_data=visitor_data)
+    return [candidate.url for candidate in candidates]
+
+
+@dataclass(slots=True)
+class _ScoredCandidateEntry:
+    candidate: RelatedTrackCandidate
+    best_mix_index: int
+    group_hits: int
+    order: int
+
+
+def rank_autoplay_candidates(
+    candidate_groups: Sequence[Sequence[RelatedTrackCandidate]],
+    *,
+    excluded_ids: AbstractSet[str] = frozenset(),
+    artist_scores: Mapping[str, int] | None = None,
+    recent_authors: Sequence[str] = (),
+    current_author: str = "",
+    limit: int = 15,
+) -> list[RelatedTrackCandidate]:
+    entries: dict[str, _ScoredCandidateEntry] = {}
+    order_counter = 0
+
+    for group in candidate_groups:
+        seen_in_group: set[str] = set()
+        for candidate in group:
+            video_id = candidate.video_id.strip()
+            if not video_id or video_id in excluded_ids or video_id in seen_in_group:
+                continue
+            seen_in_group.add(video_id)
+
+            existing = entries.get(video_id)
+            if existing is None:
+                entries[video_id] = _ScoredCandidateEntry(
+                    candidate=candidate,
+                    best_mix_index=max(0, candidate.mix_index),
+                    group_hits=1,
+                    order=order_counter,
+                )
+                order_counter += 1
+            else:
+                existing.group_hits += 1
+                if candidate.mix_index < existing.best_mix_index:
+                    existing.best_mix_index = max(0, candidate.mix_index)
+                    existing.candidate = candidate
+
+    if not entries or limit <= 0:
+        return []
+
+    max_artist_count = max(artist_scores.values(), default=0) if artist_scores else 0
+    recent_author_set = {author.strip().lower() for author in recent_authors[:2] if author and author.strip()}
+    normalized_current_author = current_author.strip().lower()
+    if normalized_current_author and normalized_current_author != "unknown":
+        recent_author_set.add(normalized_current_author)
+
+    scored: list[tuple[float, int, int, RelatedTrackCandidate]] = []
+    for entry in entries.values():
+        candidate = entry.candidate
+        base_score = 1.0 / (1.0 + max(0, entry.best_mix_index))
+        author_key = candidate.author.strip().lower()
+
+        artist_bonus = 0.0
+        if author_key and artist_scores and max_artist_count > 0:
+            artist_count = artist_scores.get(author_key, 0)
+            if artist_count > 0:
+                artist_bonus = (math.log1p(artist_count) / math.log1p(max_artist_count)) * 0.35
+
+        overlap_bonus = 0.15 if entry.group_hits > 1 else 0.0
+        penalty = 0.45 if author_key and author_key in recent_author_set else 0.0
+        total_score = base_score + artist_bonus + overlap_bonus - penalty
+        scored.append((-total_score, entry.best_mix_index, entry.order, candidate))
+
+    scored.sort(key=lambda item: (item[0], item[1], item[2]))
+    return [item[3] for item in scored[:limit]]
 
 
 @final
@@ -464,6 +675,9 @@ class PlayerUiHooks:
     ]
     build_info_embed: Callable[[str, str], discord.Embed]
     on_inactivity_disconnect: Callable[[int], Awaitable[bool]] | None = None
+    load_autoplay_context: Callable[[int], Awaitable[GuildAutoplayContext | None]] | None = None
+    load_youtube_visitor_data: Callable[[int], Awaitable[str | None]] | None = None
+    persist_youtube_visitor_data: Callable[[int, str], Awaitable[str | None]] | None = None
 
 
 class CustomPlayer(pomice.Player):
@@ -514,6 +728,9 @@ class CustomPlayer(pomice.Player):
         self._previous: pomice.Track | None = None
         self._max_play_errors: int = 4
         self._youtube_refresh_token: str | None = None
+        self._youtube_visitor_data: str | None = None
+        self._autoplay_anchor_cursor: int = 0
+        self._last_anchor_seed: str | None = None
 
     @property
     def is_current_track_autoplay(self) -> bool:
@@ -836,41 +1053,211 @@ class CustomPlayer(pomice.Player):
             logging.error(f"error fetching YouTube Music recommendations: {e}")
             return None
 
-    async def _get_youtube_music_recommendations(self, track: pomice.Track) -> list[str] | None:
-        related_urls = await get_youtube_music_related_tracks(track.identifier)
-        if not related_urls:
-            return
+    @property
+    def youtube_visitor_data(self) -> str | None:
+        return getattr(self, "_youtube_visitor_data", None)
 
-        return related_urls[1:]
+    def set_youtube_visitor_data(self, visitor_data: str | None) -> None:
+        normalized = visitor_data.strip() if visitor_data else None
+        self._youtube_visitor_data = normalized or None
+
+    def record_history_track(self, track: pomice.Track) -> None:
+        history: deque[pomice.Track] | None = getattr(self, "_history", None)
+        if history is None:
+            history = deque[pomice.Track](maxlen=100)
+            self._history = history
+        new_id = _extract_track_identifier(track)
+        if history:
+            last_track = history[-1]
+            last_id = _extract_track_identifier(last_track)
+            if new_id and last_id == new_id:
+                return
+            if not new_id and getattr(last_track, "uri", None) == getattr(track, "uri", None):
+                return
+        history.append(track)
+
+    async def _persist_visitor_data(self, visitor_data: str | None) -> str | None:
+        normalized = visitor_data.strip() if visitor_data else None
+        if not normalized:
+            return None
+        self.set_youtube_visitor_data(normalized)
+        hooks = self._get_ui_hooks()
+        guild = getattr(self, "guild", None)
+        if hooks is not None and hooks.persist_youtube_visitor_data is not None and guild is not None:
+            try:
+                stored = await hooks.persist_youtube_visitor_data(guild.id, normalized)
+                if stored:
+                    self.set_youtube_visitor_data(stored)
+                    return stored
+            except Exception as exc:
+                logging.warning("Failed to persist YouTube visitorData for guild %s: %s", guild.id, exc)
+        return self.youtube_visitor_data
+
+    async def _ensure_youtube_visitor_data(self) -> str | None:
+        cached = self.youtube_visitor_data
+        if cached:
+            return cached
+
+        hooks = self._get_ui_hooks()
+        guild = getattr(self, "guild", None)
+        if hooks is not None and hooks.load_youtube_visitor_data is not None and guild is not None:
+            try:
+                stored = await hooks.load_youtube_visitor_data(guild.id)
+                if stored:
+                    self.set_youtube_visitor_data(stored)
+                    return self.youtube_visitor_data
+            except Exception as exc:
+                logging.warning("Failed to load YouTube visitorData for guild %s: %s", guild.id, exc)
+
+        minted = await mint_youtube_visitor_data()
+        return await self._persist_visitor_data(minted)
+
+    async def _get_youtube_music_candidates(
+        self,
+        track_id: str,
+        *,
+        visitor_data: str | None = None,
+    ) -> tuple[RelatedTrackCandidate, ...]:
+        clean_id = track_id.strip()
+        if not clean_id:
+            return ()
+        if visitor_data:
+            return await get_youtube_music_related_candidates(clean_id, visitor_data=visitor_data)
+
+        candidates, extracted_visitor = await _fetch_youtube_music_next(clean_id, visitor_data=None)
+        if extracted_visitor:
+            await self._persist_visitor_data(extracted_visitor)
+        return candidates
+
+    async def _load_autoplay_context(self) -> GuildAutoplayContext | None:
+        hooks = self._get_ui_hooks()
+        guild = getattr(self, "guild", None)
+        if hooks is None or hooks.load_autoplay_context is None or guild is None:
+            return None
+        try:
+            return await hooks.load_autoplay_context(guild.id)
+        except Exception as exc:
+            logging.warning("Failed to load guild autoplay context for guild %s: %s", guild.id, exc)
+            return None
+
+    def _select_human_anchor_seed(self, human_seeds: Sequence[str], current_id: str) -> str | None:
+        cleaned = [seed.strip() for seed in human_seeds if seed and seed.strip()]
+        eligible = [seed for seed in cleaned if seed != current_id] or cleaned
+        if not eligible:
+            return None
+
+        cursor = getattr(self, "_autoplay_anchor_cursor", 0)
+        last_anchor = getattr(self, "_last_anchor_seed", None)
+        index = cursor % len(eligible)
+        selected = eligible[index]
+        if len(eligible) > 1 and selected == last_anchor:
+            index = (index + 1) % len(eligible)
+            selected = eligible[index]
+
+        self._autoplay_anchor_cursor = (index + 1) % len(eligible)
+        self._last_anchor_seed = selected
+        return selected
+
+    def _collect_excluded_track_ids(
+        self,
+        current: pomice.Track,
+        *,
+        replace: bool,
+        recent_identifiers: Iterable[str],
+    ) -> tuple[set[str], set[str]]:
+        active_ids: set[str] = set()
+        for track in (current, getattr(self, "_previous", None)):
+            if track is not None:
+                track_id = _extract_track_identifier(track)
+                if track_id:
+                    active_ids.add(track_id)
+
+        queue = getattr(self, "queue", None)
+        if queue is not None:
+            for queued_track in queue:
+                queued_id = _extract_track_identifier(queued_track)
+                if queued_id:
+                    active_ids.add(queued_id)
+
+        if not replace:
+            for auto_item in getattr(self, "_auto_queue", ()):
+                auto_id = _extract_track_identifier(auto_item)
+                if auto_id:
+                    active_ids.add(auto_id)
+
+        recent_list = [rid.strip() for rid in recent_identifiers if rid and rid.strip()]
+        strict_excluded = active_ids | set(recent_list)
+        fallback_excluded = active_ids | set(recent_list[:3])
+        return strict_excluded, fallback_excluded
+
+    def _populate_auto_queue(
+        self,
+        items: Sequence[pomice.Track | str],
+        *,
+        replace: bool,
+        limit: int = 15,
+    ) -> int:
+        if replace:
+            self._auto_queue.clear()
+
+        existing_ids = {_extract_track_identifier(entry) for entry in self._auto_queue}
+        added = 0
+        for item in items:
+            if len(self._auto_queue) >= limit:
+                break
+            item_id = _extract_track_identifier(item)
+            if item_id and item_id in existing_ids:
+                continue
+            if item_id:
+                existing_ids.add(item_id)
+            self._auto_queue.append(item)
+            added += 1
+        return added
+
+    async def _get_youtube_music_recommendations(self, track: pomice.Track) -> list[str] | None:
+        visitor_data = await self._ensure_youtube_visitor_data()
+        candidates = await self._get_youtube_music_candidates(track.identifier, visitor_data=visitor_data)
+        urls = [c.url for c in candidates if c.video_id != track.identifier]
+        return urls or None
+
+    async def _get_fallback_youtube_recommendations(
+        self,
+        track: pomice.Track,
+        *,
+        ctx: Context[Nameless] | None = None,
+    ) -> list[str] | list[pomice.Track] | pomice.Playlist | None:
+        logging.warning(
+            "Failed to get YouTube Music recommendations, falling back to legacy YouTube Music recommendations."
+        )
+        legacy_result = await self._legacy_get_youtube_music_recommendations(track)
+        if legacy_result:
+            return legacy_result
+
+        logging.warning(
+            "Failed to get legacy YouTube Music recommendations, falling back to standard YouTube recommendations."
+        )
+        yt_result = await self._get_youtube_recommendations(track)
+        if yt_result:
+            return yt_result
+
+        with contextlib.suppress(pomice.TrackLoadError):
+            return await super().get_recommendations(track=track, ctx=ctx)
+        return None
 
     async def custom_get_recommendations(
         self, *, track: pomice.Track, ctx: Context[Nameless] | None = None
     ) -> list[str] | list[pomice.Track] | pomice.Playlist | None:
-        result = None
-        with contextlib.suppress(pomice.TrackLoadError):
-            result = await super().get_recommendations(track=track, ctx=ctx)
-
-        if result:
-            return result
-
         if track.track_type is not pomice.TrackType.YOUTUBE:
-            return
+            result = None
+            with contextlib.suppress(pomice.TrackLoadError):
+                result = await super().get_recommendations(track=track, ctx=ctx)
+            return result or None
 
         result = await self._get_youtube_music_recommendations(track)
         if result:
             return result
-        logging.warning(
-            "Failed to get YouTube Music recommendations, falling back to legacy YouTube Music recommendations."
-        )
 
-        result = await self._legacy_get_youtube_music_recommendations(track)
-        if result:
-            return result
-        logging.warning(
-            "Failed to get legacy YouTube Music recommendations, falling back to standard YouTube recommendations."
-        )
-
-        return await self._get_youtube_recommendations(track)
+        return await self._get_fallback_youtube_recommendations(track, ctx=ctx)
 
     def toggle_autoplay(self) -> bool:
         self._autoplay_enabled = not self._autoplay_enabled
@@ -879,26 +1266,118 @@ class CustomPlayer(pomice.Player):
     def set_autoplay(self, value: bool) -> None:
         self._autoplay_enabled = value
 
+    def _filter_recommendation_items(
+        self,
+        items: Sequence[pomice.Track | str],
+        *,
+        strict_excluded: AbstractSet[str],
+        fallback_excluded: AbstractSet[str],
+    ) -> list[pomice.Track | str]:
+        strict = [item for item in items if _extract_track_identifier(item) not in strict_excluded]
+        if strict:
+            return strict
+        return [item for item in items if _extract_track_identifier(item) not in fallback_excluded]
+
+    async def _refresh_youtube_auto_queue(
+        self,
+        current: pomice.Track,
+        *,
+        replace: bool,
+        strict_excluded: AbstractSet[str],
+        fallback_excluded: AbstractSet[str],
+        autoplay_ctx: GuildAutoplayContext | None,
+    ) -> bool:
+        visitor_data = await self._ensure_youtube_visitor_data()
+        seed_ids: list[str] = []
+        current_id = _extract_track_identifier(current)
+        if current_id:
+            seed_ids.append(current_id)
+
+        if autoplay_ctx is not None and autoplay_ctx.human_seeds:
+            anchor_seed = self._select_human_anchor_seed(autoplay_ctx.human_seeds, current_id)
+            if anchor_seed and anchor_seed not in seed_ids:
+                seed_ids.append(anchor_seed)
+
+        candidate_groups: list[tuple[RelatedTrackCandidate, ...]] = []
+        for seed_id in seed_ids:
+            group = await self._get_youtube_music_candidates(seed_id, visitor_data=visitor_data)
+            if group:
+                candidate_groups.append(group)
+
+        if not candidate_groups:
+            return False
+
+        artist_scores = autoplay_ctx.artist_scores if autoplay_ctx is not None else None
+        recent_authors = autoplay_ctx.recent_authors if autoplay_ctx is not None else ()
+        current_author = str(getattr(current, "author", "") or "")
+        ranked = rank_autoplay_candidates(
+            candidate_groups,
+            excluded_ids=strict_excluded,
+            artist_scores=artist_scores,
+            recent_authors=recent_authors,
+            current_author=current_author,
+        )
+        if not ranked:
+            ranked = rank_autoplay_candidates(
+                candidate_groups,
+                excluded_ids=fallback_excluded,
+                artist_scores=artist_scores,
+                recent_authors=recent_authors,
+                current_author=current_author,
+            )
+        if not ranked:
+            return False
+
+        self._populate_auto_queue([candidate.url for candidate in ranked], replace=replace)
+        self._logger.info("Refreshed auto queue with %d tracks.", len(self._auto_queue))
+        return True
+
     async def refresh_auto_queue(self, *, replace: bool = False, track: pomice.Track | None = None) -> None:
         current = track or self.current or self._previous
         if not current:
             self._auto_queue.clear()
             return
 
-        related_result = await self.custom_get_recommendations(track=current)
+        autoplay_ctx = await self._load_autoplay_context()
+        recent_identifiers = autoplay_ctx.recent_identifiers if autoplay_ctx is not None else ()
+        strict_excluded, fallback_excluded = self._collect_excluded_track_ids(
+            current,
+            replace=replace,
+            recent_identifiers=recent_identifiers,
+        )
+
+        if current.track_type is pomice.TrackType.YOUTUBE:
+            populated = await self._refresh_youtube_auto_queue(
+                current,
+                replace=replace,
+                strict_excluded=strict_excluded,
+                fallback_excluded=fallback_excluded,
+                autoplay_ctx=autoplay_ctx,
+            )
+            if populated:
+                return
+            related_result = await self._get_fallback_youtube_recommendations(current)
+        else:
+            related_result = await self.custom_get_recommendations(track=current)
+
         if not related_result:
             self._auto_queue.clear()
             return
 
-        if replace:
+        raw_items: list[pomice.Track | str] = (
+            list(related_result) if isinstance(related_result, list) else list(related_result.tracks)
+        )
+        filtered = self._filter_recommendation_items(
+            raw_items,
+            strict_excluded=strict_excluded,
+            fallback_excluded=fallback_excluded,
+        )
+        if not filtered:
             self._auto_queue.clear()
+            return
 
-        if isinstance(related_result, list):
-            self._auto_queue.extend(related_result)
-        else:
-            self._auto_queue.extend(related_result.tracks)
-
-        self._logger.info(f"Refreshed auto queue with {len(self._auto_queue)} tracks.")
+        self._populate_auto_queue(filtered, replace=replace)
+        self._logger.info("Refreshed auto queue with %d tracks.", len(self._auto_queue))
 
     def set_ui_hooks(self, hooks: PlayerUiHooks | None) -> None:
         self._ui_hooks = hooks

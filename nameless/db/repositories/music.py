@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from sqlalchemy import delete, desc, func
-from sqlmodel import select
+from sqlmodel import col, select
 
 from nameless.command.music.player.sponsorblock import (
     DEFAULT_SPONSORBLOCK_MODE,
@@ -43,6 +43,21 @@ class MusicListeningStats:
     sponsorblock_saved_ms: int
     top_tracks: tuple[TrackPlayStat, ...]
     top_artists: tuple[ArtistPlayStat, ...]
+
+
+YOUTUBE_SOURCE_NAMES: tuple[str, ...] = ("youtube", "youtubemusic")
+
+
+def _empty_artist_scores() -> dict[str, int]:
+    return {}
+
+
+@dataclass(frozen=True, slots=True)
+class GuildAutoplayContext:
+    recent_identifiers: tuple[str, ...] = ()
+    recent_authors: tuple[str, ...] = ()
+    human_seeds: tuple[str, ...] = ()
+    artist_scores: dict[str, int] = field(default_factory=_empty_artist_scores)
 
 
 class PlayerSettingsRepository(BaseRepository[PlayerSettings]):
@@ -143,6 +158,26 @@ class PlayerSettingsRepository(BaseRepository[PlayerSettings]):
             serialized = serialize_sponsorblock_categories(categories)
             settings.sponsorblock_categories = serialized or None
         return await self._commit_and_refresh(settings)
+
+    async def get_youtube_visitor_data(self, guild_id: int) -> str | None:
+        settings = await self.get_by_guild_id(guild_id)
+        if settings is None or not settings.youtube_visitor_data:
+            return None
+        normalized = settings.youtube_visitor_data.strip()
+        return normalized or None
+
+    async def set_youtube_visitor_data(self, guild_id: int, visitor_data: str | None) -> PlayerSettings:
+        settings = await self.get_or_create_settings(guild_id)
+        normalized = visitor_data.strip() if visitor_data else None
+        settings.youtube_visitor_data = normalized or None
+        return await self._commit_and_refresh(settings)
+
+    async def get_or_set_youtube_visitor_data(self, guild_id: int, visitor_data: str | None = None) -> str | None:
+        existing = await self.get_youtube_visitor_data(guild_id)
+        if existing is not None or not visitor_data:
+            return existing
+        updated = await self.set_youtube_visitor_data(guild_id, visitor_data)
+        return updated.youtube_visitor_data
 
     async def delete_by_guild_id(self, guild_id: int) -> bool:
         settings = await self.get_by_guild_id(guild_id)
@@ -266,6 +301,75 @@ class MusicStatsRepository(BaseRepository[MusicPlayEvent]):
 
     async def get_user_stats(self, guild_id: int, user_id: int, *, top_limit: int = 5) -> MusicListeningStats:
         return await self._collect_stats(guild_id=guild_id, user_id=user_id, top_limit=top_limit)
+
+    async def get_autoplay_context(
+        self,
+        guild_id: int,
+        *,
+        recent_limit: int = 40,
+        seed_limit: int = 10,
+        artist_limit: int = 15,
+    ) -> GuildAutoplayContext:
+        recent_stmt = (
+            select(MusicPlayEvent.track_identifier, MusicPlayEvent.track_author)
+            .where(MusicPlayEvent.guild_id == guild_id)
+            .order_by(desc(col(MusicPlayEvent.played_at)), desc(col(MusicPlayEvent.Id)))
+            .limit(max(0, recent_limit))
+        )
+        recent_rows = (await self.session.execute(recent_stmt)).all()
+
+        recent_identifiers_seen: dict[str, None] = {}
+        recent_authors: list[str] = []
+        for raw_id, raw_author in recent_rows:
+            identifier = str(raw_id or "").strip()
+            if identifier and identifier not in recent_identifiers_seen:
+                recent_identifiers_seen[identifier] = None
+            author = str(raw_author or "").strip().lower()
+            if author and author != "unknown" and len(recent_authors) < 3:
+                recent_authors.append(author)
+
+        human_play_count = func.count(col(MusicPlayEvent.Id))
+        human_last_played = func.max(col(MusicPlayEvent.played_at))
+        seed_stmt = (
+            select(MusicPlayEvent.track_identifier)
+            .where(
+                MusicPlayEvent.guild_id == guild_id,
+                col(MusicPlayEvent.user_id).is_not(None),
+                MusicPlayEvent.track_identifier != "",
+                func.lower(MusicPlayEvent.source_name).in_(YOUTUBE_SOURCE_NAMES),
+            )
+            .group_by(MusicPlayEvent.track_identifier)
+            .order_by(desc(human_last_played), desc(human_play_count))
+            .limit(max(0, seed_limit))
+        )
+        seed_rows = (await self.session.execute(seed_stmt)).all()
+        human_seeds = tuple(str(row[0]).strip() for row in seed_rows if row[0] and str(row[0]).strip())
+
+        normalized_author = func.lower(func.trim(MusicPlayEvent.track_author))
+        artist_count_expr = func.count(col(MusicPlayEvent.Id))
+        artist_stmt = (
+            select(
+                normalized_author.label("author_key"),
+                artist_count_expr.label("play_count"),
+            )
+            .where(
+                MusicPlayEvent.guild_id == guild_id,
+                normalized_author != "",
+                normalized_author != "unknown",
+            )
+            .group_by(normalized_author)
+            .order_by(desc(artist_count_expr), normalized_author)
+            .limit(max(0, artist_limit))
+        )
+        artist_rows = (await self.session.execute(artist_stmt)).all()
+        artist_scores = {str(row[0]): int(row[1]) for row in artist_rows if row[0]}
+
+        return GuildAutoplayContext(
+            recent_identifiers=tuple(recent_identifiers_seen.keys()),
+            recent_authors=tuple(recent_authors),
+            human_seeds=human_seeds,
+            artist_scores=artist_scores,
+        )
 
 
 def _normalize_utc(value: datetime) -> datetime:

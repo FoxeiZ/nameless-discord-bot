@@ -20,7 +20,7 @@ from nameless.command.music.snapshots import (
 )
 from nameless.command.music.ui.embeds import create_info_embed, create_now_playing_embed
 from nameless.command.music.ui.views import MusicControlView
-from nameless.db import PlayerSettingsRepository, db
+from nameless.db import GuildAutoplayContext, MusicStatsRepository, PlayerSettingsRepository, db
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -48,7 +48,37 @@ class PlayerManager:
             build_now_playing_embed=create_now_playing_embed,
             build_info_embed=create_info_embed,
             on_inactivity_disconnect=self._handle_inactivity_disconnect,
+            load_autoplay_context=self._load_autoplay_context,
+            load_youtube_visitor_data=self._load_youtube_visitor_data,
+            persist_youtube_visitor_data=self._persist_youtube_visitor_data,
         )
+
+    async def _load_autoplay_context(self, guild_id: int) -> GuildAutoplayContext | None:
+        try:
+            async with db.get_session_context(commit=False) as session:
+                return await MusicStatsRepository(session).get_autoplay_context(guild_id)
+        except RuntimeError as exc:
+            if "not initialized" in str(exc).lower():
+                return None
+            raise
+
+    async def _load_youtube_visitor_data(self, guild_id: int) -> str | None:
+        try:
+            async with db.get_session_context(commit=False) as session:
+                return await PlayerSettingsRepository(session).get_youtube_visitor_data(guild_id)
+        except RuntimeError as exc:
+            if "not initialized" in str(exc).lower():
+                return None
+            raise
+
+    async def _persist_youtube_visitor_data(self, guild_id: int, visitor_data: str) -> str | None:
+        try:
+            async with db.get_session_context() as session:
+                return await PlayerSettingsRepository(session).get_or_set_youtube_visitor_data(guild_id, visitor_data)
+        except RuntimeError as exc:
+            if "not initialized" in str(exc).lower():
+                return visitor_data
+            raise
 
     def _get_webradio_cog(self) -> object | None:
         try:
@@ -275,6 +305,8 @@ class PlayerManager:
         player.set_auto_pause(settings.auto_pause)
         player.set_auto_disconnect(settings.auto_disconnect, self.bot.config.music.auto_disconnect_timeout)
         player.set_autoplay(settings.autoplay)
+        if settings.youtube_visitor_data:
+            player.set_youtube_visitor_data(settings.youtube_visitor_data)
 
         current_volume = player.volume if hasattr(player, "_volume") else 100
         if settings.default_volume != current_volume:
