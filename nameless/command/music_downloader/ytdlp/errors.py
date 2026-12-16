@@ -55,8 +55,6 @@ def _contains_any(text: str, hints: tuple[str, ...]) -> bool:
 
 
 def translate_download_error(exc: Exception) -> DownloadCommandError:
-    """Map a yt-dlp failure onto the user facing exception vocabulary."""
-
     text = str(exc).casefold()
 
     if _contains_any(text, _PRIVATE_HINTS):

@@ -1,5 +1,3 @@
-"""Lavalink v4 resumable Pomice node subclass."""
-
 from __future__ import annotations
 
 import asyncio
@@ -21,7 +19,6 @@ logger = logging.getLogger(__name__)
 
 
 def _parse_frame_stats(raw: object) -> dict[str, int] | None:
-    """Extract integer frameStats fields from a Lavalink stats payload."""
     if not isinstance(raw, dict):
         return None
 
@@ -35,8 +32,6 @@ def _parse_frame_stats(raw: object) -> dict[str, int] | None:
 
 
 class ResumableNode(pomice.Node):
-    """Pomice node that sends Lavalink v4 Session-Id on reconnect and preserves resumable players."""
-
     _frame_stats: dict[str, int] | None = None
     _disconnecting: bool = False
     _max_resume_attempts_before_failover: int = 2
@@ -44,21 +39,17 @@ class ResumableNode(pomice.Node):
 
     @property
     def frame_stats(self) -> dict[str, int] | None:
-        """Return the latest Lavalink frameStats payload cached from stats frames."""
         return self._frame_stats
 
     def _is_stopping(self) -> bool:
-        """Return whether this node or its owning bot is intentionally shutting down."""
         return self._disconnecting or getattr(self._bot, "is_shutting_down", False) is True
 
     def _can_resume(self) -> bool:
-        """Return whether Lavalink v4 session resumption is active for this node."""
         return (
             bool(self._resume_key) and self._resume_timeout > 0 and bool(self._session_id) and self._version.major >= 4
         )
 
     def _has_connected_fallback_node(self) -> bool:
-        """Return whether another connected node in the pool can take failed-over players."""
         nodes = getattr(self.pool, "_nodes", None)
         if not isinstance(nodes, dict):
             return False
@@ -69,7 +60,6 @@ class ResumableNode(pomice.Node):
 
     @override
     async def _handle_node_switch(self) -> None:
-        """Move active players to another connected node and destroy idle ones safely."""
         nodes = [
             node
             for node in cast("dict[str, pomice.Node]", getattr(self.pool, "_nodes", {})).values()
@@ -95,7 +85,6 @@ class ResumableNode(pomice.Node):
         await self.disconnect()
 
     async def wait_until_session_ready(self, timeout: float = 10.0) -> str | None:
-        """Wait for Lavalink's initial ``ready`` websocket frame to populate ``_session_id``."""
         if self._session_id is not None:
             return self._session_id
         ready_event = self._ready_event
@@ -113,7 +102,6 @@ class ResumableNode(pomice.Node):
 
     @override
     async def connect(self, *, reconnect: bool = False) -> pomice.Node:
-        """Connect to Lavalink, sending Session-Id on v4 reconnects when resuming is enabled."""
         self._disconnecting = False
         if not reconnect or self._session_id is None:
             self._ready_event = asyncio.Event()
@@ -170,7 +158,6 @@ class ResumableNode(pomice.Node):
 
     @override
     async def _handle_ws_msg(self, data: dict[str, Any]) -> None:
-        """Handle Lavalink websocket messages, caching frameStats and reconciling ready/resume."""
         op = data.get("op")
         if op == "stats":
             self._frame_stats = _parse_frame_stats(data.get("frameStats"))
@@ -211,7 +198,6 @@ class ResumableNode(pomice.Node):
 
     @override
     async def _listen(self) -> None:
-        """Listen for Lavalink websocket frames and reconnect without destroying resumable players."""
         backoff = ExponentialBackoff(base=7)
         while True:
             try:

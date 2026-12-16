@@ -32,7 +32,6 @@ def _forward_sigbreak_to_sigint(_signum: int, _frame: FrameType | None) -> None:
 
 
 def _unwrap_error(error: Exception) -> Exception:
-    """Unwrap nested command invocation error wrappers to their root exception."""
     current: Exception = error
     seen: set[int] = {id(current)}
     while True:
@@ -44,8 +43,6 @@ def _unwrap_error(error: Exception) -> Exception:
 
 
 class Nameless(commands.Bot):
-    """Customized Discord instance, or so called, nameless* bot."""
-
     def __init__(self, *args: object, config: NamelessConfig | None = None, **kwargs: object) -> None:
         self.config: NamelessConfig = config or nameless_config
         self.is_shutting_down: bool = False
@@ -110,7 +107,6 @@ class Nameless(commands.Bot):
         context: commands.Context[Any],
         exception: commands.CommandError,
     ) -> None:
-        """Global error handler for prefix and hybrid commands."""
         # prevent double handling if command has a local error handler
         if hasattr(context.command, "on_error"):
             return
@@ -168,7 +164,6 @@ class Nameless(commands.Bot):
         interaction: discord.Interaction,
         error: app_commands.AppCommandError,
     ) -> None:
-        """Global error handler for application (slash) commands."""
         original_error: Exception = _unwrap_error(error)
 
         if isinstance(original_error, MusicError) or isinstance(error, MusicError):
@@ -207,7 +202,6 @@ class Nameless(commands.Bot):
             logging.exception("Failed to send application command error response for interaction %s", interaction.id)
 
     def start_bot(self, *, is_debug: bool = False) -> None:
-        """Start the bot."""
         logging.info(f"This bot will now start in {'debug' if is_debug else 'production'} mode.")
         sigbreak = getattr(signal, "SIGBREAK", None)
         if isinstance(sigbreak, int):
@@ -265,7 +259,6 @@ class Nameless(commands.Bot):
 
     @staticmethod
     def get_needed_permissions() -> Permissions:
-        """Get minimum permissions needed for bare functionalities."""
         perms = Permissions.none()
 
         perms.view_channel = True
@@ -283,21 +276,18 @@ class Nameless(commands.Bot):
         return perms
 
     async def _change_presence(self) -> None:
-        """Set up nameless status."""
         await self.change_presence(
             status=discord.Status.do_not_disturb,
             activity=discord.Activity(type=ActivityType.watching, name="you"),
         )
 
     async def _register_commands(self) -> None:
-        """Register all available commands."""
         logging.info("Registering commands...")
 
         loaded: list[str] = []
         skipped: list[str] = []
         failed: list[str] = []
 
-        # gate jishaku behind dev mode
         if self.config.dev.enabled:
             try:
                 await self.load_extension("jishaku")

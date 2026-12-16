@@ -11,8 +11,6 @@ __all__ = ["LinkMetadata", "LinkResolver", "ResolvedLink"]
 
 @dataclass(slots=True)
 class LinkMetadata:
-    """Normalized metadata extracted from a third-party streaming link."""
-
     title: str
     artists: list[str]
     album: str | None = None
@@ -26,14 +24,10 @@ class LinkMetadata:
 
 @dataclass(slots=True)
 class ResolvedLink:
-    """Result of resolving a streaming link into one or more candidate tracks."""
-
     tracks: list[LinkMetadata]
     collection_title: str | None = None
     is_collection: bool = False
 
 
 class LinkResolver(Protocol):
-    """Protocol for link resolvers extracting metadata from URLs."""
-
     async def resolve(self, url: str, session: httpx.AsyncClient | None = None) -> ResolvedLink | None: ...

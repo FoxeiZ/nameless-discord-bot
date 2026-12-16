@@ -21,8 +21,6 @@ logger = logging.getLogger("MusicDownloaderLinks")
 
 @dataclass(slots=True)
 class RankedCandidate:
-    """Scored YouTube candidate track."""
-
     track: YtDlpTrack
     score: float
     artist_score: float
@@ -32,8 +30,6 @@ class RankedCandidate:
 
 @dataclass(slots=True)
 class ConversionResult:
-    """Outcome of converting a link into a YouTube track target."""
-
     track: YtDlpTrack | None
     candidates: list[RankedCandidate]
     requires_choice: bool = False
@@ -49,8 +45,6 @@ async def convert(
     candidate_limit: int | None = None,
     pick_margin: float | None = None,
 ) -> ConversionResult:
-    """Convert third-party streaming metadata into a ranked YouTube target track."""
-
     min_threshold = threshold if threshold is not None else config.links.link_match_threshold
     limit = candidate_limit if candidate_limit is not None else config.links.link_candidate_limit
     margin = pick_margin if pick_margin is not None else config.links.link_pick_margin

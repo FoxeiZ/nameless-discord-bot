@@ -23,8 +23,6 @@ def _dig(value: object, *path: str | int) -> object:
 
 
 def extract_lyrics_browse_id(data: object) -> str | None:
-    """Find the `MPLY...` lyrics tab browse id in a YouTube Music next response."""
-
     tabs = as_sequence(
         _dig(
             data,
@@ -58,8 +56,6 @@ def extract_lyrics_browse_id(data: object) -> str | None:
 
 
 def extract_lyrics_text(data: object) -> str | None:
-    """Extract unsynced lyrics text from a YouTube Music lyrics browse response."""
-
     runs = as_sequence(
         _dig(
             data,

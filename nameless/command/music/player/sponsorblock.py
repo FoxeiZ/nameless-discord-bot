@@ -63,7 +63,6 @@ SPONSORBLOCK_MODE_DESCRIPTIONS: dict[str, str] = {
 
 
 def normalize_sponsorblock_categories(categories: Iterable[str]) -> tuple[str, ...]:
-    """Validate and deduplicate SponsorBlock categories in canonical order."""
     valid_set = set(ALL_SPONSORBLOCK_CATEGORIES)
     selected: set[str] = set()
     invalid: list[str] = []
@@ -86,7 +85,6 @@ def normalize_sponsorblock_categories(categories: Iterable[str]) -> tuple[str, .
 
 
 def parse_sponsorblock_categories(raw: str | None) -> tuple[str, ...]:
-    """Parse a persisted comma-separated category string, ignoring invalid entries."""
     if not raw:
         return ()
 
@@ -96,7 +94,6 @@ def parse_sponsorblock_categories(raw: str | None) -> tuple[str, ...]:
 
 
 def serialize_sponsorblock_categories(categories: Iterable[str]) -> str:
-    """Serialize validated SponsorBlock categories as a canonical CSV string."""
     normalized = normalize_sponsorblock_categories(categories)
     return ",".join(normalized)
 
@@ -105,7 +102,6 @@ def resolve_sponsorblock_categories(
     mode: str,
     custom_categories: str | Iterable[str] | None = None,
 ) -> tuple[str, ...]:
-    """Resolve the active Lavalink SponsorBlock categories for a mode."""
     normalized_mode = mode.strip().lower()
     if normalized_mode in SPONSORBLOCK_PRESETS:
         return SPONSORBLOCK_PRESETS[normalized_mode]
@@ -122,7 +118,6 @@ def resolve_sponsorblock_categories(
 
 
 def format_sponsorblock_categories(categories: Sequence[str]) -> str:
-    """Format active SponsorBlock categories for Discord embed display."""
     if not categories:
         return "None"
     return ", ".join(f"`{cat}`" for cat in categories)

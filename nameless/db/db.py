@@ -48,7 +48,6 @@ async def get_session_context(*, commit: bool = True):
         yield session
 
         if not commit:
-            # await session.flush()
             return
 
         try:

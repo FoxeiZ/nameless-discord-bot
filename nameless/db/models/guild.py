@@ -1,5 +1,3 @@
-"""Guild persistence."""
-
 from typing import TYPE_CHECKING, Optional
 
 from sqlmodel import Field, Relationship
@@ -12,8 +10,6 @@ if TYPE_CHECKING:
 
 
 class Guild(BaseModel, table=True):
-    """A Discord guild and the per-guild settings attached to it."""
-
     HoneypotChannelId: int = Field(default=0, nullable=False)
 
     PlayerSettings: Optional["PlayerSettings"] = Relationship(

@@ -1,5 +1,3 @@
-"""Embedded aiohttp HTTP and SSE server for per-guild WebRadio streams."""
-
 from __future__ import annotations
 
 import asyncio
@@ -57,8 +55,6 @@ def _parse_guild_id(request: web.Request) -> int | None:
 
 
 class WebRadioHttpServer:
-    """Serves read-only WebRadio HTML UI, chunked Ogg/Opus streams, and SSE events."""
-
     def __init__(
         self,
         registry: WebRadioHubRegistry,

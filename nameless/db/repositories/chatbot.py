@@ -89,13 +89,10 @@ class ChatbotUserPrivacyRepository(BaseRepository[ChatbotUserPrivacy]):
 
 
 class ChatbotMessageRepository(BaseRepository[ChatbotMessage]):
-    """Persisted chat lines that survive a restart."""
-
     def __init__(self, session: AsyncSession) -> None:
         super().__init__(session, ChatbotMessage)
 
     async def add(self, message: ChatbotMessage) -> ChatbotMessage:
-        """Insert a message, skipping one whose id is already stored."""
         if message.Id is None:
             # every stored line is keyed by its Discord message id, so a missing one is a
             # caller bug rather than a row the database may number itself
@@ -106,7 +103,6 @@ class ChatbotMessageRepository(BaseRepository[ChatbotMessage]):
         return await self.create(message)
 
     async def get_recent(self, channel_id: int, limit: int) -> list[ChatbotMessage]:
-        """Return the newest ``limit`` messages for a channel, oldest first."""
         stmt = (
             select(ChatbotMessage)
             .where(col(ChatbotMessage.ChannelId) == channel_id)
@@ -119,13 +115,11 @@ class ChatbotMessageRepository(BaseRepository[ChatbotMessage]):
         return rows
 
     async def count_channel(self, channel_id: int) -> int:
-        """Return the number of stored messages for a channel."""
         stmt = select(func.count()).select_from(ChatbotMessage).where(col(ChatbotMessage.ChannelId) == channel_id)
         result = await self.session.execute(stmt)
         return result.scalar_one()
 
     async def prune(self, channel_id: int, keep: int) -> None:
-        """Delete all but the newest ``keep`` messages for a channel."""
         keep_stmt = (
             select(ChatbotMessage.Id)
             .where(col(ChatbotMessage.ChannelId) == channel_id)
@@ -142,28 +136,24 @@ class ChatbotMessageRepository(BaseRepository[ChatbotMessage]):
         await self.session.commit()
 
     async def clear_channel(self, channel_id: int) -> int:
-        """Delete every stored message for a channel. Returns the rows removed."""
         stmt = sa.delete(ChatbotMessage).where(col(ChatbotMessage.ChannelId) == channel_id)
         result = await self.session.execute(stmt)
         await self.session.commit()
         return cast("sa.CursorResult[Any]", result).rowcount
 
     async def clear_user(self, user_id: int) -> int:
-        """Delete every stored message authored by a user. Returns the rows removed."""
         stmt = sa.delete(ChatbotMessage).where(col(ChatbotMessage.AuthorId) == user_id)
         result = await self.session.execute(stmt)
         await self.session.commit()
         return cast("sa.CursorResult[Any]", result).rowcount
 
     async def clear_all(self) -> int:
-        """Delete every stored message. Returns the rows removed."""
         stmt = sa.delete(ChatbotMessage)
         result = await self.session.execute(stmt)
         await self.session.commit()
         return cast("sa.CursorResult[Any]", result).rowcount
 
     async def update_attachments(self, message_id: int, urls: list[str]) -> bool:
-        """Record image urls found after the message was stored. Returns whether it changed."""
         message = await self.get_by_id(message_id)
         if message is None:
             return False

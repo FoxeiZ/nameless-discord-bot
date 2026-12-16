@@ -14,8 +14,6 @@ if TYPE_CHECKING:
 
 
 class LitterboxUploader(BaseUploader):
-    """Litterbox file upload provider."""
-
     API_URL = "https://litterbox.catbox.moe/resources/internals/api.php"
 
     def __init__(

@@ -29,11 +29,7 @@ _HEADERS: Final[dict[str, str]] = {
 
 
 class DeezerResolver:
-    """Extract metadata from Deezer links via unauthenticated REST API."""
-
     async def resolve(self, url: str, session: httpx.AsyncClient | None = None) -> ResolvedLink | None:
-        """Resolve a Deezer track or album URL into normalized metadata."""
-
         owns_session = session is None
         client = session or httpx.AsyncClient(timeout=10.0, follow_redirects=True)
         try:
@@ -94,8 +90,6 @@ class DeezerResolver:
 
     @classmethod
     def parse_track_payload(cls, data: Mapping[str, object]) -> LinkMetadata | None:
-        """Parse Deezer track JSON payload into LinkMetadata."""
-
         title = str(data.get("title") or "").strip()
         if not title:
             return None
@@ -146,8 +140,6 @@ class DeezerResolver:
 
     @classmethod
     def parse_album_payload(cls, data: Mapping[str, object]) -> ResolvedLink | None:
-        """Parse Deezer album JSON payload into ResolvedLink."""
-
         album_title = str(data.get("title") or "").strip()
         tracks_obj = as_mapping(data.get("tracks"))
         if tracks_obj is None:
@@ -212,8 +204,6 @@ async def search_deezer(
     limit: int = 5,
     session: httpx.AsyncClient | None = None,
 ) -> list[LinkMetadata]:
-    """Search Deezer for track candidates by text query."""
-
     clean_query = query.strip()
     if not clean_query:
         return []

@@ -37,7 +37,6 @@ class GeneralSettingsModal(PlayerOptionModal):
 
     @override
     async def validate_inputs(self, interaction: discord.Interaction) -> tuple[bool, str | None]:
-        """Validate volume and speed inputs."""
         volume_str = self.volume_input.value.strip()
         if volume_str:
             try:

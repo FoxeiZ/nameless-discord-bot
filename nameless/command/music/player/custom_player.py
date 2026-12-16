@@ -40,8 +40,6 @@ __all__ = ["CustomPlayer", "CustomQueue", "LavaRadioFilter", "SponsorBlockSegmen
 
 
 class LavaRadioFilter(pomice.Filter):
-    """Lavalink AudioFilterExtension payload enabling per-guild LavaRadio audio tapping."""
-
     def __init__(self, guild_id: int) -> None:
         super().__init__(tag="lavaradio")
         self.payload = {"pluginFilters": {"lavaradio": {"enabled": True, "guildId": str(guild_id)}}}
@@ -49,34 +47,27 @@ class LavaRadioFilter(pomice.Filter):
 
 @dataclass(frozen=True, slots=True)
 class SponsorBlockSegment:
-    """Segment metadata emitted by Lavalink's sponsorblock-plugin."""
-
     category: str
     start: int
     end: int
 
     @property
     def duration_ms(self) -> int:
-        """Return skipped segment duration in milliseconds."""
         return max(0, self.end - self.start)
 
 
 @dataclass(frozen=True, slots=True)
 class TrackChapter:
-    """YouTube chapter metadata emitted by Lavalink's sponsorblock-plugin."""
-
     name: str
     start: int
     end: int
 
     @property
     def duration_ms(self) -> int:
-        """Return chapter duration in milliseconds."""
         return max(0, self.end - self.start)
 
 
 def _parse_track_chapter(raw: object) -> TrackChapter | None:
-    """Parse a chapter dict from Lavalink's sponsorblock-plugin events."""
     if not isinstance(raw, dict):
         return None
     chapter_dict = cast("dict[str, Any]", raw)
@@ -505,7 +496,6 @@ class CustomPlayer(pomice.Player):
         self._inactive_disconnect_task: asyncio.Task[None] | None = None
         self._ui_hooks = None
 
-        # tracker
         self._vote_skip_in_progress: bool = False
         self._is_current_track_autoplay: bool = False
         self._sponsorblock_mode: str = DEFAULT_SPONSORBLOCK_MODE
@@ -516,12 +506,9 @@ class CustomPlayer(pomice.Player):
         self._chapters: tuple[TrackChapter, ...] = ()
         self._current_chapter: TrackChapter | None = None
 
-        # filter
-        ## timescale
         self.speed = 1.0
         self.pitch = 1.0
         self._rate = 1.0
-        ## eq
         self.eq_bands: dict[int, float] = {}
 
         self._previous: pomice.Track | None = None
@@ -627,7 +614,6 @@ class CustomPlayer(pomice.Player):
         *,
         mode: str | None = None,
     ) -> tuple[str, ...]:
-        """Update active SponsorBlock categories on this player and sync with Lavalink."""
         normalized = normalize_sponsorblock_categories(categories)
         self._sponsorblock_categories = normalized
         if mode is not None:
@@ -684,7 +670,6 @@ class CustomPlayer(pomice.Player):
         self._auto_queue.clear()
 
     def get_vc_human_count(self) -> int:
-        """Count non-bot Discord members currently in this player's voice channel."""
         channel = getattr(self, "channel", None)
         if channel is None:
             return 0
@@ -694,7 +679,6 @@ class CustomPlayer(pomice.Player):
         return sum(1 for member in members if not getattr(member, "bot", False))
 
     def get_web_listener_count(self) -> int:
-        """Return active WebRadio /stream listeners for this guild."""
         guild = getattr(self, "guild", None)
         bot = getattr(self, "_bot", None)
         if guild is None or bot is None:
@@ -712,11 +696,9 @@ class CustomPlayer(pomice.Player):
         return 0
 
     def get_effective_listener_count(self) -> int:
-        """Return combined active VC humans and WebRadio stream listeners."""
         return self.get_vc_human_count() + self.get_web_listener_count()
 
     def start_idle_pause_timer(self, delay_seconds: float, callback: Callable[[], Awaitable[None]]) -> None:
-        """Schedule an empty-audience auto-pause check after ``delay_seconds``."""
         if self._is_destroying:
             return
         self.cancel_idle_pause_timer()
@@ -898,12 +880,6 @@ class CustomPlayer(pomice.Player):
         self._autoplay_enabled = value
 
     async def refresh_auto_queue(self, *, replace: bool = False, track: pomice.Track | None = None) -> None:
-        """
-        :param replace: replace existing auto_queue instead of extending it
-        :type replace: bool
-        :param track: track to base recommendations on; defaults to current track
-        :type track: pomice.Track | None
-        """
         current = track or self.current or self._previous
         if not current:
             self._auto_queue.clear()
@@ -925,7 +901,6 @@ class CustomPlayer(pomice.Player):
         self._logger.info(f"Refreshed auto queue with {len(self._auto_queue)} tracks.")
 
     def set_ui_hooks(self, hooks: PlayerUiHooks | None) -> None:
-        """Attach UI controller builders and lifecycle callbacks to this player."""
         self._ui_hooks = hooks
 
     def _get_ui_hooks(self) -> PlayerUiHooks | None:
@@ -1170,7 +1145,6 @@ class CustomPlayer(pomice.Player):
             await self.add_filter(channel_mix_filter, fast_apply=True)
 
     async def set_webradio_enabled(self, enabled: bool) -> None:
-        """Attach or remove the LavaRadio plugin filter on this player."""
         guild = getattr(self, "guild", None)
         if guild is None:
             return
@@ -1249,7 +1223,6 @@ class CustomPlayer(pomice.Player):
                 event.set()
 
     async def wait_until_voice_ready(self, timeout: float = 5.0) -> bool:
-        """Wait until Discord voice state and server credentials are dispatched to Lavalink."""
         if {"sessionId", "event"} == self._voice_state.keys():
             return True
         if not isinstance(getattr(self, "_node", None), ResumableNode):
@@ -1348,7 +1321,7 @@ class CustomPlayer(pomice.Player):
             try:
                 if attempt + 1 == self._max_play_errors:
                     self._logger.error(f"Final attempt to play track {track.title}")
-                    _track = await self.get_track(query=track.uri, ctx=None)  # reload track info
+                    _track = await self.get_track(query=track.uri, ctx=None)
                     if not _track:
                         self._logger.error(f"Failed to reload track info for {track.title}, skipping.")
                         return False
@@ -1401,7 +1374,6 @@ class CustomPlayer(pomice.Player):
                 return
 
         if not self.is_autoplay_enabled:
-            # nothing left to play
             self.start_disconnect_timer()
             return
 

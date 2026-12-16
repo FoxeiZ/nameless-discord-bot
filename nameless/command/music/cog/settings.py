@@ -1,5 +1,3 @@
-"""Guild and session settings commands for the music cog."""
-
 from __future__ import annotations
 
 import logging
@@ -36,8 +34,6 @@ __all__ = ["MusicSettingsMixin"]
 
 
 class MusicSettingsMixin(MusicCogBase):
-    """Session toggles, guild defaults, and SponsorBlock configuration under ``/music settings``."""
-
     async def _load_or_update_guild_defaults(
         self,
         guild_id: int,

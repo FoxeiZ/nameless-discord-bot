@@ -58,8 +58,6 @@ def _find_browse_id(node: object, prefix: str) -> str | None:
 
 
 def find_album_browse_id(next_payload: Mapping[str, object]) -> str | None:
-    """Return the first `MPREb...` album id in a `next` response, if any."""
-
     return _find_browse_id(next_payload, "MPREb")
 
 

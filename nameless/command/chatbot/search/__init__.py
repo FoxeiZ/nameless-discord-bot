@@ -70,8 +70,6 @@ def _key_for(name: str, config: NamelessChatbotToolsSearchConfig) -> str:
 
 
 class SearchChain:
-    """Runs a query against each provider in order until one answers."""
-
     def __init__(self, providers: list[SearchProvider], max_results: int) -> None:
         self._providers = providers
         self._max_results = max_results
@@ -85,7 +83,6 @@ class SearchChain:
             await provider.close()
 
     async def search(self, query: str) -> str:
-        """Return a rendered result block, or the failure message when all providers fail."""
         for provider in self._providers:
             try:
                 response = await provider.search(query, self._max_results)
@@ -105,7 +102,6 @@ class SearchChain:
 
 
 def render_search_response(response: SearchResponse) -> str:
-    """Render a response block; exposed for tests and for reuse by other tools."""
     return _render(response)
 
 
@@ -130,7 +126,6 @@ def _render(response: SearchResponse) -> str:
 
 
 async def search_with_timeout(chain: SearchChain, query: str, timeout: float) -> str:
-    """Run a chain search under a hard deadline, returning the failure message on timeout."""
     try:
         return await asyncio.wait_for(chain.search(query), timeout=timeout)
     except TimeoutError:

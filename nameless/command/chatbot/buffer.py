@@ -44,12 +44,10 @@ class ChannelChatBuffer:
         if not trimmed:
             return False
 
-        # check known bot prefixes
         for prefix in self._prefixes:
             if trimmed.startswith(prefix):
                 return True
 
-        # common discord bot prefixes
         return trimmed.startswith(("/", "!", "?", "nl."))
 
     def add_message(self, message: discord.Message) -> CachedMessage | None:
@@ -64,7 +62,6 @@ class ChannelChatBuffer:
         return self._append(message.channel.id, cached)
 
     def describe_message(self, message: discord.Message) -> CachedMessage | None:
-        """Build a cacheable line from a Discord message without buffering it."""
         raw_text = message.clean_content.strip()
         attachments = _image_urls(message) if self._collect_attachments else []
         # a file the bot cannot open is still part of the conversation, so it is named in
@@ -135,7 +132,6 @@ class ChannelChatBuffer:
         return self._append(channel_id, cached)
 
     def _find(self, channel_id: int, message_id: int) -> CachedMessage | None:
-        """The buffered line for an id, or None. A zero id is never matched."""
         if not message_id:
             return None
         buffer = self._buffers.get(channel_id)
@@ -147,7 +143,6 @@ class ChannelChatBuffer:
         return None
 
     def get_cached(self, channel_id: int) -> list[CachedMessage]:
-        """The buffered lines for a channel, oldest first."""
         buffer = self._buffers.get(channel_id)
         return list(buffer) if buffer else []
 
@@ -222,7 +217,6 @@ class ChannelChatBuffer:
         return messages
 
     def holds_message(self, channel_id: int, message_id: int) -> bool:
-        """Whether a message id is currently buffered for a channel."""
         buffer = self._buffers.get(channel_id)
         if not buffer:
             return False
@@ -289,7 +283,6 @@ class ChannelChatBuffer:
         return authors
 
     def last_message_id_from(self, channel_id: int, author_id: int) -> int | None:
-        """Newest buffered message id from one author, or None when they have none."""
         buffer = self._buffers.get(channel_id)
         if not buffer:
             return None
@@ -303,26 +296,21 @@ class ChannelChatBuffer:
             self._buffers[channel_id].clear()
 
     def count(self, channel_id: int) -> int:
-        """Return the number of buffered lines for a channel."""
         return len(self._buffers.get(channel_id, ()))
 
     def reset(self, channel_id: int) -> int:
-        """Drop the whole in-memory buffer for a channel. Returns the lines removed."""
         removed = len(self._buffers.pop(channel_id, deque()))
         return removed
 
     def reset_all(self) -> int:
-        """Drop every channel's in-memory buffer. Returns the total lines removed."""
         removed = sum(len(buffer) for buffer in self._buffers.values())
         self._buffers.clear()
         return removed
 
     def channel_ids(self) -> set[int]:
-        """Channels that currently hold buffered lines."""
         return set(self._buffers)
 
     def remove_user(self, channel_id: int, user_id: int) -> None:
-        """Drop every buffered line authored by a user in one channel."""
         buffer = self._buffers.get(channel_id)
         if buffer is None:
             return
@@ -346,7 +334,6 @@ def with_referenced_turn(history: list[ChatTurn], referenced: CachedMessage) -> 
 
 
 def _kept_image_ids(messages: list[CachedMessage]) -> set[int]:
-    """Ids of image lines that stay embedded: the newest one and referenced ones."""
     image_positions = {msg.message_id: index for index, msg in enumerate(messages) if msg.attachment_urls}
     if not image_positions:
         return set()
@@ -363,7 +350,6 @@ def _kept_image_ids(messages: list[CachedMessage]) -> set[int]:
 
 
 def _reply_target_id(message: discord.Message) -> int | None:
-    """The referenced message id, when the reference actually carries one."""
     reference = message.reference
     if reference is None:
         return None
@@ -375,7 +361,6 @@ def _merge_content(
     existing: str | list[ContentPart],
     incoming: str | list[ContentPart],
 ) -> str | list[ContentPart]:
-    """Concatenate two turn contents, keeping a text-only pair as a plain string."""
     if isinstance(existing, str) and isinstance(incoming, str):
         return f"{existing}\n{incoming}"
 

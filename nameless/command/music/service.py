@@ -1,5 +1,3 @@
-"""Lavalink process lifecycle management service."""
-
 from __future__ import annotations
 
 import asyncio
@@ -38,8 +36,6 @@ OAUTH_CODE_PATTERN = re.compile(r"\b[A-Z0-9]{3}-[A-Z0-9]{3}-[A-Z0-9]{4}\b")
 
 
 class LavalinkService:
-    """Manages the background lifecycle of an embedded Lavalink instance."""
-
     def __init__(
         self,
         bot: Nameless,
@@ -55,11 +51,9 @@ class LavalinkService:
 
     @property
     def is_running(self) -> bool:
-        """Check whether the service is actively running."""
         return self._is_running
 
     def start_background(self) -> asyncio.Task[None] | None:
-        """Launch Lavalink in the background without blocking caller."""
         if not self.settings.auto_start:
             logger.debug("Lavalink auto-start is disabled in configuration.")
             return None
@@ -73,7 +67,6 @@ class LavalinkService:
         return self._start_task
 
     async def _run_lavalink(self) -> None:
-        """Execute Lavalink download, check, and process initiation."""
         logger.info("Starting Lavalink server in background...")
         try:
             await self._ensure_config()
@@ -100,7 +93,6 @@ class LavalinkService:
                 transport.close()
 
     async def _start_process(self) -> None:
-        """Start and supervise the Lavalink server subprocess."""
         while not self._stop_event.is_set():
             env = os.environ.copy()
             webradio_cfg = self.bot.config.webradio
@@ -150,7 +142,6 @@ class LavalinkService:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=5)
 
     async def _terminate_process(self, proc: asyncio.subprocess.Process) -> None:
-        """Terminate the Lavalink process and any child processes (such as Windows java shims)."""
         try:
             if proc.returncode is not None:
                 return
@@ -205,7 +196,6 @@ class LavalinkService:
             self._close_process_transport(proc)
 
     async def stop(self) -> None:
-        """Stop the Lavalink server and cancel background start tasks."""
         was_active = (
             self._is_running
             or self._process is not None
@@ -242,7 +232,6 @@ class LavalinkService:
             logger.info("Lavalink server stopped.")
 
     async def _monitor_lavalink_output(self, stream: asyncio.StreamReader) -> None:
-        """Monitor stdout stream from Lavalink process for OAuth2 prompts and errors."""
         while True:
             line = await stream.readline()
             if not line:
@@ -286,7 +275,6 @@ class LavalinkService:
 
     @staticmethod
     def _test_jar_sync(file: Path) -> bool:
-        """Test if the provided file is a valid jar archive."""
         try:
             with zipfile.ZipFile(file, "r") as zip_ref:
                 return zip_ref.testzip() is None
@@ -297,12 +285,10 @@ class LavalinkService:
         return await asyncio.to_thread(self._test_jar_sync, file)
 
     async def _ensure_config(self) -> None:
-        """Ensure application.yml exists by copying from example template if missing."""
         if not LAVALINK_CONFIG.exists() and DEFAULT_LAVALINK_CONFIG.exists():
             await asyncio.to_thread(shutil.copyfile, DEFAULT_LAVALINK_CONFIG, LAVALINK_CONFIG)
 
     async def _check_plugin_version(self, auto_update: bool = False) -> bool:
-        """Check for latest version of youtube-source plugin."""
         target = "dev.lavalink.youtube:youtube-plugin:"
         if not LAVALINK_CONFIG.exists():
             return True
@@ -364,7 +350,6 @@ class LavalinkService:
         return False
 
     async def _check_lavalink_version(self) -> bool:
-        """Check whether the installed Lavalink.jar matches the latest release."""
         try:
             version_kwargs: dict[str, object] = {
                 "cwd": CWD,
@@ -445,7 +430,6 @@ class LavalinkService:
             return False
 
     async def _ensure_lavaradio_plugin(self) -> None:
-        """Ensure a valid LavaRadio plugin jar exists in ``bin/plugins/`` when WebRadio is enabled."""
         if not self.bot.config.webradio.enabled:
             return
 
@@ -538,7 +522,6 @@ class LavalinkService:
         return None
 
     async def _download_lavalink(self) -> None:
-        """Download Lavalink.jar from official repository."""
         LAVALINK_BIN.parent.mkdir(parents=True, exist_ok=True)
         async with (
             aiohttp.ClientSession() as session,
@@ -549,7 +532,6 @@ class LavalinkService:
             await asyncio.to_thread(LAVALINK_BIN.write_bytes, data)
 
     async def _ensure_jar(self) -> None:
-        """Ensure Lavalink.jar is present and up to date."""
         if not LAVALINK_BIN.exists() or not await self._test_jar(LAVALINK_BIN):
             logger.warning("Lavalink.jar not found or invalid. Downloading...")
             await self._download_lavalink()

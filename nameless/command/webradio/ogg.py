@@ -1,5 +1,3 @@
-"""Pure-Python Ogg/Opus page muxer for 48 kHz Opus packets."""
-
 from __future__ import annotations
 
 import struct
@@ -35,7 +33,6 @@ def _ogg_crc_table() -> tuple[int, ...]:
 
 
 def ogg_crc32(data: bytes) -> int:
-    """Compute the unreflected Ogg CRC-32 checksum over ``data``."""
     table = _ogg_crc_table()
     crc = 0
     for byte in data:
@@ -44,7 +41,6 @@ def ogg_crc32(data: bytes) -> int:
 
 
 def build_lacing_segments(packet_size: int) -> bytes:
-    """Encode an Ogg segment table for a single packet."""
     if packet_size < 0:
         raise ValueError(f"packet_size must be non-negative, got {packet_size}")
 
@@ -63,7 +59,6 @@ def build_opus_head(
     input_sample_rate: int = OPUS_SAMPLE_RATE,
     output_gain: int = 0,
 ) -> bytes:
-    """Build an RFC 7845 OpusHead identification header packet."""
     if not 1 <= channels <= 255:
         raise ValueError(f"channels must be between 1 and 255, got {channels}")
     return OPUS_HEAD_STRUCT.pack(
@@ -78,7 +73,6 @@ def build_opus_head(
 
 
 def build_opus_tags(*, vendor: str = "lavaradio", comments: Sequence[str] = ()) -> bytes:
-    """Build an RFC 7845 OpusTags comment header packet."""
     vendor_bytes = vendor.encode("utf-8")
     encoded_comments = [comment.encode("utf-8") for comment in comments]
     chunks: list[bytes] = [
@@ -101,7 +95,6 @@ def build_ogg_page(
     granule_position: int,
     header_type: int = OGG_FLAG_NONE,
 ) -> bytes:
-    """Wrap a single packet into a checksummed OggS page."""
     segtable = build_lacing_segments(len(packet))
     raw_header = OGG_HEADER_STRUCT.pack(
         b"OggS",
@@ -122,8 +115,6 @@ def build_ogg_page(
 
 
 class OggOpusWriter:
-    """Stateful per-listener Ogg/Opus page serializer."""
-
     __slots__ = ("_granule_position", "_page_sequence", "_serial")
 
     def __init__(self, *, serial: int) -> None:
@@ -136,7 +127,6 @@ class OggOpusWriter:
         return self._serial
 
     def build_headers(self, *, vendor: str = "lavaradio", comments: Sequence[str] = ()) -> bytes:
-        """Build the initial BOS OpusHead and OpusTags pages."""
         if self._page_sequence != 0:
             raise RuntimeError("Ogg headers must be emitted before audio pages")
 
@@ -158,7 +148,6 @@ class OggOpusWriter:
         return head_page + tags_page
 
     def next_audio_page(self, opus_packet: bytes, *, frame_samples: int = OPUS_FRAME_SAMPLES) -> bytes:
-        """Wrap one Opus packet into the next sequential OggS page."""
         if self._page_sequence < 2:
             raise RuntimeError("Ogg headers must be built before audio pages")
 

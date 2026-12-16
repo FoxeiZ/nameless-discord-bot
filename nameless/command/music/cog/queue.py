@@ -1,5 +1,3 @@
-"""Queue management commands for the music cog."""
-
 from __future__ import annotations
 
 import io
@@ -22,8 +20,6 @@ __all__ = ["MusicQueueMixin"]
 
 
 class MusicQueueMixin(MusicCogBase):
-    """Queue inspection, ordering, looping, and export commands."""
-
     @commands.hybrid_command(aliases=["q"])
     @app_commands.guild_only()
     @app_commands.describe(export="Export the queue as a downloadable text file")

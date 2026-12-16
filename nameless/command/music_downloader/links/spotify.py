@@ -36,11 +36,7 @@ _HEADERS: Final[dict[str, str]] = {
 
 
 class SpotifyResolver:
-    """Extract metadata from Spotify URLs using embed page state."""
-
     async def resolve(self, url: str, session: httpx.AsyncClient | None = None) -> ResolvedLink | None:
-        """Resolve a Spotify track, album, or playlist URL into normalized metadata."""
-
         owns_session = session is None
         client = session or httpx.AsyncClient(timeout=10.0, follow_redirects=True)
         try:
@@ -77,8 +73,6 @@ class SpotifyResolver:
 
     @classmethod
     def parse_embed_html(cls, html: str) -> ResolvedLink | None:
-        """Parse Spotify embed HTML containing __NEXT_DATA__ payload."""
-
         match = _SCRIPT_PATTERN.search(html)
         if not match:
             return None

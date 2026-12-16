@@ -46,12 +46,10 @@ class ChatTurn(TypedDict):
 
 
 def sanitize_chat_name(name: str) -> str:
-    """Normalize whitespace and strip linebreaks from an author or reply name."""
     return " ".join(name.split())
 
 
 def sanitize_chat_content(content: str) -> str:
-    """Normalize newlines and indent continuation lines to prevent turn spoofing."""
     normalized = content.replace("\r\n", "\n").replace("\r", "\n")
     lines = normalized.split("\n")
     if len(lines) <= 1:

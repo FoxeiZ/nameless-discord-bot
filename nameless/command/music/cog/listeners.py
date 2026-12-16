@@ -1,5 +1,3 @@
-"""Pomice, Discord voice, and command error listeners for the music cog."""
-
 from __future__ import annotations
 
 import contextlib
@@ -13,6 +11,7 @@ from discord.ext import commands
 from discord.utils import escape_markdown
 
 from nameless.command.music.cog._base import MusicCogBase
+from nameless.command.music.errors import summarize_playback_exception
 from nameless.command.music.exceptions import AutoplayPopulateError, MusicError
 from nameless.command.music.player import CustomPlayer
 from nameless.command.music.ui.embeds import (
@@ -31,7 +30,6 @@ __all__ = ["MusicListenersMixin"]
 
 
 def _unwrap_command_error(error: Exception) -> Exception:
-    """Unwrap nested command error wrappers such as HybridCommandError and CommandInvokeError."""
     current: Exception = error
     seen: set[int] = {id(current)}
     while True:
@@ -43,8 +41,6 @@ def _unwrap_command_error(error: Exception) -> Exception:
 
 
 class MusicListenersMixin(MusicCogBase):
-    """Pomice playback events, voice gateway recovery, and stats recording listeners."""
-
     def _get_webradio_cog(self) -> object | None:
         bot = getattr(self, "bot", None)
         if bot is None or getattr(bot, "is_shutting_down", False) is True:
@@ -302,14 +298,13 @@ class MusicListenersMixin(MusicCogBase):
         ):
             return
 
-        cause = exception.get("cause", "Unknown error")
-        if "403" in cause or "java.lang.RuntimeException" in cause:
-            embed = create_error_embed("Playback Error", f"Cannot play track: {cause}")
-            await player.send_to_trigger_channel(embed=embed, make_controller=False)
+        summary, should_disable_controls = summarize_playback_exception(exception)
+        raw_title = getattr(track, "title", None)
+        track_label = f"**{escape_markdown(str(raw_title))}**" if raw_title else "track"
+        embed = create_error_embed("Playback Error", f"Failed to play {track_label}: {summary}")
+        await player.send_to_trigger_channel(embed=embed, make_controller=False)
+        if should_disable_controls:
             await player.disable_last_control_view()
-        else:
-            embed = create_error_embed("Playback Error", f"An error occurred: {cause}")
-            await player.send_to_trigger_channel(embed=embed, make_controller=False)
 
     @commands.Cog.listener()
     async def on_pomice_segment_skipped(self, player: CustomPlayer, segment: SponsorBlockSegment) -> None:

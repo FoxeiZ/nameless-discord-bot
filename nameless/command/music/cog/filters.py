@@ -1,5 +1,3 @@
-"""Audio filter and equalizer commands for the music cog."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
@@ -18,8 +16,6 @@ __all__ = ["MusicFiltersMixin"]
 
 
 class MusicFiltersMixin(MusicCogBase):
-    """Equalizer, preset, speed, and Pomice DSP filter commands under ``/music filter``."""
-
     @commands.hybrid_group(name="filter", with_app_command=True)
     async def filter(self, ctx: commands.Context[Nameless]) -> None:
         if ctx.invoked_subcommand is None:

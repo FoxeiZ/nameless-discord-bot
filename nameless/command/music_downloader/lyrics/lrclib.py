@@ -32,9 +32,6 @@ class LrcLibLyrics(LyricsBase):
 
     def post_init(self):
         super().post_init()
-        # retries = Retry(total=5, backoff_factor=1, status_forcelist=[500, 502, 503, 504])
-        # self.session.mount("https://", HTTPAdapter(max_retries=retries))
-        # self.session.headers.update(self.HEADERS)
 
     def find_lyrics(
         self,
@@ -54,7 +51,6 @@ class LrcLibLyrics(LyricsBase):
             response = self.session.get(
                 self.BASE_URL + "/search",
                 params=params,
-                # timeout=10,
             )
             response.raise_for_status()
             data = as_sequence(response.json())
@@ -93,7 +89,6 @@ class LrcLibLyrics(LyricsBase):
             self.cache = self.find_lyrics(
                 track_name=self.title or "",
                 artist_name=self.artist or "",
-                # album_name=self.album,
             )
 
         return self.cache

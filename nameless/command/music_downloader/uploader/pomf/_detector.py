@@ -138,7 +138,6 @@ class ServerDetector:
 
     @classmethod
     def parse_uguu_config(cls, url: str, html: str) -> ServerConfig:
-        """Parse Uguu metadata from HTML."""
         max_size, max_size_unit = cls._parse_max_size(html)
         expire_time, expire_unit = cls._parse_expire_time(html)
 

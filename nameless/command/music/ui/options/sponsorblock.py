@@ -33,8 +33,6 @@ __all__ = (
 
 @final
 class SponsorBlockSettingsView(View):
-    """Interactive view for selecting a SponsorBlock preset or custom categories."""
-
     def __init__(
         self,
         *,
@@ -57,7 +55,6 @@ class SponsorBlockSettingsView(View):
         self.add_item(self.categories_select)
 
     def refresh_selects(self) -> None:
-        """Synchronize default markers across both dropdowns with current state."""
         self.mode_select.refresh_options()
         self.categories_select.refresh_options()
 
@@ -68,7 +65,6 @@ class SponsorBlockSettingsView(View):
         mode: str,
         custom_categories: Sequence[str] | None = None,
     ) -> None:
-        """Persist the selected SponsorBlock configuration, sync Lavalink, and refresh UI."""
         resolved = resolve_sponsorblock_categories(mode, custom_categories)
         persisted = True
 
@@ -120,8 +116,6 @@ class SponsorBlockSettingsView(View):
 
 @final
 class SponsorBlockModeSelect(Select[SponsorBlockSettingsView]):
-    """Dropdown for picking a SponsorBlock preset (off, music, strict, custom)."""
-
     def __init__(self, parent_view: SponsorBlockSettingsView) -> None:
         self.parent_view = parent_view
         super().__init__(
@@ -160,8 +154,6 @@ class SponsorBlockModeSelect(Select[SponsorBlockSettingsView]):
 
 @final
 class SponsorBlockCategoriesSelect(Select[SponsorBlockSettingsView]):
-    """Multi-select dropdown for choosing custom SponsorBlock categories."""
-
     def __init__(self, parent_view: SponsorBlockSettingsView) -> None:
         self.parent_view = parent_view
         super().__init__(

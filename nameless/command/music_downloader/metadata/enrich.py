@@ -24,16 +24,12 @@ _DEFAULT_PLAYLIST_LIMIT = 500
 
 
 class AlbumLookup(Protocol):
-    """Minimal slice of `InnerTubeClient` needed to resolve an album."""
-
     async def fetch_next(self, video_id: str) -> dict[str, object] | None: ...
 
     async def fetch_browse(self, browse_id: str) -> dict[str, object] | None: ...
 
 
 class TrackListExtractor(Protocol):
-    """Minimal slice of `YtDlpClient` used to resolve album track order."""
-
     async def extract(
         self,
         url: str,
@@ -209,8 +205,6 @@ def _parse_track_number(value: str) -> int | None:
 
 
 def apply_enrichment(metadata: TrackMetadata, enriched: AlbumInfo) -> None:
-    """Merge catalog data into track metadata without overwriting known values."""
-
     if enriched.album and not metadata.get("album"):
         metadata["album"] = enriched.album
     if enriched.album_artist and not metadata.get("album_artist"):
@@ -266,12 +260,6 @@ async def enrich_from_providers(
     matcher: TrackMatcher,
     timeout: float | None = None,
 ) -> AlbumInfo | None:
-    """Query the opt-in providers and merge whatever they confidently return.
-
-    Returns `None` without any network call when enrichment is disabled or the
-    track has no title to search for.
-    """
-
     if not enabled:
         return None
 

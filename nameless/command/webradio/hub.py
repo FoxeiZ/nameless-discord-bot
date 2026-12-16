@@ -1,5 +1,3 @@
-"""Per-guild Opus packet pacing hub and bounded Ogg/Opus listener fan-out."""
-
 from __future__ import annotations
 
 import asyncio
@@ -27,21 +25,17 @@ MAX_LISTENER_QUEUE_PAGES: Final[int] = 150
 
 
 class ListenerLimitError(RuntimeError):
-    """Raised when a guild stream reaches its concurrent listener limit."""
+    pass
 
 
 @dataclass(slots=True)
 class ListenerSubscription:
-    """Single HTTP audio listener state."""
-
     listener_id: int
     writer: OggOpusWriter
     queue: asyncio.Queue[bytes | None]
 
 
 class GuildStreamHub:
-    """Manages audio packet pacing, listener queues, and SSE state for one guild."""
-
     def __init__(
         self,
         guild_id: int,
@@ -140,7 +134,6 @@ class GuildStreamHub:
         self._packets.clear()
 
     def disconnect_all(self, *, notify: bool = True) -> None:
-        """Disconnect all active audio listeners and SSE subscribers."""
         previous = len(self._listeners)
         listeners = list(self._listeners.values())
         self._listeners.clear()
@@ -163,7 +156,6 @@ class GuildStreamHub:
         self._packets.append(opus_packet)
 
     def reset_audio(self) -> None:
-        """Discard pre-decoded packets after seek, stop, or track change."""
         self._packets.clear()
 
     def add_listener(self) -> tuple[ListenerSubscription, bytes]:
@@ -215,7 +207,6 @@ class GuildStreamHub:
         self.broadcaster.publish(event_name, self.state.to_payload())
 
     def step_once(self) -> None:
-        """Emit one 20 ms Opus packet (live or silence keepalive) to active listeners."""
         packet = self._packets.popleft() if self._packets else None
         if not self._listeners:
             return
@@ -254,8 +245,6 @@ class GuildStreamHub:
 
 
 class WebRadioHubRegistry:
-    """Registry managing GuildStreamHub instances across guilds."""
-
     def __init__(
         self,
         *,

@@ -223,7 +223,6 @@ class ChatbotService:
         self._images.set_url_refresher(url_refresher)
 
     def cached_image_size(self, url: str) -> int | None:
-        """Length of a cached image data URI, or None when it is not cached."""
         return self._images.cached_size(url)
 
     def _system_prompt(self, bot_name: str) -> str:
@@ -270,7 +269,6 @@ class ChatbotService:
         return {"role": "user", "content": resolved}
 
     async def _resolve_content(self, content: str | list[ContentPart]) -> list[ChatCompletionContentPartParam] | str:
-        """Replace remote image URLs with base64 data URIs the endpoint accepts."""
         if isinstance(content, str):
             return content
 
@@ -421,7 +419,6 @@ class ChatbotService:
         return _backoff_delay(attempt, self._retry)
 
     def _final_text(self, message: ChatCompletionMessage, finish_reason: str | None) -> str | None:
-        """The user-facing text of a message that carries no tool calls."""
         raw_content = message.content
         if not raw_content:
             logger.warning(
@@ -511,7 +508,6 @@ class ChatbotService:
         message: ChatCompletionMessage,
         calls: list[ChatCompletionMessageFunctionToolCall],
     ) -> str | None:
-        """The first in-voice announcement, or None when the round opted out."""
         if not self._config.tools.announce_tools:
             return None
         announcing = any(spec.announce for call in calls if (spec := self._tools.get(call.function.name)) is not None)
@@ -528,7 +524,6 @@ class ChatbotService:
         call: ChatCompletionMessageFunctionToolCall,
         context: ToolContext | None = None,
     ) -> str:
-        """Run one tool call, returning its content; failures become content, not exceptions."""
         spec = self._tools.get(call.function.name)
         if spec is None:
             logger.warning("Model requested unknown tool %s", call.function.name)
@@ -549,14 +544,12 @@ class ChatbotService:
             return f"ERROR: the {spec.name} tool is unavailable right now."
 
     async def _text_only(self, messages: list[ChatCompletionMessageParam]) -> str | None:
-        """One tool-free request, used by the retries so the model must answer in text."""
         message, finish = await self._request(self._without_tools(messages), with_tools=False)
         if list(message.tool_calls or []):
             return None
         return self._final_text(message, finish)
 
     async def _guard_length(self, text: str, messages: list[ChatCompletionMessageParam]) -> str:
-        """Retry a too-long reply once, then accept it. Never truncate."""
         limit = self._config.pacing.max_reply_chars
         if limit <= 0 or len(text) <= limit:
             return text
@@ -663,7 +656,6 @@ class ChatbotService:
         return bool(distinctive) and distinctive.isdisjoint(user_words)
 
     def _find_repeat(self, reply: str, history: list[ChatTurn]) -> bool:
-        """Whether ``reply`` repeats any of the recent assistant turns."""
         assistant_turns = [
             turn["content"]
             for turn in history
@@ -747,7 +739,6 @@ class ChatbotService:
 
 
 def _function_calls(message: ChatCompletionMessage) -> list[ChatCompletionMessageFunctionToolCall]:
-    """The message's function tool calls, dropping the custom-tool variant this bot never offers."""
     return [call for call in (message.tool_calls or []) if isinstance(call, ChatCompletionMessageFunctionToolCall)]
 
 
@@ -775,8 +766,6 @@ _PUNCTUATION_CHARS = ".,!?:;-—~"
 
 
 def _sanitize_emojis(text: str) -> str:
-    """Strip skull emoji spam and replace mid-sentence skulls with clean punctuation."""
-
     def _sanitize_line(line: str) -> str:
         def _replace_skull(match: re.Match[str]) -> str:
             start, end = match.start(), match.end()
@@ -797,7 +786,6 @@ def _sanitize_emojis(text: str) -> str:
 
 
 def _parse_arguments(raw: str | None) -> dict[str, object] | None:
-    """Parse a tool call's JSON arguments, or None when they are unusable."""
     try:
         parsed: object = json.loads(raw or "{}")
     except json.JSONDecodeError:
@@ -808,7 +796,6 @@ def _parse_arguments(raw: str | None) -> dict[str, object] | None:
 
 
 def _tool_message(call_id: str, content: str) -> ChatCompletionToolMessageParam:
-    """The tool result turn that answers one call, keyed by the call's id."""
     return {"role": "tool", "tool_call_id": call_id, "content": content}
 
 
@@ -826,7 +813,6 @@ def _flatten_text(content: str | list[ChatCompletionContentPartParam]) -> str:
 
 
 def _has_image_parts(messages: list[ChatCompletionMessageParam]) -> bool:
-    """Whether any message in ``messages`` carries an ``image_url`` content part."""
     for msg in messages:
         content = msg.get("content")
         if isinstance(content, list) and any(part.get("type") == "image_url" for part in content):
@@ -835,7 +821,6 @@ def _has_image_parts(messages: list[ChatCompletionMessageParam]) -> bool:
 
 
 def _strip_image_parts(messages: list[ChatCompletionMessageParam]) -> list[ChatCompletionMessageParam]:
-    """Drop ``image_url`` parts from user turns, preserving text or a placeholder."""
     stripped: list[ChatCompletionMessageParam] = []
     for msg in messages:
         content = msg.get("content")
@@ -852,7 +837,6 @@ def _strip_image_parts(messages: list[ChatCompletionMessageParam]) -> list[ChatC
 
 
 def _assistant_tool_message(message: ChatCompletionMessage) -> ChatCompletionAssistantMessageParam:
-    """The assistant turn that carries the tool calls, echoed back verbatim."""
     return {
         "role": "assistant",
         "content": message.content,
@@ -868,14 +852,12 @@ def _assistant_tool_message(message: ChatCompletionMessage) -> ChatCompletionAss
 
 
 def _content_words(text: str) -> list[str]:
-    """Lowercase content words in order, with filler and short tokens removed."""
     words = re.findall(r"[a-z0-9']+", text.lower())
     stripped = [word.strip("'") for word in words]
     return [word for word in stripped if len(word) >= 3 and word not in _STOPWORDS]
 
 
 def _quotes_overlap(candidate: str, previous: str) -> bool:
-    """Whether a quoted phrase in each reply shares content words (e.g. a name)."""
     candidate_quotes = [set(_content_words(quote)) for quote in re.findall(r'"([^"]+)"', candidate)]
     previous_quotes = [set(_content_words(quote)) for quote in re.findall(r'"([^"]+)"', previous)]
     return any(
@@ -890,7 +872,6 @@ _DURATION_RE = re.compile(r"(\d+(?:\.\d+)?)(ms|h|m|s)")
 
 
 def _backoff_delay(attempt: int, config: NamelessChatbotRetryConfig) -> float:
-    """Configured exponential wait before retry number ``attempt``, capped."""
     raw = config.backoff_seconds * (config.backoff_multiplier**attempt)
     return min(max(raw, 0.0), config.max_backoff_seconds)
 
@@ -919,7 +900,6 @@ def _retry_after_seconds(headers: Mapping[str, str]) -> float | None:
 
 
 def _parse_duration(raw: str) -> float | None:
-    """Seconds from a duration string such as ``2.5``, ``20ms``, ``1s`` or ``1m30s``."""
     text = raw.strip().lower()
     if not text:
         return None

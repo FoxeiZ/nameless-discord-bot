@@ -12,8 +12,6 @@ __all__ = ["NamelessYesNoPrompt"]
 
 
 class NamelessYesNoPrompt(discord.ui.View):
-    """A simple Yes/No prompt."""
-
     def __init__(self, timeout: int = 15, author_id: int | None = None) -> None:
         super().__init__(timeout=timeout)
         self.author_id: int | None = author_id

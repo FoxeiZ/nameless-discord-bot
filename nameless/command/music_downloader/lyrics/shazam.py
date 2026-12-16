@@ -1,4 +1,3 @@
-# ruff: noqa: E501
 from __future__ import annotations
 
 import json
@@ -94,7 +93,6 @@ if TYPE_CHECKING:
 
 class ShazamLyrics(LyricsBase):
     name: str = "shazam"
-    # BASE_URL = "https://www.shazam.com/services/search/v3/en-US/GB/web/search?query={query}&numResults=3&offset=0&types=songs"
     HEADERS: ClassVar[dict[str, str]] = {
         "X-Shazam-Platform": "IPHONE",
         "X-Shazam-AppVersion": "14.1.0",
@@ -117,7 +115,6 @@ class ShazamLyrics(LyricsBase):
                 headers=self.HEADERS,
                 cookies=self.COOKIES,
                 follow_redirects=True,
-                # timeout=10,
             )
             response.raise_for_status()
         except Exception as e:
@@ -259,10 +256,7 @@ class ShazamLyrics(LyricsBase):
 
         # annoying double escape sequences in the JS string, need to decode properly
         lyrics_block_js_string = (
-            lyrics_block_js_string.encode()
-            .decode("unicode_escape")  # for removing double escape sequences
-            .encode("latin-1")  # for correct byte representation
-            .decode("utf-8")  # final decode to utf-8
+            lyrics_block_js_string.encode().decode("unicode_escape").encode("latin-1").decode("utf-8")
         )
 
         lyrics_data = json.loads(lyrics_block_js_string)
@@ -270,7 +264,6 @@ class ShazamLyrics(LyricsBase):
             self.logger.warning("No synced lyrics data could be parsed.")
             return
 
-        # lyrics_data[-1]["children"][-1]["children"][-1]["children"][-1][0][-1]["children"][-1][-1]["lyrics"]["lyricLines"]
         lyric_lines_gen = self._deep_search_all(lyrics_data, "lyricLines")
 
         for lyric_candidate in lyric_lines_gen:

@@ -178,18 +178,6 @@ async def bulk_update(
         return None
 
     try:
-        # for i in range(0, len(maps), chunk_size):
-        #     chunk = maps[i : i + chunk_size]
-        #     for mapping in chunk:
-        #         if pk_field not in mapping:
-        #             raise ValueError(f"mapping missing primary key field {pk_field}: {mapping}")
-        #         pk_value = mapping[pk_field]
-        #         # copy values without pk
-        #         values = {k: v for k, v in mapping.items() if k != pk_field}
-        #         if not values:
-        #             continue
-        #         stmt = sa.update(model).where(getattr(model, pk_field) == pk_value).values(**values)
-        #         await session.execute(stmt)
         for mapping in maps:
             if pk_field not in mapping:
                 raise ValueError(f"mapping missing primary key field {pk_field}: {mapping}")

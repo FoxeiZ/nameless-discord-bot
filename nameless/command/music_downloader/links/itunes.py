@@ -33,11 +33,7 @@ _HEADERS: Final[dict[str, str]] = {
 
 
 class ItunesResolver:
-    """Extract metadata from Apple Music links via unauthenticated iTunes Search & Lookup API."""
-
     async def resolve(self, url: str, session: httpx.AsyncClient | None = None) -> ResolvedLink | None:
-        """Resolve an Apple Music track or album URL into normalized metadata."""
-
         owns_session = session is None
         client = session or httpx.AsyncClient(timeout=10.0, follow_redirects=True)
         try:
@@ -141,8 +137,6 @@ class ItunesResolver:
 
     @classmethod
     def parse_track_payload(cls, data: Mapping[str, object]) -> LinkMetadata | None:
-        """Parse iTunes track JSON payload into LinkMetadata."""
-
         title = str(data.get("trackName") or "").strip()
         if not title:
             return None
@@ -192,8 +186,6 @@ async def search_itunes(
     limit: int = 5,
     session: httpx.AsyncClient | None = None,
 ) -> list[LinkMetadata]:
-    """Search iTunes / Apple Music for track candidates by query."""
-
     clean_query = query.strip()
     if not clean_query:
         return []

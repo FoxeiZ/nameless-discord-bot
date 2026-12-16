@@ -18,20 +18,10 @@ class PlayerOptionModal(discord.ui.Modal, ABC):
         self.parent_view: PlayerOptionsMenuView | None = None
 
     @abstractmethod
-    async def validate_inputs(self, interaction: discord.Interaction) -> tuple[bool, str | None]:
-        """Validate user inputs before applying changes.
-
-        Returns:
-            (success, error_message): If success is False, error_message will be shown.
-        """
+    async def validate_inputs(self, interaction: discord.Interaction) -> tuple[bool, str | None]: ...
 
     @abstractmethod
-    async def apply_changes(self, interaction: discord.Interaction) -> str:
-        """Apply validated changes to the player.
-
-        Returns:
-            success_message: A message to display after successful application.
-        """
+    async def apply_changes(self, interaction: discord.Interaction) -> str: ...
 
     @override
     async def on_submit(self, interaction: discord.Interaction):

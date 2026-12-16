@@ -20,7 +20,6 @@ logger = logging.getLogger("MusicDownloaderResolution")
 
 
 def validate_duration(track: TrackMetadata, max_duration_seconds: int) -> None:
-    """Reject a track that exceeds the configured duration limit."""
     if max_duration_seconds <= 0:
         return
 
@@ -37,7 +36,6 @@ def validate_duration(track: TrackMetadata, max_duration_seconds: int) -> None:
 
 
 async def validate_file_size(path: Path, max_file_size_mb: int) -> None:
-    """Reject a downloaded file that exceeds the configured size limit."""
     if max_file_size_mb <= 0:
         return
 
@@ -52,7 +50,6 @@ async def search_tracks(
     query: str,
     config: NamelessMusicDownloaderConfig,
 ) -> list[TrackMetadata]:
-    """Search YouTube for a text query and return normalized track metadata."""
     normalized = query.strip()
     if not normalized:
         raise DownloadCommandError("Search query is empty.")

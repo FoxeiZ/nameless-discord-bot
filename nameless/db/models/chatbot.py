@@ -1,5 +1,3 @@
-"""Chatbot persistence."""
-
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Optional
 
@@ -12,8 +10,6 @@ if TYPE_CHECKING:
 
 
 class ChatbotSettings(BaseUUIDModel, table=True):
-    """Per-guild chatbot channel and trigger configuration."""
-
     GuildId: int = Field(foreign_key="guild.Id", unique=True, index=True)
     ChannelId: int = Field(default=0, nullable=False)
     TriggerNames: str = Field(default="nameless", nullable=False)
@@ -25,14 +21,10 @@ class ChatbotSettings(BaseUUIDModel, table=True):
 
 
 class ChatbotUserPrivacy(BaseModel, table=True):
-    """Per-user privacy preference for chatbot context inclusion."""
-
     IsOptedIn: bool = Field(default=False, nullable=False)
 
 
 class ChatbotMessage(BaseModel, table=True):
-    """A persisted chat line for chatbot context, keyed by the Discord message id."""
-
     ChannelId: int = Field(index=True)
     GuildId: int = Field(default=0, nullable=False, index=True)
     AuthorId: int = Field(default=0, nullable=False)

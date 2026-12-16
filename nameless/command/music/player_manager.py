@@ -1,5 +1,3 @@
-"""Runtime voice player lifecycle and guild defaults management."""
-
 from __future__ import annotations
 
 import inspect
@@ -38,8 +36,6 @@ def _is_controller_view(view: discord.ui.View) -> bool:
 
 
 class PlayerManager:
-    """Coordinates voice connection setup, guild settings loading, and snapshot recovery."""
-
     if TYPE_CHECKING:
         bot: Nameless
 
@@ -75,17 +71,14 @@ class PlayerManager:
         return removed
 
     async def create_snapshot(self, player: CustomPlayer) -> PlayerSnapshot:
-        """Capture and cache an in-memory snapshot for ``player``."""
         snapshot = await PlayerSnapshot.capture(player)
         self._snapshots[player.guild.id] = snapshot
         return snapshot
 
     def get_snapshot(self, guild_id: int) -> PlayerSnapshot | None:
-        """Return the cached in-memory snapshot for ``guild_id``, if any."""
         return self._snapshots.get(guild_id)
 
     async def restore_snapshot(self, player: CustomPlayer) -> bool:
-        """Restore the cached in-memory snapshot onto ``player``."""
         player.set_ui_hooks(self._ui_hooks)
         snapshot = self._snapshots.get(player.guild.id)
         if not snapshot:
@@ -100,7 +93,6 @@ class PlayerManager:
         *,
         auto_pause_enabled: bool | None = None,
     ) -> CustomPlayer:
-        """Reconnect to ``voice_channel``, restore hooks/snapshot state, and preserve auto-pause."""
         reconnected = await voice_channel.connect(self_deaf=True, cls=CustomPlayer)
         reconnected_player = cast("CustomPlayer", guild.voice_client or reconnected)
         reconnected_player.set_ui_hooks(self._ui_hooks)
@@ -111,19 +103,15 @@ class PlayerManager:
         return reconnected_player
 
     async def delete_persisted_snapshot(self, guild_id: int) -> bool:
-        """Remove any persisted snapshot row for ``guild_id``."""
         return await delete_persisted_snapshot(guild_id, self._snapshots)
 
     async def persist_player_snapshot(self, player: CustomPlayer) -> bool:
-        """Persist ``player`` state to SQLite when active, or delete any stale snapshot when idle."""
         return await persist_player_snapshot(player, self._snapshots)
 
     async def flush_active_snapshots(self, players: Iterable[CustomPlayer]) -> int:
-        """Persist snapshots for every active player in ``players``."""
         return await flush_active_snapshots(players, self._snapshots)
 
     async def restore_persisted_snapshots(self, *, now: datetime | None = None) -> int:
-        """Reconnect and restore fresh persisted guild playback snapshots on startup."""
         return await restore_persisted_snapshots(
             self.bot,
             apply_defaults=self._apply_player_defaults,
@@ -241,7 +229,7 @@ class PlayerManager:
 
         try:
             await channel.connect(self_deaf=True, cls=CustomPlayer)
-            assert ctx.guild is not None  # for type checking
+            assert ctx.guild is not None
             player = cast("CustomPlayer", ctx.guild.voice_client)
             player.trigger_channel = ctx.channel
             self._apply_player_defaults(player)
@@ -254,7 +242,7 @@ class PlayerManager:
 
         except discord.ClientException as e:
             if "already connected" in str(e).lower():
-                assert ctx.guild is not None  # for type checking
+                assert ctx.guild is not None
                 return cast("CustomPlayer", ctx.guild.voice_client)
             raise ConnectionFailedError(str(e)) from e
         except Exception as e:
@@ -262,14 +250,12 @@ class PlayerManager:
             raise ConnectionFailedError(str(e)) from e
 
     def _apply_player_defaults(self, player: CustomPlayer) -> None:
-        """Apply the configured auto-pause and auto-disconnect behaviour to a new player."""
         music_config = self.bot.config.music
         player.set_ui_hooks(self._ui_hooks)
         player.set_auto_pause(music_config.auto_pause)
         player.set_auto_disconnect(True, music_config.auto_disconnect_timeout)
 
     async def _apply_guild_settings(self, player: CustomPlayer) -> None:
-        """Load persisted guild player settings and apply them to a new player."""
         try:
             async with db.get_session_context(commit=False) as session:
                 repo = PlayerSettingsRepository(session)

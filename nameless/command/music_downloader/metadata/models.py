@@ -11,8 +11,6 @@ __all__ = ["AlbumInfo", "MetadataProvider"]
 
 @dataclass(eq=False, repr=False, slots=True)
 class AlbumInfo:
-    """Best-effort catalog data; every field is empty when unknown."""
-
     album: str = ""
     album_artist: str = ""
     release_year: str = ""
@@ -22,8 +20,6 @@ class AlbumInfo:
 
 
 class MetadataProvider(Protocol):
-    """A third-party metadata source, always safe to call."""
-
     async def lookup(
         self,
         *,

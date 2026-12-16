@@ -1,5 +1,3 @@
-"""Music cog assembly, Lavalink node management, snapshot sync, and extension hooks."""
-
 from __future__ import annotations
 
 import asyncio
@@ -46,8 +44,6 @@ class MusicCommands(
     commands.GroupCog,
     name="music",
 ):
-    """Discord slash and prefix command cog for Lavalink-backed music playback."""
-
     __slots__ = (
         "_connect_task",
         "_lavalink_nodes",
@@ -139,7 +135,6 @@ class MusicCommands(
                     self.node_pool.nodes[node._identifier] = node
                     logging.info("Connected to Lavalink node: %s", node._identifier)
                 except Exception as e:
-                    # manual cleanup
                     with contextlib.suppress(Exception):
                         await node._session.close()
                     with contextlib.suppress(Exception):
@@ -242,7 +237,6 @@ class MusicCommands(
             logging.warning("Snapshot sync loop stopped unexpectedly: %s", exc)
 
     async def prepare_for_shutdown(self) -> None:
-        """Flush active playback snapshots and notify trigger channels before disconnecting nodes."""
         self._cancel_snapshot_sync()
         active_players = self._iter_active_players()
         if not active_players:
@@ -264,7 +258,6 @@ class MusicCommands(
                 )
 
     async def disconnect_nodes(self) -> None:
-        """Cancel any pending node connection task and disconnect active Lavalink nodes safely."""
         self._cancel_snapshot_sync()
         if self._connect_task:
             self._connect_task.cancel()
@@ -294,7 +287,6 @@ class MusicCommands(
 
 
 async def setup(bot: Nameless) -> None:
-    """Register the music cog and start embedded Lavalink if configured."""
     lavalink_host_settings = bot.config.music.host_settings
     autostart_lavalink = lavalink_host_settings.auto_start
 
@@ -321,13 +313,11 @@ async def setup(bot: Nameless) -> None:
 
 
 async def teardown(bot: Nameless) -> None:
-    """Unload the music cog and stop any managed Lavalink subprocess."""
     # unloaded the cog first to trigger the cog_unload and
     # disconnect from lavalink nodes before we lose access to the node pool
     cog = bot.get_cog("music")
     await bot.remove_cog("music")
     logging.info("Music commands unloaded!")
 
-    # stop background lavalink server if managed by the service
     if isinstance(cog, MusicCommands) and cog.lavalink_service is not None:
         await cog.lavalink_service.stop()

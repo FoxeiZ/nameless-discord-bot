@@ -39,11 +39,7 @@ _HEADERS: Final[dict[str, str]] = {
 
 
 class HtmlOgResolver:
-    """Fallback resolver parsing OpenGraph tags and page titles for services like Tidal and Qobuz."""
-
     async def resolve(self, url: str, session: httpx.AsyncClient | None = None) -> ResolvedLink | None:
-        """Fetch the page and extract track metadata from OpenGraph or title tags."""
-
         owns_session = session is None
         client = session or httpx.AsyncClient(timeout=10.0, follow_redirects=True)
         try:
@@ -71,8 +67,6 @@ class HtmlOgResolver:
 
     @classmethod
     def parse_html(cls, html_content: str, *, source: str = "web") -> ResolvedLink | None:
-        """Extract title, artist, and cover art from HTML markup."""
-
         raw_title: str | None = None
         match_og = _OG_TITLE_PATTERN.search(html_content)
         if match_og:

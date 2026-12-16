@@ -36,7 +36,6 @@ class LangSearchProvider(SearchProvider):
 
 
 def _parse_results(payload: dict[str, object]) -> list[SearchResult]:
-    """Read ``data.webPages.value``, tolerating a missing level at each step."""
     data = payload.get("data")
     if not isinstance(data, dict):
         return []
@@ -69,5 +68,4 @@ def _parse_results(payload: dict[str, object]) -> list[SearchResult]:
 
 
 def _clean(text: str) -> str:
-    """Strip HTML tags and unescape entities in a provider snippet."""
     return html.unescape(_TAG_RE.sub("", text)).strip()

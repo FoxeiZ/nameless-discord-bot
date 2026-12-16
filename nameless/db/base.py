@@ -6,7 +6,6 @@ metadata = SQLModel.metadata
 
 
 def _gen_id() -> str:
-    """Generate UUID for string primary keys."""
     return uuid.uuid4().hex
 
 
@@ -22,8 +21,6 @@ class BaseModel(SQLModel):
 
 
 class BaseUUIDModel(BaseModel):
-    """Base model with UUID string ID (for internal entities)."""
-
     UUID: str = Field(default_factory=_gen_id, index=True, unique=True)
 
 

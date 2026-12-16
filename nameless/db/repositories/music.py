@@ -1,5 +1,3 @@
-"""Music player repository."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -26,8 +24,6 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class TrackPlayStat:
-    """Aggregated play count for a single track."""
-
     title: str
     author: str
     play_count: int
@@ -35,16 +31,12 @@ class TrackPlayStat:
 
 @dataclass(frozen=True, slots=True)
 class ArtistPlayStat:
-    """Aggregated play count for a single artist."""
-
     author: str
     play_count: int
 
 
 @dataclass(frozen=True, slots=True)
 class MusicListeningStats:
-    """Aggregated listening metrics for a guild or user scope."""
-
     total_plays: int
     unique_tracks: int
     total_duration_ms: int
@@ -54,8 +46,6 @@ class MusicListeningStats:
 
 
 class PlayerSettingsRepository(BaseRepository[PlayerSettings]):
-    """Guild-level persistence for music player settings."""
-
     def __init__(self, session: AsyncSession) -> None:
         super().__init__(session, PlayerSettings)
 
@@ -73,7 +63,6 @@ class PlayerSettingsRepository(BaseRepository[PlayerSettings]):
         return normalized
 
     async def get_by_guild_id(self, guild_id: int) -> PlayerSettings | None:
-        """Return persisted settings for a guild, if present."""
         stmt = select(PlayerSettings).where(PlayerSettings.GuildId == guild_id)
         result = await self.session.execute(stmt)
         return result.scalars().first()
@@ -90,7 +79,6 @@ class PlayerSettingsRepository(BaseRepository[PlayerSettings]):
         sponsorblock_mode: str = DEFAULT_SPONSORBLOCK_MODE,
         sponsorblock_categories: str | None = None,
     ) -> PlayerSettings:
-        """Return settings for a guild, creating default settings if absent."""
         settings = await self.get_by_guild_id(guild_id)
         if settings is not None:
             return settings
@@ -117,32 +105,27 @@ class PlayerSettingsRepository(BaseRepository[PlayerSettings]):
         return settings
 
     async def set_default_volume(self, guild_id: int, volume: int) -> PlayerSettings:
-        """Persist the guild's default playback volume."""
         self._validate_volume(volume)
         settings = await self.get_or_create_settings(guild_id)
         settings.default_volume = volume
         return await self._commit_and_refresh(settings)
 
     async def set_default_eq_preset(self, guild_id: int, preset: str | None) -> PlayerSettings:
-        """Persist the guild's default equalizer/filter preset name."""
         settings = await self.get_or_create_settings(guild_id)
         settings.default_eq_preset = preset
         return await self._commit_and_refresh(settings)
 
     async def set_auto_pause(self, guild_id: int, enabled: bool) -> PlayerSettings:
-        """Persist whether the player auto-pauses when the voice channel empties."""
         settings = await self.get_or_create_settings(guild_id)
         settings.auto_pause = enabled
         return await self._commit_and_refresh(settings)
 
     async def set_auto_disconnect(self, guild_id: int, enabled: bool) -> PlayerSettings:
-        """Persist whether the player auto-disconnects when empty or inactive."""
         settings = await self.get_or_create_settings(guild_id)
         settings.auto_disconnect = enabled
         return await self._commit_and_refresh(settings)
 
     async def set_autoplay(self, guild_id: int, enabled: bool) -> PlayerSettings:
-        """Persist whether autoplay is enabled by default for the guild."""
         settings = await self.get_or_create_settings(guild_id)
         settings.autoplay = enabled
         return await self._commit_and_refresh(settings)
@@ -153,7 +136,6 @@ class PlayerSettingsRepository(BaseRepository[PlayerSettings]):
         mode: str,
         categories: Iterable[str] | None = None,
     ) -> PlayerSettings:
-        """Persist the guild's SponsorBlock mode and optional custom categories."""
         validated_mode = self._validate_sponsorblock_mode(mode)
         settings = await self.get_or_create_settings(guild_id)
         settings.sponsorblock_mode = validated_mode
@@ -163,7 +145,6 @@ class PlayerSettingsRepository(BaseRepository[PlayerSettings]):
         return await self._commit_and_refresh(settings)
 
     async def delete_by_guild_id(self, guild_id: int) -> bool:
-        """Delete persisted settings for a guild. Returns whether a row existed."""
         settings = await self.get_by_guild_id(guild_id)
         if settings is None or settings.Id is None:
             return False
@@ -171,8 +152,6 @@ class PlayerSettingsRepository(BaseRepository[PlayerSettings]):
 
 
 class MusicStatsRepository(BaseRepository[MusicPlayEvent]):
-    """Recording and aggregation queries for music listening statistics."""
-
     def __init__(self, session: AsyncSession) -> None:
         super().__init__(session, MusicPlayEvent)
 
@@ -188,7 +167,6 @@ class MusicStatsRepository(BaseRepository[MusicPlayEvent]):
         duration_ms: int = 0,
         sponsorblock_saved_ms: int = 0,
     ) -> MusicPlayEvent:
-        """Persist a single track playback event."""
         event = MusicPlayEvent(
             guild_id=guild_id,
             user_id=user_id,
@@ -202,7 +180,6 @@ class MusicStatsRepository(BaseRepository[MusicPlayEvent]):
         return await self.create(event)
 
     async def add_sponsorblock_saved(self, event_id: int, duration_ms: int) -> None:
-        """Increment SponsorBlock time saved for a recorded play event."""
         if duration_ms <= 0:
             return
         event = await self.get_by_id(event_id)
@@ -285,11 +262,9 @@ class MusicStatsRepository(BaseRepository[MusicPlayEvent]):
         )
 
     async def get_guild_stats(self, guild_id: int, *, top_limit: int = 5) -> MusicListeningStats:
-        """Return aggregated listening stats across an entire guild."""
         return await self._collect_stats(guild_id=guild_id, top_limit=top_limit)
 
     async def get_user_stats(self, guild_id: int, user_id: int, *, top_limit: int = 5) -> MusicListeningStats:
-        """Return aggregated listening stats for a specific user inside a guild."""
         return await self._collect_stats(guild_id=guild_id, user_id=user_id, top_limit=top_limit)
 
 
@@ -300,13 +275,10 @@ def _normalize_utc(value: datetime) -> datetime:
 
 
 class PlayerSnapshotRepository(BaseRepository[PersistedPlayerSnapshot]):
-    """Guild-level persistence for active music player snapshots across restarts."""
-
     def __init__(self, session: AsyncSession) -> None:
         super().__init__(session, PersistedPlayerSnapshot)
 
     async def get_by_guild_id(self, guild_id: int) -> PersistedPlayerSnapshot | None:
-        """Return the persisted snapshot row for a guild, if any."""
         stmt = select(PersistedPlayerSnapshot).where(PersistedPlayerSnapshot.guild_id == guild_id)
         result = await self.session.execute(stmt)
         return result.scalars().first()
@@ -320,7 +292,6 @@ class PlayerSnapshotRepository(BaseRepository[PersistedPlayerSnapshot]):
         payload_json: str,
         updated_at: datetime | None = None,
     ) -> PersistedPlayerSnapshot:
-        """Insert or update the persisted playback snapshot for a guild."""
         timestamp = _normalize_utc(updated_at or datetime.now(UTC))
         existing = await self.get_by_guild_id(guild_id)
         if existing is not None:
@@ -348,7 +319,6 @@ class PlayerSnapshotRepository(BaseRepository[PersistedPlayerSnapshot]):
         max_age_seconds: int | None = None,
         now: datetime | None = None,
     ) -> list[PersistedPlayerSnapshot]:
-        """Return persisted snapshots ordered by recency, optionally filtering out expired entries."""
         stmt = select(PersistedPlayerSnapshot).order_by(desc(PersistedPlayerSnapshot.updated_at))  # type: ignore[arg-type]
         result = await self.session.execute(stmt)
         rows = list(result.scalars().all())
@@ -361,14 +331,12 @@ class PlayerSnapshotRepository(BaseRepository[PersistedPlayerSnapshot]):
         return [row for row in rows if _normalize_utc(row.updated_at) >= cutoff]
 
     async def delete_by_guild_id(self, guild_id: int) -> bool:
-        """Delete any persisted snapshot row for a guild."""
         stmt = delete(PersistedPlayerSnapshot).where(PersistedPlayerSnapshot.guild_id == guild_id)  # type: ignore[arg-type]
         result = await self.session.execute(stmt)
         await self.session.commit()
         return int(getattr(result, "rowcount", 0) or 0) > 0
 
     async def delete_stale(self, *, max_age_seconds: int, now: datetime | None = None) -> int:
-        """Delete persisted snapshots older than ``max_age_seconds`` and return deleted count."""
         rows = await self.list_recent()
         cutoff = _normalize_utc(now or datetime.now(UTC)) - timedelta(seconds=max(0, max_age_seconds))
         stale_ids = [row.Id for row in rows if row.Id is not None and _normalize_utc(row.updated_at) < cutoff]

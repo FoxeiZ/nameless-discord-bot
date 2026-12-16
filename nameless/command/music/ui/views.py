@@ -72,7 +72,6 @@ class MusicControlView(View):
     async def skip(self, interaction: discord.Interaction, _: Button[Self]):
         await interaction.response.defer()
         await self.player.stop()
-        # await interaction.followup.send("⏭️ Skipped track", ephemeral=True)
 
     @discord.ui.button(label="Loop", emoji="🔄", style=discord.ButtonStyle.secondary, custom_id="loop")
     async def loop(self, interaction: discord.Interaction, _: Button[Self]):
@@ -192,8 +191,6 @@ class ConfirmationView(View):
 
 @final
 class NodeTelemetryView(View):
-    """Interactive telemetry view providing a live Refresh button."""
-
     def __init__(
         self,
         refresh_callback: Callable[[], Awaitable[discord.Embed]],

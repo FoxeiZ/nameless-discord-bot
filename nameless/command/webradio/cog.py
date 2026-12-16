@@ -1,5 +1,3 @@
-"""Discord cog managing WebRadio per-guild tokens, HTTP/SSE/WS servers, and state sync."""
-
 from __future__ import annotations
 
 import asyncio
@@ -74,8 +72,6 @@ def _track_to_info(track: Any, *, chapter_title: str | None = None) -> RadioTrac
 @app_commands.guild_only()
 @final
 class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
-    """Read-only per-guild live Ogg/Opus WebRadio controller and server."""
-
     def __init__(self, bot: Nameless, *, start_servers: bool = True) -> None:
         self.bot = bot
         self.config = bot.config.webradio
@@ -160,7 +156,6 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
             await self.http_server.start(host=self.config.host, port=self.config.port)
 
     async def shutdown(self) -> None:
-        """Stop WebRadio HTTP/SSE server, WS receiver, and all guild pacers."""
         await self.http_server.stop()
         await self.ws_receiver.stop()
         await self.registry.close_all()
@@ -269,22 +264,18 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         return entries
 
     def is_guild_enabled(self, guild_id: int) -> bool:
-        """Check cached enablement status for ``guild_id``."""
         cached = self._token_cache.get(guild_id)
         return bool(cached and cached[0])
 
     def get_stream_listener_count(self, guild_id: int) -> int:
-        """Return active HTTP /stream listeners connected to ``guild_id``."""
         hub = self.registry.find_hub(guild_id)
         return hub.listener_count if hub is not None else 0
 
     def is_station_guild(self, guild_id: int) -> bool:
-        """Return whether ``guild_id`` hosts the configured 24/7 radio station."""
         station = self.config.station
         return bool(self.config.enabled and station.enabled and station.guild_id == guild_id)
 
     def is_guild_public(self, guild_id: int) -> bool:
-        """Return whether tokenless public playback is currently allowed for ``guild_id``."""
         if not self.is_guild_enabled(guild_id):
             return False
         cached = self._visibility_cache.get(guild_id)
@@ -295,7 +286,6 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         return False
 
     def is_guild_discoverable(self, guild_id: int) -> bool:
-        """Return whether ``guild_id`` should appear in the public station directory."""
         if not self.is_guild_public(guild_id):
             return False
         cached = self._visibility_cache.get(guild_id)
@@ -306,7 +296,6 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         return False
 
     def get_station_status_mode(self, guild_id: int) -> str:
-        """Return the effective Discord status mode for the station guild."""
         cached = self._visibility_cache.get(guild_id)
         if cached is not None and cached[2] is not None:
             return cached[2]
@@ -364,7 +353,6 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
                 await self.update_station_status_message(player)
 
     async def schedule_idle_pause(self, player: CustomPlayer) -> None:
-        """Start disconnect and delayed auto-pause timers when effective listeners reach zero."""
         if player._is_destroying or player.get_effective_listener_count() > 0:
             return
         player.start_disconnect_timer()
@@ -375,7 +363,6 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
             player.start_idle_pause_timer(delay, lambda: self.pause_for_empty_audience(player))
 
     async def pause_for_empty_audience(self, player: CustomPlayer) -> None:
-        """Pause Lavalink playback after grace delay when zero VC and WebRadio listeners remain."""
         guild = getattr(player, "guild", None)
         if guild is None or player._is_destroying:
             return
@@ -447,7 +434,6 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
             return False
 
     async def wake_player(self, player: CustomPlayer, *, reason: str) -> None:
-        """Resume an idle-paused player cleanly when a VC human or stream listener joins."""
         guild = getattr(player, "guild", None)
         if guild is None or player._is_destroying:
             return
@@ -486,7 +472,6 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
                 await self._persist_snapshot_safely(player)
 
     async def recover_stale_track_exception(self, player: CustomPlayer, track: pomice.Track) -> bool:
-        """Attempt one fresh URL reload when a track fails immediately after waking from sleep."""
         guild = getattr(player, "guild", None)
         if guild is None or player._retrying_stale_wake:
             return False
@@ -507,7 +492,6 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
             player._retrying_stale_wake = False
 
     async def seed_station_player(self, player: CustomPlayer, *, allow_idle_sleep: bool) -> bool:
-        """Load the configured playlist seed into ``player`` and start or sleep it."""
         station = self.config.station
         query = station.seed_query.strip()
         if not query:
@@ -550,7 +534,6 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         return True
 
     async def reseed_station(self, player: CustomPlayer, *, allow_idle_sleep: bool = False) -> bool:
-        """Re-seed the 24/7 station if YouTube autoplay runs dry."""
         guild = getattr(player, "guild", None)
         if guild is None or not self.is_station_guild(guild.id):
             return False
@@ -561,7 +544,6 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         return await self.seed_station_player(player, allow_idle_sleep=allow_idle_sleep)
 
     async def handle_station_queue_exhausted(self, player: CustomPlayer) -> bool:
-        """Re-seed when the configured 24/7 station empties its queue and autoplay fails."""
         guild = getattr(player, "guild", None)
         if guild is None or not self.is_station_guild(guild.id):
             return False
@@ -610,7 +592,6 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         return embed
 
     async def update_station_status_message(self, player: CustomPlayer) -> None:
-        """Edit the single persistent station status message when mode is ``single_message``."""
         guild = getattr(player, "guild", None)
         if guild is None or not self.is_station_guild(guild.id):
             return
@@ -638,7 +619,6 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
                 logger.warning("Failed to send station status message in guild %s: %s", guild.id, exc)
 
     async def ensure_station_started(self, player_manager: PlayerManager) -> bool:
-        """Connect to the configured 24/7 station VC after snapshot recovery."""
         station = self.config.station
         if not (self.config.enabled and station.enabled and station.guild_id > 0 and station.channel_id > 0):
             return False
@@ -706,7 +686,6 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         return await self.seed_station_player(player, allow_idle_sleep=True)
 
     async def handle_player_disconnected(self, guild_id: int) -> None:
-        """Clear stream state and conditionally lock public visibility on VC disconnect."""
         self.clear_guild_state(guild_id)
         if self.is_station_guild(guild_id):
             self._station_status_message = None
@@ -727,14 +706,12 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
             self.registry.disconnect_guild(guild_id)
 
     async def sync_player_filter(self, player: CustomPlayer) -> None:
-        """Ensure Lavalink's lavaradio filter matches this guild's enabled status."""
         guild = getattr(player, "guild", None)
         if guild is None:
             return
         await player.set_webradio_enabled(self.is_guild_enabled(guild.id))
 
     def sync_player_state(self, player: CustomPlayer, *, event_name: str = "state") -> None:
-        """Push current playback, chapter, SponsorBlock, and queue state to SSE listeners."""
         guild = getattr(player, "guild", None)
         if guild is None or not self.is_guild_enabled(guild.id):
             return
@@ -755,7 +732,6 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         hub.update_state(event_name=event_name, guild_name=guild.name)
 
     def sync_player_position(self, player: CustomPlayer) -> None:
-        """Refresh stored playback position and anchor timestamp from Lavalink playerUpdate."""
         guild = getattr(player, "guild", None)
         if guild is None or not self.is_guild_enabled(guild.id):
             return
@@ -778,7 +754,6 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         hub.state.mark_position_synced()
 
     def clear_guild_state(self, guild_id: int) -> None:
-        """Clear stream audio buffer and playback state for a guild."""
         hub = self.registry.find_hub(guild_id)
         if hub is None:
             return
@@ -1086,13 +1061,11 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
 
 
 async def setup(bot: Nameless) -> None:
-    """Register the WebRadio cog and start embedded HTTP/SSE/WS servers."""
     await bot.add_cog(WebRadioCog(bot))
     logger.info("WebRadio cog loaded successfully!")
 
 
 async def teardown(bot: Nameless) -> None:
-    """Unload the WebRadio cog and clean up HTTP/SSE/WS servers."""
     cog = bot.get_cog("webradio")
     await bot.remove_cog("webradio")
     if isinstance(cog, WebRadioCog):

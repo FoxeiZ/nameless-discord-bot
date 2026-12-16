@@ -1,5 +1,3 @@
-"""Playback snapshot capture, serialization, and SQLite persistence helpers."""
-
 from __future__ import annotations
 
 import contextlib
@@ -31,7 +29,6 @@ __all__ = [
 
 
 def _capture_dsp_filters(player: CustomPlayer) -> dict[str, dict[str, float]]:
-    """Extract non-EQ/timescale Pomice DSP filter settings from ``player``."""
     captured: dict[str, dict[str, float]] = {}
     filter_container = getattr(player, "filters", None)
     get_filters = getattr(filter_container, "get_filters", None)
@@ -90,7 +87,6 @@ async def _restore_dsp_filters(
     player: CustomPlayer,
     dsp_filters: Mapping[str, Mapping[str, float]],
 ) -> None:
-    """Reapply captured DSP filters onto ``player``."""
     if not dsp_filters:
         return
 
@@ -158,7 +154,6 @@ def _resolve_requester(
 
 
 def _serialize_track(track: pomice.Track, *, include_original: bool = True) -> dict[str, Any]:
-    """Convert a ``pomice.Track`` to a JSON-serializable dict."""
     track_type = getattr(track, "track_type", pomice.TrackType.OTHER)
     search_type = getattr(track, "_search_type", pomice.SearchType.ytsearch)
     raw_info = getattr(track, "info", None)
@@ -192,7 +187,6 @@ def _deserialize_track(
     guild: discord.Guild | None = None,
     allow_original: bool = True,
 ) -> pomice.Track | None:
-    """Reconstruct a ``pomice.Track`` from a serialized dict."""
     if not isinstance(raw, dict):
         return None
     data = cast("dict[str, Any]", raw)
@@ -225,41 +219,33 @@ def _empty_dsp_filters() -> dict[str, dict[str, float]]:
 
 @dataclass
 class PlayerSnapshot:
-    """Serializable point-in-time snapshot of a guild's music player."""
-
-    # playback state
     current_track: pomice.Track | None
     current_position: float
     queue_tracks: list[pomice.Track]
     auto_queue_items: list[pomice.Track | str]
     history_tracks: list[pomice.Track]
 
-    # settings
     volume: int
     is_paused: bool
     loop_mode: pomice.LoopMode | None
 
-    # custom state
     autoplay_enabled: bool
     auto_disconnect_enabled: bool
     auto_disconnect_timeout: int
     np_message_allowed: bool
     trigger_channel_id: int | None
 
-    # filters
     speed: float
     pitch: float
     rate: float
     eq_bands: dict[int, float]
 
-    # voice
     guild_id: int
     channel_id: int
     voice_session_id: str | None = None
     voice_token: str | None = None
     voice_endpoint: str | None = None
 
-    # metadata
     is_current_track_autoplay: bool = False
     previous_track: pomice.Track | None = None
     sponsorblock_mode: str = DEFAULT_SPONSORBLOCK_MODE
@@ -267,7 +253,6 @@ class PlayerSnapshot:
     dsp_filters: dict[str, dict[str, float]] = field(default_factory=_empty_dsp_filters)
 
     def to_json(self) -> str:
-        """Serialize this snapshot to JSON for persistent storage."""
         auto_queue_payload: list[dict[str, Any]] = []
         for item in self.auto_queue_items:
             if isinstance(item, str):
@@ -311,7 +296,6 @@ class PlayerSnapshot:
         bot: Nameless | None = None,
         guild: discord.Guild | None = None,
     ) -> PlayerSnapshot:
-        """Deserialize a ``PlayerSnapshot`` from JSON."""
         data = cast("dict[str, Any]", json.loads(raw))
         raw_loop = data.get("loop_mode")
         loop_mode: pomice.LoopMode | None = None
@@ -400,7 +384,6 @@ class PlayerSnapshot:
 
     @classmethod
     async def capture(cls, player: CustomPlayer) -> PlayerSnapshot:
-        """Capture the runtime state of ``player`` into a snapshot."""
         voice_state = player.guild.me.voice if player.guild.me else None
 
         trigger_channel_id: int | None = None
@@ -415,32 +398,26 @@ class PlayerSnapshot:
                     trigger_channel_id = cid_fetched
 
         return cls(
-            # playback state
             current_track=player.current,
             current_position=float(player.position),
             queue_tracks=list(player.queue._queue),
             auto_queue_items=list(player.auto_queue),
             history_tracks=list(player.history),
-            # settings
             volume=player.volume,
             is_paused=player.is_paused,
             loop_mode=player.queue.loop_mode,
-            # custom state
             autoplay_enabled=player.is_autoplay_enabled,
             auto_disconnect_enabled=player.is_auto_disconnect_enabled,
             auto_disconnect_timeout=player._auto_disconnect_timeout,
             np_message_allowed=player.np_message_allowed,
             trigger_channel_id=trigger_channel_id,
-            # filters
             speed=player.speed,
             pitch=player.pitch,
             rate=player.rate,
             eq_bands=player.eq_bands.copy(),
-            # voice
             guild_id=player.guild.id,
             channel_id=player.channel.id if player.channel else 0,
             voice_session_id=voice_state.session_id if voice_state else None,
-            # metadata
             is_current_track_autoplay=player.is_current_track_autoplay,
             previous_track=player._previous,
             sponsorblock_mode=player.sponsorblock_mode,
@@ -449,7 +426,6 @@ class PlayerSnapshot:
         )
 
     async def restore(self, player: CustomPlayer) -> None:
-        """Apply this snapshot onto ``player``."""
         await player.set_volume(self.volume)
         if self.loop_mode:
             player.queue.set_loop_mode(self.loop_mode)
@@ -468,7 +444,6 @@ class PlayerSnapshot:
         except (ValueError, pomice.NodeRestException) as exc:
             logging.warning("Failed to restore SponsorBlock settings for guild %s: %s", self.guild_id, exc)
 
-        # restore filters
         if self.speed != 1.0 or self.pitch != 1.0 or self.rate != 1.0:
             player.speed = self.speed
             player.pitch = self.pitch
@@ -481,7 +456,6 @@ class PlayerSnapshot:
 
         await _restore_dsp_filters(player, self.dsp_filters)
 
-        # restore queues
         player.queue.clear()
         for track in self.queue_tracks:
             player.queue.put(track)
@@ -492,13 +466,11 @@ class PlayerSnapshot:
         player._history.clear()
         player._history.extend(self.history_tracks)
 
-        # restore trigger channel if possible
         if self.trigger_channel_id and hasattr(player, "bot") and player.bot:
             channel = player.bot.get_channel(self.trigger_channel_id)
             if channel and isinstance(channel, discord.abc.Messageable):
                 player.trigger_channel = channel
 
-        # restore playback if track was active
         if self.current_track:
             is_stream = getattr(self.current_track, "is_stream", False) is True
             is_seekable = getattr(self.current_track, "is_seekable", True) is not False
@@ -518,7 +490,6 @@ async def delete_persisted_snapshot(
     guild_id: int,
     memory_snapshots: dict[int, PlayerSnapshot] | None = None,
 ) -> bool:
-    """Remove any persisted snapshot row for ``guild_id``."""
     if memory_snapshots is not None:
         memory_snapshots.pop(guild_id, None)
     try:
@@ -535,7 +506,6 @@ async def persist_player_snapshot(
     player: CustomPlayer,
     memory_snapshots: dict[int, PlayerSnapshot] | None = None,
 ) -> bool:
-    """Persist ``player`` state to SQLite when active, or delete any stale snapshot when idle."""
     guild = getattr(player, "guild", None)
     if guild is None:
         return False
@@ -570,7 +540,6 @@ async def flush_active_snapshots(
     players: Iterable[CustomPlayer],
     memory_snapshots: dict[int, PlayerSnapshot] | None = None,
 ) -> int:
-    """Persist snapshots for every active player in ``players``."""
     saved = 0
     for player in players:
         try:
@@ -590,7 +559,6 @@ async def restore_persisted_snapshots(
     memory_snapshots: dict[int, PlayerSnapshot] | None = None,
     now: datetime | None = None,
 ) -> int:
-    """Reconnect and restore fresh persisted guild playback snapshots on startup."""
     max_age_seconds = getattr(bot.config.music, "snapshot_restore_ttl", 1800)
     try:
         async with db.get_session_context() as session:

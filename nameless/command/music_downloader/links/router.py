@@ -47,8 +47,6 @@ def _extract_host(url: str) -> str:
 
 
 def resolve(url: str) -> LinkResolver | None:
-    """Return the LinkResolver registered for the URL's host, or None for unknown hosts."""
-
     host = _extract_host(url)
     return _HOST_MAP.get(host)
 

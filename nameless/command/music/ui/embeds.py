@@ -44,7 +44,6 @@ def format_duration(ms: float) -> str:
 
 
 def format_compact_duration(ms: int) -> str:
-    """Format a duration in milliseconds as a concise string like '15s' or '1m 25s'."""
     if ms <= 0:
         return "0s"
 
@@ -303,14 +302,12 @@ def _generate_eq_chart(bands: list[float]) -> str:
 
 
 def format_bytes_mib(num_bytes: int | None) -> str:
-    """Format a byte count in MiB, or return N/A when unavailable."""
     if num_bytes is None or num_bytes < 0:
         return "N/A"
     return f"{num_bytes / (1024 * 1024):.1f} MiB"
 
 
 def format_uptime(uptime_ms: int | None) -> str:
-    """Format an uptime duration in milliseconds as a compact human-readable string."""
     if uptime_ms is None or uptime_ms < 0:
         return "N/A"
 
@@ -331,14 +328,12 @@ def format_uptime(uptime_ms: int | None) -> str:
 
 
 def format_percentage(ratio: float | None) -> str:
-    """Format a 0.0-1.0 load ratio as a percentage string."""
     if ratio is None:
         return "N/A"
     return f"{ratio * 100:.1f}%"
 
 
 def _resolve_node_health_color(snapshots: Sequence[NodeTelemetrySnapshot]) -> discord.Color:
-    """Select green/amber/red status color from node availability, load, and frame health."""
     if not snapshots:
         return discord.Color.red()
 
@@ -370,7 +365,6 @@ def _resolve_node_health_color(snapshots: Sequence[NodeTelemetrySnapshot]) -> di
 
 
 def _format_node_metrics(snap: NodeTelemetrySnapshot) -> dict[str, str]:
-    """Format individual telemetry metrics for a single node snapshot."""
     latency_text = f"{snap.latency_ms:.1f} ms" if snap.latency_ms is not None else "N/A"
 
     if snap.players_active is not None and snap.players_total is not None:
@@ -422,7 +416,6 @@ def create_node_stats_embed(
     snapshots: Sequence[NodeTelemetrySnapshot],
     gateway_latency_ms: float | None = None,
 ) -> discord.Embed:
-    """Build a Discord embed summarizing Lavalink node telemetry and gateway latency."""
     gateway_text = f"{gateway_latency_ms:.0f} ms" if gateway_latency_ms is not None else "N/A"
     online_count = sum(1 for snap in snapshots if snap.connected and snap.available)
     health_color = _resolve_node_health_color(snapshots)
@@ -486,7 +479,6 @@ def create_guild_defaults_embed(
     sponsorblock_mode: str = DEFAULT_SPONSORBLOCK_MODE,
     updated: bool = False,
 ) -> discord.Embed:
-    """Build an embed displaying a guild's persisted default music player settings."""
     title = "✅ Guild Defaults Updated" if updated else "⚙️ Guild Music Defaults"
     color = discord.Color.green() if updated else discord.Color.blue()
     embed = discord.Embed(title=title, color=color)
@@ -511,7 +503,6 @@ def create_sponsorblock_embed(
     updated: bool = False,
     persisted: bool = True,
 ) -> discord.Embed:
-    """Build an embed summarizing a guild's SponsorBlock preset and active categories."""
     title = "✅ SponsorBlock Updated" if updated else "⏭️ SponsorBlock Settings"
     color = discord.Color.green() if updated else discord.Color.blue()
     mode_desc = SPONSORBLOCK_MODE_DESCRIPTIONS.get(mode, "")
@@ -534,7 +525,6 @@ def create_listening_stats_embed(
     scope_label: str,
     is_personal: bool = False,
 ) -> discord.Embed:
-    """Build a user-friendly embed for guild or personal listening statistics."""
     title = f"🎧 {scope_label}'s Listening Stats" if is_personal else f"🎵 {scope_label} Music Stats"
     embed = discord.Embed(
         title=title,
@@ -597,7 +587,6 @@ def create_music_overview_embed(
     guild_stats: MusicListeningStats | None,
     active_player: CustomPlayer | None,
 ) -> discord.Embed:
-    """Build a concise user-facing overview combining node health, session state, and guild stats."""
     health_color = _resolve_node_health_color(snapshots)
     online_count = sum(1 for snap in snapshots if snap.connected and snap.available)
     gateway_text = f"{gateway_latency_ms:.0f} ms" if gateway_latency_ms is not None else "N/A"

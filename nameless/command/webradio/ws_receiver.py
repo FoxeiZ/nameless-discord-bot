@@ -1,5 +1,3 @@
-"""Authenticated localhost WebSocket receiver for LavaRadio plugin packets."""
-
 from __future__ import annotations
 
 import hmac
@@ -22,8 +20,6 @@ AUTH_HEADER: Final[str] = "X-LavaRadio-Secret"
 
 
 class WebRadioWsReceiver:
-    """Receives framed Opus and control messages from Lavalink over localhost WebSocket."""
-
     def __init__(self, registry: WebRadioHubRegistry, *, ws_secret: str = "") -> None:
         self._registry = registry
         self._ws_secret = ws_secret

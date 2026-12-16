@@ -12,24 +12,9 @@ __all__ = ["NamelessDropdown", "NamelessDropdownView"]
 
 
 _DropdownCallback = Callable[[discord.Interaction], str | None]
-"""
-A callback for a dropdown.
-
-Parameters:
------------
-interaction: `discord.Interaction`
-    The interaction object.
-
-Returns:
---------
-`str` | `None`
-    Return with a string to mark it as an error message, otherwise None.
-"""
 
 
 class NamelessDropdown(ui.Select[ui.View]):
-    """nameless* custom dropdown."""
-
     def __init__(
         self,
         custom_id: str | None = None,
@@ -95,8 +80,6 @@ class NamelessDropdown(ui.Select[ui.View]):
 
 
 class NamelessDropdownView(discord.ui.View):
-    """nameless* custom dropdown container view with author check and timeout handling."""
-
     def __init__(
         self,
         dropdown: NamelessDropdown | None = None,

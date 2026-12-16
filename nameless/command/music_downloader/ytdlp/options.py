@@ -85,8 +85,6 @@ def build_download_options(
     postprocessor_hook: Callable[[dict[str, Any]], None],
     logger: Logger,
 ) -> dict[str, Any]:
-    """Build the YoutubeDL options used for a single track download."""
-
     codec = _resolve_audio_format(config.audio_format)
     options = _build_common_options(config, logger)
     options.update(
@@ -113,8 +111,6 @@ def build_download_options(
 
 
 def _max_duration_filter(max_duration_seconds: int) -> Callable[[dict[str, Any], Any], str | None]:
-    """Build a yt-dlp match filter that rejects overly long media."""
-
     def _filter(info: dict[str, Any], _incomplete: Any = None) -> str | None:
         duration = info.get("duration")
         if not isinstance(duration, (int, float)):
@@ -134,8 +130,6 @@ def build_extract_options(
     logger: Logger,
     playlist_limit: int | None = None,
 ) -> dict[str, Any]:
-    """Build the YoutubeDL options used for a metadata-only probe."""
-
     options = _build_common_options(config, logger)
     options["extract_flat"] = flat
     options["noplaylist"] = noplaylist

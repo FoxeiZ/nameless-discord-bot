@@ -1,5 +1,3 @@
-"""Music playback command package entrypoint."""
-
 from __future__ import annotations
 
 from nameless.command.music.cog import MusicCommands, setup, teardown

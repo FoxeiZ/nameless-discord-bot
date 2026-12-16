@@ -718,7 +718,6 @@ class MusicDownloaderCommand(commands.Cog):
         return failed_tracks
 
     async def _attach_lyrics(self, track: TrackMetadata) -> None:
-        """Fetch lyrics for a track, never failing the download when they are unavailable."""
         if track.get("lyrics"):
             return
 

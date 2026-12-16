@@ -1,5 +1,3 @@
-"""Shared typing base for music cog mixins."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -18,8 +16,6 @@ __all__ = ["MusicCogBase"]
 
 
 class MusicCogBase(commands.Cog):
-    """Base Cog subclass declaring shared runtime attributes for Pyright strict checking."""
-
     if TYPE_CHECKING:
         bot: Nameless
         cache: TrackCache

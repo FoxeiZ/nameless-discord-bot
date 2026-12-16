@@ -1,5 +1,3 @@
-"""Per-guild WebRadio state and SSE event broadcasting."""
-
 from __future__ import annotations
 
 import asyncio
@@ -12,8 +10,6 @@ from typing import Any
 
 @dataclass(slots=True)
 class RadioTrackInfo:
-    """Serialized track metadata exposed via /np and SSE events."""
-
     title: str
     author: str
     identifier: str
@@ -35,8 +31,6 @@ def _empty_tracks() -> list[RadioTrackInfo]:
 
 @dataclass(slots=True)
 class RadioGuildState:
-    """Current read-only broadcast snapshot for one guild."""
-
     guild_id: int
     guild_name: str = "Discord Voice"
     now_playing: RadioTrackInfo | None = None
@@ -50,11 +44,9 @@ class RadioGuildState:
     position_synced_at: float | None = field(default=None, repr=False)
 
     def mark_position_synced(self, synced_at: float | None = None) -> None:
-        """Record the monotonic timestamp when position_ms was last synchronized."""
         self.position_synced_at = time.monotonic() if synced_at is None else synced_at
 
     def current_position_ms(self, now: float | None = None) -> int:
-        """Compute current playback position, extrapolating while actively playing."""
         if self.now_playing is None or self.paused or not self.connected or self.position_synced_at is None:
             return self.position_ms
 
@@ -81,15 +73,12 @@ class RadioGuildState:
 
 
 class GuildEventBroadcaster:
-    """Bounded per-guild SSE fan-out broadcaster."""
-
     def __init__(self, *, max_queue_size: int = 64) -> None:
         self._max_queue_size = max_queue_size
         self._subscribers: set[asyncio.Queue[tuple[str, dict[str, Any]] | None]] = set()
 
     @property
     def subscriber_count(self) -> int:
-        """Return number of currently connected SSE subscribers."""
         return len(self._subscribers)
 
     def subscribe(self) -> asyncio.Queue[tuple[str, dict[str, Any]] | None]:
@@ -101,7 +90,6 @@ class GuildEventBroadcaster:
         self._subscribers.discard(queue)
 
     def close_all(self) -> None:
-        """Signal all active SSE subscribers to terminate immediately."""
         for queue in list(self._subscribers):
             while not queue.empty():
                 with contextlib.suppress(asyncio.QueueEmpty):

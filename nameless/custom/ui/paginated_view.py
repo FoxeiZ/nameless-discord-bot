@@ -15,8 +15,6 @@ __all__ = ["JumpToPageModal", "NamelessPaginatedView", "NavigationButton"]
 
 
 class JumpToPageModal(Modal):
-    """Modal to ask for specific page."""
-
     page: TextInput[Self] = TextInput(
         label="Page number",
         default="1",
@@ -47,7 +45,6 @@ class JumpToPageModal(Modal):
             self.stop()
             return
 
-        # clamp 1-indexed user input to valid page bounds
         clamped_page = max(1, min(parsed_page, self.paginated_view.max_page))
         self.paginated_view.current_page = clamped_page - 1
         target_embed = self.paginated_view.get_page(self.paginated_view.current_page)
@@ -55,7 +52,6 @@ class JumpToPageModal(Modal):
         self.stop()
 
     def get_value(self) -> int:
-        """Get parsed page value. Will failsafe to 0."""
         try:
             return int(self.page.value)
         except ValueError:
@@ -63,8 +59,6 @@ class JumpToPageModal(Modal):
 
 
 class NamelessPaginatedView(discord.ui.View):
-    """nameless* custom paginated view."""
-
     def __init__(
         self,
         ctx: commands.Context[Any],

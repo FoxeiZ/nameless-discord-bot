@@ -70,8 +70,6 @@ def _identity(text: str) -> str:
 
 @dataclass(eq=False, repr=False, slots=True)
 class MatchResult:
-    """Outcome of scoring one candidate against an expected track."""
-
     passed: bool
     score: float
     artist_score: float
@@ -91,8 +89,6 @@ class TrackMatcher:
         self._romanize: Romanizer = romanizer or _identity
 
     def clean_title(self, title: str, expected_artist: str = "") -> str:
-        """Strip release noise and fold `Artist - Title` using the artist hint."""
-
         cleaned = title
         for pattern in _NOISE_PATTERNS:
             cleaned = pattern.sub("", cleaned)
@@ -307,8 +303,6 @@ class TrackMatcher:
 
 
 def clean_album_name(album_name: str) -> str:
-    """Drop a trailing release-type word without corrupting the real title."""
-
     stripped = album_name.strip()
     if not stripped:
         return ""

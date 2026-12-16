@@ -22,7 +22,6 @@ ALEMBIC_DIR = _PROJECT_ROOT / "alembic"
 
 
 def build_config(url: str | None = None) -> Config:
-    """Build an Alembic config pointing at the project script directory."""
     config = Config(str(ALEMBIC_INI))
     config.set_main_option("script_location", str(ALEMBIC_DIR))
     config.set_main_option("sqlalchemy.url", url or nameless_config.database.url)

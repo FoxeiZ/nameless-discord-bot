@@ -75,8 +75,6 @@ class YtDlpClient:
         noplaylist: bool,
         playlist_limit: int | None = None,
     ) -> dict[str, Any]:
-        """Probe a URL without downloading anything."""
-
         options = build_extract_options(
             self._config,
             flat=flat,
@@ -104,8 +102,6 @@ class YtDlpClient:
         *,
         on_progress: Callable[[float], Awaitable[None]] | None = None,
     ) -> Path:
-        """Download one track and return the final audio file path."""
-
         loop = asyncio.get_running_loop()
         final_paths: list[str] = []
 

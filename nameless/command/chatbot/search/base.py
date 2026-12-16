@@ -19,8 +19,6 @@ __all__ = ["SearchProvider", "SearchResponse", "SearchResult"]
 
 @dataclass(frozen=True, slots=True)
 class SearchResult:
-    """One web result: a title, its url, and a short text snippet."""
-
     title: str
     url: str
     snippet: str
@@ -40,8 +38,6 @@ class SearchResponse:
 
 
 class SearchProvider(abc.ABC):
-    """Base class for one web search provider."""
-
     name: ClassVar[str]
 
     def __init__(self, *, api_key: str, timeout: float) -> None:
@@ -51,7 +47,6 @@ class SearchProvider(abc.ABC):
 
     @property
     def configured(self) -> bool:
-        """Whether the provider has the credentials it needs to run."""
         return bool(self._api_key)
 
     @property
@@ -66,5 +61,4 @@ class SearchProvider(abc.ABC):
             self._client = None
 
     @abc.abstractmethod
-    async def search(self, query: str, max_results: int) -> SearchResponse:
-        """Return results for ``query``, or raise so the chain can fall through."""
+    async def search(self, query: str, max_results: int) -> SearchResponse: ...

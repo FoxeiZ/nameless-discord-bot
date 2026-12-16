@@ -30,8 +30,6 @@ __all__ = ["ToolContext", "ToolSpec", "build_tool_registry"]
 
 @dataclass(frozen=True, slots=True)
 class ToolContext:
-    """Discord invocation context threaded through to tool handlers."""
-
     guild: discord.Guild | None
     channel: discord.abc.GuildChannel | None
     author: discord.Member | discord.User
@@ -133,14 +131,11 @@ _MENTION_RE = re.compile(r"^<@!?(\d+)>$")
 
 
 def _clean_str(val: str) -> str:
-    """Flatten newlines, tabs, and excess whitespace to single spaces."""
     return " ".join(val.split())
 
 
 @dataclass(frozen=True, slots=True)
 class ToolSpec:
-    """One callable tool offered to the model."""
-
     name: str
     description: str
     parameters: FunctionParameters
@@ -148,7 +143,6 @@ class ToolSpec:
     announce: bool = True
 
     def to_openai(self) -> ChatCompletionToolParam:
-        """The tool declaration in the chat-completions ``tools`` format."""
         function: FunctionDefinition = {
             "name": self.name,
             "description": self.description,

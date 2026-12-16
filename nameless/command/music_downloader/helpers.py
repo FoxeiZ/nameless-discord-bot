@@ -76,7 +76,6 @@ async def upload_via_external_provider(
 
     uploader = factory(session=session, tg_client=tg_client, chat_id=chat_id)
 
-    # validate all files in list
     total_size = 0
     max_size_mb = uploader.get_max_file_size()
 

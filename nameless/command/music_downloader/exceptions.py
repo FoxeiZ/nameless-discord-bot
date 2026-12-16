@@ -20,8 +20,6 @@ __all__ = [
 
 
 class DownloadCommandError(commands.CommandError):
-    """Base class for user facing music downloader failures."""
-
     default_message = "Download failed."
 
 

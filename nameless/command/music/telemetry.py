@@ -1,5 +1,3 @@
-"""Asynchronous Lavalink node telemetry collection helpers."""
-
 from __future__ import annotations
 
 import asyncio
@@ -16,8 +14,6 @@ __all__ = ["NodeTelemetrySnapshot", "collect_node_telemetry", "measure_node_late
 
 @dataclass(frozen=True, slots=True)
 class NodeTelemetrySnapshot:
-    """Point-in-time telemetry snapshot for a single Lavalink node."""
-
     identifier: str
     connected: bool
     available: bool
@@ -39,7 +35,6 @@ class NodeTelemetrySnapshot:
 
 
 async def measure_node_latency_ms(host: str, port: int, timeout: float = 2.0) -> float | None:
-    """Measure TCP handshake latency to a Lavalink node without blocking the event loop."""
     start = time.perf_counter()
     writer: asyncio.StreamWriter | None = None
     try:
@@ -73,7 +68,6 @@ def _as_optional_float(value: object) -> float | None:
 
 
 async def collect_node_telemetry(node: pomice.Node, timeout: float = 2.0) -> NodeTelemetrySnapshot:
-    """Collect stats and async connection latency for a Lavalink node."""
     # pomice.Node does not initialize _stats until the first Lavalink stats frame arrives
     stats = getattr(node, "_stats", None)
     raw_frames = getattr(node, "_frame_stats", None)

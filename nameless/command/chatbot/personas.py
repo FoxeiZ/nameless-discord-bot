@@ -98,7 +98,6 @@ PERSONAS: dict[str, str] = {name: f"{voice.strip()}\n\n{_SHARED_RULES}" for name
 
 
 def resolve_system_prompt(config: NamelessChatbotConfig, bot_name: str) -> str:
-    """Return the formatted system prompt for the given config and bot name."""
     custom = config.system_prompt.strip()
     template = custom or PERSONAS.get(config.persona, PERSONAS[DEFAULT_PERSONA])
     prompt = template.format(bot_name=bot_name)

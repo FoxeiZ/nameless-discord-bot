@@ -55,8 +55,6 @@ ENV_VAR_PATTERN: re.Pattern[str] = re.compile(r"\$\{([A-Za-z0-9_]+)(?::-([^}]*))
 
 
 def interpolate_env_vars(value: str) -> str:
-    """Interpolate environment variables in a string with optional default values."""
-
     def _replace(match: re.Match[str]) -> str:
         var_name = match.group(1)
         default_val = match.group(2)
@@ -71,7 +69,6 @@ def interpolate_env_vars(value: str) -> str:
 
 
 def _interpolate_data(data: Any) -> Any:
-    """Recursively interpolate environment variables in dictionaries, lists, and strings."""
     if isinstance(data, dict):
         return {k: _interpolate_data(v) for k, v in data.items()}
     if isinstance(data, list):
@@ -99,36 +96,26 @@ class NamelessBaseModel(BaseModel):
 
 
 class NamelessMetadata(NamelessBaseModel):
-    """General metadata for the bot instance."""
-
     version: str = "1.0.0"
     description: str = ""
     support_server: str = ""
 
 
 class NamelessCommands(NamelessBaseModel):
-    """Command system settings."""
-
     prefixes: set[str] = Field(default_factory=lambda: {"n."})
 
 
 class NamelessBlacklist(NamelessBaseModel):
-    """User and guild blacklist configurations."""
-
     users: list[int] = Field(default_factory=list)
     guilds: list[int] = Field(default_factory=list)
 
 
 class LavalinkHostSettings(NamelessBaseModel):
-    """Settings for host-managed Lavalink nodes."""
-
     auto_start: bool = False
     auto_update: bool = False
 
 
 class LavalinkNode(NamelessBaseModel):
-    """Remote or local Lavalink node connection details."""
-
     host: str
     port: int
     password: str
@@ -144,23 +131,17 @@ class LavalinkNode(NamelessBaseModel):
 
 
 class NamelessDevConfig(NamelessBaseModel):
-    """Development mode and debug flags."""
-
     enabled: bool = False
     debug: bool = False
     server_sync_ids: list[int] = Field(default_factory=list)
 
 
 class NamelessDatabaseConfig(NamelessBaseModel):
-    """Database persistence configuration."""
-
     url: str = "sqlite+aiosqlite:///nameless.db"
     echo: bool = False
 
 
 class NamelessCogConfig(NamelessBaseModel):
-    """Base toggleable configuration for cogs."""
-
     enabled: bool = True
 
 
@@ -175,8 +156,6 @@ class NamelessToggleConfig(NamelessCogConfig):
 
 
 class NamelessWebRadioStation(NamelessBaseModel):
-    """Dedicated 24/7 radio station backed by Lavalink VC and YouTube autoplay."""
-
     enabled: bool = False
     guild_id: int = Field(default=0, ge=0)
     channel_id: int = Field(default=0, ge=0)
@@ -199,8 +178,6 @@ class NamelessWebRadioStation(NamelessBaseModel):
 
 
 class NamelessWebRadio(NamelessCogConfig):
-    """WebRadio HTTP/SSE streaming configuration."""
-
     enabled: bool = False
     host: str = "127.0.0.1"
     port: int = Field(default=8080, ge=1, le=65535)
@@ -222,15 +199,12 @@ class NamelessWebRadio(NamelessCogConfig):
 
 
 def ensure_webradio_ws_secret(config: NamelessWebRadio) -> str:
-    """Return configured WebRadio WS secret or populate a process-local secret once."""
     if not config.ws_secret:
         config.ws_secret = secrets.token_urlsafe(32)
     return config.ws_secret
 
 
 class NamelessTelegramConfig(NamelessBaseModel):
-    """Telegram client credentials and channel destinations."""
-
     enabled: bool = False
     api_id: int = 0
     api_hash: str = ""
@@ -239,16 +213,12 @@ class NamelessTelegramConfig(NamelessBaseModel):
 
 
 class NamelessDownloaderLimitsConfig(NamelessBaseModel):
-    """Caps on what a single download command may fetch."""
-
     max_playlist_items: int = 100
     max_duration_seconds: int = 3600
     max_file_size_mb: int = 500
 
 
 class NamelessDownloaderNetworkConfig(NamelessBaseModel):
-    """Transport, runtime, and fetch behaviour for yt-dlp."""
-
     js_runtime: str = ""
     cookies_file: str = ""
     proxy: str = ""
@@ -257,16 +227,12 @@ class NamelessDownloaderNetworkConfig(NamelessBaseModel):
 
 
 class NamelessDownloaderMetadataConfig(NamelessBaseModel):
-    """Third-party metadata enrichment and sidecar output."""
-
     enrich_metadata: bool = False
     enrich_timeout: int = 5
     write_lrc_sidecar: bool = False
 
 
 class NamelessDownloaderLinksConfig(NamelessBaseModel):
-    """Third-party link conversion scoring."""
-
     link_conversion: bool = True
     link_match_threshold: float = 0.75
     link_candidate_limit: int = 5
@@ -274,8 +240,6 @@ class NamelessDownloaderLinksConfig(NamelessBaseModel):
 
 
 class NamelessMusicDownloaderConfig(NamelessCogConfig):
-    """Settings for the music downloader subsystem."""
-
     download_root: str = "Downloads"
     audio_format: str = "opus"
     limits: NamelessDownloaderLimitsConfig = Field(default_factory=NamelessDownloaderLimitsConfig)
@@ -331,8 +295,6 @@ class NamelessChatbotApiConfig(NamelessBaseModel):
 
 
 class NamelessChatbotHistoryConfig(NamelessBaseModel):
-    """Conversation memory limits and persistence."""
-
     history_limit: int = 25
     persist_history: bool = True
     history_store_limit: int = 200
@@ -358,16 +320,12 @@ class NamelessChatbotRepeatConfig(NamelessBaseModel):
 
 
 class NamelessChatbotChimeConfig(NamelessBaseModel):
-    """Ambient chime-in probability and cooldown."""
-
     chime_in_chance: float = 0.05
     chime_max_chance: float = Field(default=0.8, ge=0.0, le=1.0)
     cooldown_seconds: int = 45
 
 
 class NamelessChatbotVisionConfig(NamelessBaseModel):
-    """Image attachment fetching and encoding limits."""
-
     vision: bool = True
     image_max_bytes: int = 8_000_000
     image_fetch_timeout: float = 10.0
@@ -401,8 +359,6 @@ class NamelessChatbotPacingConfig(NamelessBaseModel):
 
 
 class NamelessChatbotToolsSearchConfig(NamelessBaseModel):
-    """Web search provider chain, ordering, and credentials."""
-
     provider_order: list[str] = Field(default_factory=lambda: ["tavily", "langsearch"])
     max_results: int = Field(default=5, ge=1, le=20)
     tavily_api_key: str = ""
@@ -418,15 +374,11 @@ class NamelessChatbotToolsSearchConfig(NamelessBaseModel):
 
 
 class NamelessChatbotToolsDiscordConfig(NamelessBaseModel):
-    """Read-only Discord lookup tools for the chatbot."""
-
     enabled: bool = False
     max_members_listed: int = Field(default=10, ge=1, le=25)
 
 
 class NamelessChatbotToolsConfig(NamelessBaseModel):
-    """Function-calling tools and the bounded loop."""
-
     enabled: bool = False
     max_rounds: int = Field(default=3, ge=1, le=10)
     timeout_seconds: float = 10.0
@@ -436,16 +388,12 @@ class NamelessChatbotToolsConfig(NamelessBaseModel):
 
 
 class NamelessChatbotSecurityConfig(NamelessBaseModel):
-    """Hardening and jailbreak resistance parameters."""
-
     enabled: bool = True
     anti_jailbreak: bool = True
     anti_exfiltration: bool = True
 
 
 class NamelessChatbotConfig(NamelessCogConfig):
-    """AI chatbot integration parameters."""
-
     enabled: bool = False
     persona: str = "gremlin"
     system_prompt: str = ""
@@ -469,8 +417,6 @@ class NamelessChatbotConfig(NamelessCogConfig):
 
 
 class NamelessMusicConfig(NamelessCogConfig):
-    """Music player cog configuration."""
-
     auto_pause: bool = True
     auto_disconnect_timeout: int = 300
     resume_timeout: int = Field(default=60, ge=0)
@@ -491,8 +437,6 @@ class NamelessMusicConfig(NamelessCogConfig):
 
 
 class NamelessConfig(NamelessBaseModel):
-    """Root configuration tree for the nameless discord bot."""
-
     nameless: NamelessMetadata = Field(default_factory=NamelessMetadata)
     command: NamelessCommands = Field(default_factory=NamelessCommands)
     dev: NamelessDevConfig = Field(default_factory=NamelessDevConfig)
@@ -523,7 +467,6 @@ class NamelessConfig(NamelessBaseModel):
 
 
 def load_config(path: Path | str | None = None) -> NamelessConfig:
-    """Load configuration from a TOML file with environment variable interpolation."""
     target_path: Path | None = Path(path).resolve() if path is not None else None
 
     if target_path is None:

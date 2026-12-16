@@ -132,7 +132,6 @@ class ChatbotCog(commands.Cog):
             await self.service.close()
 
     async def _refresh_attachment_url(self, url: str) -> str | None:
-        """Refresh an expired Discord attachment signature via the REST API."""
         try:
             route = Route("POST", "/attachments/refresh-urls")
             payload = {"attachment_urls": [url]}
@@ -183,7 +182,6 @@ class ChatbotCog(commands.Cog):
         return tasks
 
     async def _load_channel_history(self, channel_id: int) -> None:
-        """Seed the buffer from stored rows, then catch up on what was missed."""
         async with db.get_session_context() as session:
             repo = ChatbotMessageRepository(session)
             rows = await repo.get_recent(channel_id, self.config.chatbot.history.history_limit)
@@ -291,7 +289,6 @@ class ChatbotCog(commands.Cog):
         )
 
     async def _persist_message(self, cached: CachedMessage, channel_id: int, guild_id: int) -> None:
-        """Write a buffered line to the database and bound the per-channel store."""
         if not self.config.chatbot.history.persist_history or cached.message_id == 0:
             return
 
@@ -858,7 +855,6 @@ class ChatbotCog(commands.Cog):
             return await repo.count_channel(channel_id)
 
     def _chime_chance(self, content_lower: str, state: GuildChatbotState) -> float:
-        """Ambient chance: base plus matched chime words, capped by ``chime_max_chance``."""
         base = min(1.0, max(0.0, self.config.chatbot.chime.chime_in_chance))
         if not state.chime_words:
             return base
@@ -871,7 +867,6 @@ class ChatbotCog(commands.Cog):
 
     @staticmethod
     def _replies_to_bot(message: discord.Message, bot_user: discord.ClientUser) -> bool:
-        """Whether the message is a Discord reply to one of the bot's messages."""
         reference = message.reference
         if reference is None:
             return False
@@ -899,11 +894,9 @@ class ChatbotCog(commands.Cog):
         if not bot_user:
             return False
 
-        # 1. direct mention
         if bot_user in message.mentions:
             return True
 
-        # 2. reply to bot message
         if self._replies_to_bot(message, bot_user):
             return True
 
@@ -917,7 +910,6 @@ class ChatbotCog(commands.Cog):
         ):
             return random.random() < 0.80  # noqa: S311
 
-        # 4. active dialogue session
         session = self._active_sessions.get(message.channel.id)
         if session is not None:
             active_user_id, last_time = session
@@ -936,7 +928,6 @@ class ChatbotCog(commands.Cog):
             else:
                 self._active_sessions.pop(message.channel.id, None)
 
-        # 5. ambient chime in
         last_spoke = self._last_unsolicited_reply.get(message.channel.id)
         if last_spoke is not None and time.monotonic() - last_spoke < self.config.chatbot.chime.cooldown_seconds:
             return False
@@ -945,7 +936,6 @@ class ChatbotCog(commands.Cog):
 
     @staticmethod
     def _split_long_text(text: str) -> list[str]:
-        """Split one part into Discord-sized chunks, preferring newlines then spaces."""
         chunks: list[str] = []
         remaining = text
         while len(remaining) > 2000:
@@ -968,7 +958,6 @@ class ChatbotCog(commands.Cog):
         quote: bool,
         ping: bool,
     ) -> discord.Message:
-        """Send one chunk, as a reply to ``target`` when quoting, else to its channel."""
         if quote:
             try:
                 return await target.reply(chunk, mention_author=ping)
@@ -1071,7 +1060,6 @@ class ChatbotCog(commands.Cog):
         await self._update_persisted_attachments(message_id, urls)
 
     def _schedule_embed_refresh(self, message: discord.Message) -> None:
-        """Refetch a URL-only line shortly, as a backstop for a lost update event."""
         if message.attachments or message.embeds:
             return
         content = message.clean_content
@@ -1082,7 +1070,6 @@ class ChatbotCog(commands.Cog):
         self._embed_refresh_tasks[message.id] = asyncio.create_task(self._refresh_embed_later(message))
 
     async def _refresh_embed_later(self, message: discord.Message) -> None:
-        """Pick up a link preview that Discord delivered after the message was cached."""
         try:
             await asyncio.sleep(_EMBED_REFRESH_DELAY)
             refreshed = await message.channel.fetch_message(message.id)
@@ -1104,7 +1091,6 @@ class ChatbotCog(commands.Cog):
             self._embed_refresh_tasks.pop(message.id, None)
 
     async def _update_persisted_attachments(self, message_id: int, urls: list[str]) -> None:
-        """Store late-discovered image urls so a restart keeps the image."""
         if not self.config.chatbot.history.persist_history:
             return
         async with db.get_session_context() as session:
@@ -1120,7 +1106,6 @@ class ChatbotCog(commands.Cog):
         return tasks
 
     def _schedule_reply(self, message: discord.Message, guild_id: int) -> None:
-        """Queue a reply and restart this channel's debounce window."""
         channel_id = message.channel.id
         pacing = self.config.chatbot.pacing
         now = time.monotonic()
@@ -1143,7 +1128,6 @@ class ChatbotCog(commands.Cog):
             self._reply_workers[channel_id] = asyncio.create_task(self._reply_worker(channel_id))
 
     def _extend_pending_reply(self, pending: _PendingReply) -> None:
-        """Push a queued reply's deadline out, never past the burst's hard cap."""
         extend = self.config.chatbot.pacing.typing_extend_seconds
         if extend <= 0:
             return
@@ -1197,14 +1181,12 @@ class ChatbotCog(commands.Cog):
             self._reply_workers.pop(channel_id, None)
 
     def _cancel_pending_reply(self, channel_id: int) -> None:
-        """Drop a queued trigger and stop its worker."""
         self._pending_replies.pop(channel_id, None)
         worker = self._reply_workers.pop(channel_id, None)
         if worker is not None and not worker.done():
             worker.cancel()
 
     def _cancel_all_pending_replies(self) -> list[asyncio.Task[None]]:
-        """Drop every queued trigger; returns the workers so a caller can await them."""
         workers = [*self._reply_workers.values()]
         self._pending_replies.clear()
         self._reply_workers.clear()
@@ -1401,12 +1383,10 @@ async def _collect_history(
 
 
 def _normalize_chime_word(word: str) -> str:
-    """Lowercase and collapse whitespace so stored words match consistently."""
     return " ".join(word.lower().split())
 
 
 def _parse_chime_words(raw: str) -> dict[str, int]:
-    """Parse the stored JSON word map, ignoring malformed entries."""
     try:
         parsed: object = json.loads(raw or "{}")
     except json.JSONDecodeError:
@@ -1430,7 +1410,6 @@ def _parse_chime_words(raw: str) -> dict[str, int]:
 
 
 def _wake_names(bot_user: discord.ClientUser | None, guild: discord.Guild | None) -> set[str]:
-    """Names that wake the bot: its username, display name, and per-guild nickname."""
     candidates: list[object] = []
     if bot_user is not None:
         candidates.extend((bot_user.name, bot_user.display_name))
@@ -1461,7 +1440,6 @@ def _format_context_preview(
     history: list[ChatTurn],
     size_lookup: Callable[[str], int | None] | None = None,
 ) -> str:
-    """Render the outgoing turns, marking embedded images and collapsed ones."""
     if not history:
         return "The context is empty."
 

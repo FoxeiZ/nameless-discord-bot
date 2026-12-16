@@ -30,7 +30,6 @@ class MusixMatchLyrics(LyricsBase):
             response = self.session.get(
                 "https://apic-desktop.musixmatch.com/ws/1.1/token.get",
                 params={"app_id": "web-desktop-app-v1.0"},
-                # timeout=10,
             )
             response.raise_for_status()
             data = response.json()
@@ -69,7 +68,6 @@ class MusixMatchLyrics(LyricsBase):
             response = self.session.get(
                 "https://apic-desktop.musixmatch.com/ws/1.1/macro.subtitles.get",
                 params=params,
-                # timeout=10,
             )
             response.raise_for_status()
         except Exception as e:

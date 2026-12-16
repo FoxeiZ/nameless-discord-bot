@@ -15,8 +15,6 @@ __all__ = ["VoteSkipView"]
 
 
 class VoteSkipView(discord.ui.View):
-    """Vote skip prompt for skipping the current track."""
-
     def __init__(
         self,
         player: CustomPlayer,
@@ -59,19 +57,16 @@ class VoteSkipView(discord.ui.View):
         embed.title = "Vote Skip"
         embed.description = f"**{initiator_name}** wants to skip **{track_title}**"
 
-        # Vote progress
         embed.add_field(
             name="Progress",
             value=f"**{len(self.yes_voters)}/{self.required_votes}** votes needed to skip",
             inline=False,
         )
 
-        # Yes voters
         if self.yes_voters:
             yes_mentions = " ".join(f"<@{user_id}>" for user_id in self.yes_voters)
             embed.add_field(name=f"Skip ({len(self.yes_voters)})", value=yes_mentions, inline=True)
 
-        # No voters
         if self.no_voters:
             no_mentions = " ".join(f"<@{user_id}>" for user_id in self.no_voters)
             embed.add_field(name=f"Keep Playing ({len(self.no_voters)})", value=no_mentions, inline=True)
@@ -152,7 +147,6 @@ class VoteSkipView(discord.ui.View):
 
     @override
     async def on_timeout(self) -> None:
-        # Disable all buttons when timeout occurs
         for item in self.children:
             if isinstance(item, discord.ui.Button):
                 item.disabled = True

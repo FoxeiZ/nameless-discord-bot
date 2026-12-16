@@ -41,7 +41,6 @@ _MIME_ALIASES: dict[str, str] = {"image/jpg": "image/jpeg"}
 
 
 def normalize_image_mime_type(content_type: str | None) -> str | None:
-    """Return the canonical supported image MIME type, or None if unsupported."""
     if not content_type:
         return None
     mime = content_type.split(";")[0].strip().lower()
@@ -56,7 +55,6 @@ _DISCORD_ATTACHMENT_HOSTS = frozenset({"cdn.discordapp.com", "media.discordapp.n
 
 
 def is_discord_attachment_url(url: str) -> bool:
-    """Return whether the URL points to a Discord attachment host."""
     try:
         parsed = urlparse(url)
         return parsed.netloc.lower() in _DISCORD_ATTACHMENT_HOSTS and parsed.path.startswith("/attachments/")
@@ -70,7 +68,6 @@ def is_discord_attachment_expired(
     buffer_seconds: float = 60.0,
     current_time: float | None = None,
 ) -> bool:
-    """Return whether a Discord attachment signed URL is expired or close to expiry."""
     try:
         parsed = urlparse(url)
         qs = parse_qs(parsed.query)
@@ -85,8 +82,6 @@ def is_discord_attachment_expired(
 
 
 class ImageFetcher:
-    """Turn image URLs into data URIs the model endpoint accepts."""
-
     def __init__(
         self,
         config: NamelessChatbotConfig,
@@ -123,7 +118,6 @@ class ImageFetcher:
             self._client = None
 
     async def fetch(self, url: str) -> str | None:
-        """Return a data URI for ``url``, or None when it is not a usable image."""
         if url in self._cache:
             return self._cache[url]
         if url in self._failures:

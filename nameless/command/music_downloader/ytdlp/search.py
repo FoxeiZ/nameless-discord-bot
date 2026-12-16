@@ -46,8 +46,6 @@ def _to_tracks(info: Mapping[str, object], limit: int) -> list[YtDlpTrack]:
 
 
 async def search(client: YtDlpClient, query: str, limit: int) -> list[YtDlpTrack]:
-    """Search YouTube for `query` and return the ranked candidates."""
-
     normalized = query.strip()
     if not normalized:
         raise NoTracksFoundError(NoTracksFoundError.default_message)
@@ -60,8 +58,6 @@ async def search(client: YtDlpClient, query: str, limit: int) -> list[YtDlpTrack
 
 
 async def resolve(client: YtDlpClient, url: str, *, max_items: int) -> ResolvedCollection:
-    """Probe a URL and return either a single track or a capped playlist."""
-
     info = await client.extract(url, flat=True, noplaylist=False, playlist_limit=max_items)
     tracks = _to_tracks(info, max_items)
     if not tracks:

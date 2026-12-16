@@ -18,7 +18,6 @@ MAX_CHAPTER_OPTIONS = 25
 
 
 def build_chapters_embed(player: CustomPlayer) -> discord.Embed:
-    """Build the Track Chapters embed showing the active chapter and cap notice."""
     active_name = escape_markdown(player.current_chapter.name) if player.current_chapter else "None"
     embed = discord.Embed(
         title="📑 Track Chapters",
@@ -32,8 +31,6 @@ def build_chapters_embed(player: CustomPlayer) -> discord.Embed:
 
 @final
 class ChapterSelectView(View):
-    """Interactive dropdown view for jumping to YouTube chapters in the current track."""
-
     def __init__(self, player: CustomPlayer, timeout: float = 180.0) -> None:
         super().__init__(timeout=timeout)
         self.player = player
@@ -53,8 +50,6 @@ class ChapterSelectView(View):
 
 @final
 class ChapterSelect(Select[ChapterSelectView]):
-    """Select menu listing loaded YouTube chapters for immediate seeking."""
-
     def __init__(self, player: CustomPlayer, parent_view: ChapterSelectView) -> None:
         self.player = player
         self.parent_view = parent_view

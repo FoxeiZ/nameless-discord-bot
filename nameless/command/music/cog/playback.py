@@ -1,5 +1,3 @@
-"""Core playback, voice connection, info, and telemetry commands for the music cog."""
-
 from __future__ import annotations
 
 import asyncio
@@ -15,6 +13,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from nameless.command.music.cog._base import MusicCogBase
+from nameless.command.music.errors import summarize_load_error
 from nameless.command.music.exceptions import (
     EmptyQueueError,
     InvalidVolumeError,
@@ -56,7 +55,6 @@ def _describe_resolved_source(
     results: list[pomice.Track] | pomice.Playlist | None,
     requested_source: str,
 ) -> str:
-    """Return a concise source label for logging resolved track or playlist results."""
     first_track: pomice.Track | None = None
     if isinstance(results, pomice.Playlist):
         if results.tracks:
@@ -77,8 +75,6 @@ def _describe_resolved_source(
 
 
 class MusicPlaybackMixin(MusicCogBase):
-    """Core playback, search, volume, seek, info, history, and stats commands."""
-
     async def _search_tracks(
         self, query: str, source: str, player: CustomPlayer
     ) -> list[pomice.Track] | pomice.Playlist | None:
@@ -97,7 +93,7 @@ class MusicPlaybackMixin(MusicCogBase):
                 source,
                 exc,
             )
-            raise TrackLoadFailedError(query, str(exc)) from exc
+            raise TrackLoadFailedError(query, summarize_load_error(exc)) from exc
 
         if results:
             resolved_source = _describe_resolved_source(results, source)
