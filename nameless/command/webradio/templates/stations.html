@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>Stations - LavaRadio</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/static/style.css" />
+    <script type="module" src="/static/stations.js"></script>
+  </head>
+  <body>
+    <div class="console-container">
+      <header class="console-masthead">
+        <div class="brand-section">
+          <span class="brand-wordmark">LavaRadio</span>
+          <span class="brand-sep" aria-hidden="true">&middot;</span>
+          <span class="brand-guild">Public stations</span>
+        </div>
+        <div class="masthead-right">
+          <div class="masthead-badges">
+            <span class="status-pill" id="stations-count-badge">0 stations</span>
+            <button class="ctrl-btn" id="refresh-stations-btn" type="button">Refresh</button>
+          </div>
+        </div>
+      </header>
+
+      <section class="stations-section" aria-label="Discoverable radio stations">
+        <div class="stations-grid" id="stations-grid"></div>
+        <div class="tracklist-empty" id="stations-empty">
+          <p>No public stations are currently listed.</p>
+          <p class="stations-empty-hint">
+            Server managers can list an active server with <code>/radio public</code> and
+            <code>/radio discoverable</code>.
+          </p>
+        </div>
+      </section>
+    </div>
+
+    <div class="toast-container" id="toast-container" aria-live="polite"></div>
+  </body>
+</html>

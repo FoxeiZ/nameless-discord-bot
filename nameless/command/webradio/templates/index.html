@@ -14,7 +14,13 @@
     <link rel="stylesheet" href="/static/style.css" />
     <script type="module" src="/static/app.js"></script>
   </head>
-  <body data-guild-id="__GUILD_ID__">
+  <body
+    data-guild-id="__GUILD_ID__"
+    data-auth-mode="__AUTH_MODE__"
+    data-stream-path="__STREAM_PATH__"
+    data-events-path="__EVENTS_PATH__"
+    data-np-path="__NP_PATH__"
+  >
     <audio id="audio-stream-player" preload="none" aria-label="Live Ogg/Opus audio stream"></audio>
     <div class="console-container">
       <header class="console-masthead">
@@ -22,6 +28,7 @@
           <span class="brand-wordmark">LavaRadio</span>
           <span class="brand-sep" aria-hidden="true">&middot;</span>
           <span class="brand-guild" id="guild-name-label">__GUILD_NAME__</span>
+          <a class="brand-nav-link" id="directory-link" href="/stations"__DIRECTORY_HIDDEN__>Stations</a>
         </div>
         <div class="masthead-right">
           <div class="volume-control">
@@ -121,7 +128,7 @@
       <div class="visualizer-band" id="visualizer-band">
         <canvas id="spectrum-canvas" class="waveform-canvas" aria-label="Audio frequency visualizer"></canvas>
         <div class="waveform-idle-message" id="waveform-idle-message">
-          <span>Click Play to listen live</span>
+          <span id="waveform-idle-text">Click Play to listen live</span>
         </div>
       </div>
 

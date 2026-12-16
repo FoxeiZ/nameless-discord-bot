@@ -69,6 +69,11 @@ class GuildEventBroadcaster:
         self._max_queue_size = max_queue_size
         self._subscribers: set[asyncio.Queue[tuple[str, dict[str, Any]] | None]] = set()
 
+    @property
+    def subscriber_count(self) -> int:
+        """Return number of currently connected SSE subscribers."""
+        return len(self._subscribers)
+
     def subscribe(self) -> asyncio.Queue[tuple[str, dict[str, Any]] | None]:
         queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue(maxsize=self._max_queue_size)
         self._subscribers.add(queue)

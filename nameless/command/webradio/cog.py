@@ -87,7 +87,15 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
             on_listener_change=self._handle_stream_listener_change,
         )
         self.ws_receiver = WebRadioWsReceiver(self.registry, ws_secret=ws_secret)
-        self.http_server = WebRadioHttpServer(self.registry, token_validator=self._validate_token)
+        self.http_server = WebRadioHttpServer(
+            self.registry,
+            token_validator=self._validate_token,
+            public_validator=self._is_public_access_allowed,
+            station_guild_resolver=self._resolve_station_guild_id,
+            stations_provider=self._list_public_stations,
+            discovery_enabled=self.config.discovery_enabled,
+            max_sse_clients_per_guild=self.config.max_sse_clients_per_guild,
+        )
         self._token_cache: dict[int, tuple[bool, str]] = {}
         self._visibility_cache: dict[int, tuple[bool, bool, str | None]] = {}
         self._lifecycle_locks: dict[int, asyncio.Lock] = {}
@@ -160,12 +168,9 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
     async def cog_unload(self) -> None:
         await self.shutdown()
 
-    async def _validate_token(self, guild_id: int, token: str) -> bool:
-        cached = self._token_cache.get(guild_id)
-        if cached is not None:
-            is_enabled, expected_token = cached
-            return is_enabled and hmac.compare_digest(token, expected_token)
-
+    async def _ensure_guild_cache(self, guild_id: int) -> bool:
+        if guild_id in self._token_cache:
+            return True
         try:
             async with db.get_session_context(commit=False) as session:
                 row = await WebRadioRepository(session).get_by_guild_id(guild_id)
@@ -173,9 +178,94 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
                     return False
                 self._token_cache[guild_id] = (row.enabled, row.listen_token)
                 self._visibility_cache[guild_id] = (row.is_public, row.is_discoverable, row.station_status_mode)
-                return row.enabled and hmac.compare_digest(token, row.listen_token)
+                return True
         except RuntimeError:
             return False
+
+    async def _validate_token(self, guild_id: int, token: str) -> bool:
+        if not await self._ensure_guild_cache(guild_id):
+            return False
+        cached = self._token_cache.get(guild_id)
+        if cached is None:
+            return False
+        is_enabled, expected_token = cached
+        return is_enabled and hmac.compare_digest(token, expected_token)
+
+    async def _is_public_access_allowed(self, guild_id: int) -> bool:
+        await self._ensure_guild_cache(guild_id)
+        return self.is_guild_public(guild_id)
+
+    def _resolve_station_guild_id(self) -> int | None:
+        station = self.config.station
+        if not (self.config.enabled and station.enabled and station.guild_id > 0):
+            return None
+        return station.guild_id
+
+    def _list_public_stations(self) -> list[dict[str, Any]]:
+        candidate_ids = set(self._visibility_cache.keys()) | set(self._token_cache.keys())
+        station_guild_id = self._resolve_station_guild_id()
+        if station_guild_id is not None:
+            candidate_ids.add(station_guild_id)
+
+        entries: list[dict[str, Any]] = []
+        for guild_id in candidate_ids:
+            if not (
+                self.is_guild_enabled(guild_id)
+                and self.is_guild_public(guild_id)
+                and self.is_guild_discoverable(guild_id)
+            ):
+                continue
+
+            is_station = self.is_station_guild(guild_id)
+            hub = self.registry.find_hub(guild_id)
+            guild = self.bot.get_guild(guild_id)
+            hub_name = hub.state.guild_name if hub is not None else ""
+            if hub_name and hub_name != "Discord Voice":
+                guild_name = hub_name
+            elif guild is not None:
+                guild_name = guild.name
+            else:
+                guild_name = f"Server {guild_id}"
+
+            track_info = hub.state.now_playing if hub is not None else None
+            now_playing = track_info.to_dict() if track_info is not None else None
+            listener_count = hub.listener_count if hub is not None else 0
+            connected = hub.state.connected if hub is not None else False
+            paused = hub.state.paused if hub is not None else False
+
+            if now_playing is None:
+                status = "idle"
+            elif paused and listener_count == 0:
+                status = "standby"
+            elif paused:
+                status = "paused"
+            else:
+                status = "live"
+
+            entries.append(
+                {
+                    "guild_id": str(guild_id),
+                    "guild_name": guild_name,
+                    "is_station": is_station,
+                    "player_url": "/live" if is_station else f"/public/{guild_id}",
+                    "stream_url": "/live/stream" if is_station else f"/public/{guild_id}/stream",
+                    "listener_count": listener_count,
+                    "connected": connected,
+                    "paused": paused,
+                    "status": status,
+                    "now_playing": now_playing,
+                }
+            )
+
+        entries.sort(
+            key=lambda item: (
+                not bool(item["is_station"]),
+                -int(item["listener_count"]),
+                str(item["guild_name"]).lower(),
+                int(item["guild_id"]),
+            )
+        )
+        return entries
 
     def is_guild_enabled(self, guild_id: int) -> bool:
         """Check cached enablement status for ``guild_id``."""

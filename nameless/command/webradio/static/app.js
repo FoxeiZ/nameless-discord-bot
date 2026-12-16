@@ -11,13 +11,19 @@ const STORAGE_KEY = "lavaradio_visualizer_v2";
 
 const body = document.body;
 const guildId = body.dataset.guildId || "";
+const authMode = body.dataset.authMode || "token";
 const params = new URLSearchParams(window.location.search);
 const token = params.get("token") || "";
 const encodedToken = encodeURIComponent(token);
 
-const streamPath = `/r/${guildId}/stream?token=${encodedToken}`;
-const eventsPath = `/r/${guildId}/events?token=${encodedToken}`;
-const npPath = `/r/${guildId}/np?token=${encodedToken}`;
+const baseStreamPath = body.dataset.streamPath || `/r/${guildId}/stream`;
+const baseEventsPath = body.dataset.eventsPath || `/r/${guildId}/events`;
+const baseNpPath = body.dataset.npPath || `/r/${guildId}/np`;
+const tokenQuery = authMode !== "public" && encodedToken ? `?token=${encodedToken}` : "";
+
+const streamPath = `${baseStreamPath}${tokenQuery}`;
+const eventsPath = `${baseEventsPath}${tokenQuery}`;
+const npPath = `${baseNpPath}${tokenQuery}`;
 
 const audioEl = document.getElementById("audio-stream-player");
 const listenBtn = document.getElementById("listen-btn");
@@ -45,6 +51,7 @@ const progressCurrent = document.getElementById("progress-current");
 const progressTotal = document.getElementById("progress-total");
 const visualizerBand = document.getElementById("visualizer-band");
 const idleOverlay = document.getElementById("waveform-idle-message");
+const waveformIdleText = document.getElementById("waveform-idle-text");
 const toggleWaveformBtn = document.getElementById("toggle-waveform-btn");
 const toggleSettingsBtn = document.getElementById("toggle-settings-btn");
 const closeSettingsBtn = document.getElementById("close-settings-btn");
@@ -296,8 +303,8 @@ function applyState(state) {
   if (guildNameLabel && state.guild_name) {
     guildNameLabel.textContent = state.guild_name;
   }
+  const count = Number(state.listener_count || 0);
   if (listenerBadge) {
-    const count = Number(state.listener_count || 0);
     listenerBadge.textContent = `${count} listening`;
   }
   if (sbBadge && sbCountEl) {
@@ -305,16 +312,23 @@ function applyState(state) {
     sbBadge.hidden = skips <= 0;
     sbCountEl.textContent = String(skips);
   }
+  const isStandby = Boolean(state.now_playing && state.paused && count === 0);
   if (playbackBadge) {
-    playbackBadge.classList.remove("status-pill--live");
+    playbackBadge.classList.remove("status-pill--live", "status-pill--standby");
     if (!state.now_playing) {
       playbackBadge.textContent = "Idle";
+    } else if (isStandby) {
+      playbackBadge.textContent = "Standby";
+      playbackBadge.classList.add("status-pill--standby");
     } else if (state.paused) {
       playbackBadge.textContent = "Paused";
     } else {
       playbackBadge.textContent = "Live";
       playbackBadge.classList.add("status-pill--live");
     }
+  }
+  if (waveformIdleText) {
+    waveformIdleText.textContent = isStandby ? "Standby \u00b7 Press Play to wake" : "Click Play to listen live";
   }
 
   const np = state.now_playing;
@@ -480,7 +494,8 @@ async function toggleListen() {
     if (idleOverlay) {
       idleOverlay.hidden = true;
     }
-    audioEl.src = `${streamPath}&t=${Date.now()}`;
+    const cacheSep = streamPath.includes("?") ? "&" : "?";
+    audioEl.src = `${streamPath}${cacheSep}t=${Date.now()}`;
     listenBtn.textContent = "Stop";
     listenBtn.setAttribute("aria-label", "Stop stream");
     try {
