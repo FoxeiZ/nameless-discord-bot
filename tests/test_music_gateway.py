@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections import deque
 from dataclasses import dataclass
@@ -778,3 +779,77 @@ async def test_resumable_node_handle_node_switch_noop_without_connected_fallback
         assert "no other connected Lavalink nodes" in caplog.text
     finally:
         pomice.NodePool._nodes.pop(node._identifier, None)
+
+
+@pytest.mark.asyncio
+async def test_resumable_node_connect_waits_for_initial_ready_session_id() -> None:
+    bot = _make_bot()
+    bot.user = MagicMock(id=987654)
+    loop = asyncio.get_running_loop()
+    node = ResumableNode(
+        pool=pomice.NodePool,
+        bot=bot,
+        host="127.0.0.1",
+        port=2333,
+        password="secret",
+        identifier="ready-wait-test",
+        loop=loop,
+    )
+    node._session = MagicMock()
+    node._session.close = AsyncMock()
+
+    async def fake_ws_connect(_uri: str, *, extra_headers: dict[str, str], ping_interval: int) -> MagicMock:
+        ws = MagicMock()
+        ready_sent = False
+
+        async def _recv() -> str:
+            nonlocal ready_sent
+            if not ready_sent:
+                ready_sent = True
+                await asyncio.sleep(0.02)
+                return json.dumps({"op": "ready", "resumed": False, "sessionId": "ready-sess-1"})
+            await asyncio.sleep(5.0)
+            return "{}"
+
+        ws.recv = _recv
+        ws.close = AsyncMock()
+        return ws
+
+    pomice.NodePool._nodes[node._identifier] = node
+    try:
+        with (
+            patch.object(node, "send", AsyncMock(return_value="4.3.0")),
+            patch.object(node, "_handle_version_check", AsyncMock()),
+            patch.object(node, "_set_ext_client_session", AsyncMock()),
+            patch.object(node, "_configure_resuming", AsyncMock()),
+            patch("pomice.pool.client.connect", side_effect=fake_ws_connect),
+        ):
+            await node.connect()
+            assert node._session_id == "ready-sess-1"
+            await node.disconnect()
+    finally:
+        pomice.NodePool._nodes.pop(node._identifier, None)
+
+
+@pytest.mark.asyncio
+async def test_resumable_node_handle_ws_msg_refreshes_player_uri_on_initial_ready() -> None:
+    bot = _make_bot()
+    bot.user = MagicMock(id=987654)
+    node = ResumableNode(
+        pool=pomice.NodePool,
+        bot=bot,
+        host="127.0.0.1",
+        port=2333,
+        password="secret",
+        identifier="initial-ready-refresh-test",
+    )
+    node._session_id = None
+    early_player = MagicMock()
+    early_player._refresh_endpoint_uri = AsyncMock()
+    node._players[888] = early_player
+
+    with patch.object(node, "_configure_resuming", AsyncMock()):
+        await node._handle_ws_msg({"op": "ready", "resumed": False, "sessionId": "fresh-sess-42"})
+
+    assert node._session_id == "fresh-sess-42"
+    early_player._refresh_endpoint_uri.assert_awaited_once_with("fresh-sess-42")

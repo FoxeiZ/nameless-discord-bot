@@ -99,6 +99,7 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         self._token_cache: dict[int, tuple[bool, str]] = {}
         self._visibility_cache: dict[int, tuple[bool, bool, str | None]] = {}
         self._lifecycle_locks: dict[int, asyncio.Lock] = {}
+        self._status_message_lock = asyncio.Lock()
         self._station_status_message: discord.Message | None = None
         self._last_station_reseed_at: float = 0.0
 
@@ -574,8 +575,9 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         effective = player.get_effective_listener_count()
         vc_humans = player.get_vc_human_count()
         web_listeners = player.get_web_listener_count()
-        sleeping = player.is_paused and effective == 0
-        status_label = "Standby (0 listeners)" if sleeping else ("Paused" if player.is_paused else "Live")
+        is_paused = getattr(player, "_paused", None) is True or player.is_paused
+        sleeping = is_paused and effective == 0
+        status_label = "Standby (0 listeners)" if sleeping else ("Paused" if is_paused else "Live")
 
         embed = discord.Embed(
             title=f"{guild.name} Radio Station",
@@ -621,18 +623,19 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         if channel is None or not isinstance(channel, discord.abc.Messageable):
             return
 
-        embed = self._build_station_status_embed(player)
-        if self._station_status_message is not None:
-            try:
-                await self._station_status_message.edit(embed=embed)
-                return
-            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-                self._station_status_message = None
+        async with self._status_message_lock:
+            embed = self._build_station_status_embed(player)
+            if self._station_status_message is not None:
+                try:
+                    await self._station_status_message.edit(embed=embed)
+                    return
+                except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                    self._station_status_message = None
 
-        try:
-            self._station_status_message = await channel.send(embed=embed)
-        except (discord.Forbidden, discord.HTTPException) as exc:
-            logger.warning("Failed to send station status message in guild %s: %s", guild.id, exc)
+            try:
+                self._station_status_message = await channel.send(embed=embed)
+            except (discord.Forbidden, discord.HTTPException) as exc:
+                logger.warning("Failed to send station status message in guild %s: %s", guild.id, exc)
 
     async def ensure_station_started(self, player_manager: PlayerManager) -> bool:
         """Connect to the configured 24/7 station VC after snapshot recovery."""
@@ -698,6 +701,7 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
             text_ch = guild.get_channel(station.text_channel_id)
             if isinstance(text_ch, discord.abc.Messageable):
                 player.trigger_channel = text_ch
+        await player.wait_until_voice_ready(timeout=5.0)
         await self.sync_player_filter(player)
         return await self.seed_station_player(player, allow_idle_sleep=True)
 
@@ -743,7 +747,7 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         hub.state.now_playing = _track_to_info(current_track, chapter_title=chapter_title) if current_track else None
         hub.state.queue = [_track_to_info(item) for item in list(player.queue)]
         hub.state.auto_queue = [_track_to_info(item) for item in list(getattr(player, "_auto_queue", ()))]
-        hub.state.paused = bool(getattr(player, "is_paused", False))
+        hub.state.paused = getattr(player, "_paused", None) is True or bool(getattr(player, "is_paused", False))
         hub.state.position_ms = max(0, int(getattr(player, "position", 0) or 0)) if current_track else 0
         hub.state.connected = bool(getattr(player, "is_connected", False))
         hub.state.sponsorblock_skips = int(getattr(player, "segments_skipped", 0) or 0)

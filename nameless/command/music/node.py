@@ -40,6 +40,7 @@ class ResumableNode(pomice.Node):
     _frame_stats: dict[str, int] | None = None
     _disconnecting: bool = False
     _max_resume_attempts_before_failover: int = 2
+    _ready_event: asyncio.Event | None = None
 
     @property
     def frame_stats(self) -> dict[str, int] | None:
@@ -93,10 +94,32 @@ class ResumableNode(pomice.Node):
 
         await self.disconnect()
 
+    async def wait_until_session_ready(self, timeout: float = 10.0) -> str | None:
+        """Wait for Lavalink's initial ``ready`` websocket frame to populate ``_session_id``."""
+        if self._session_id is not None:
+            return self._session_id
+        ready_event = self._ready_event
+        if ready_event is None:
+            return self._session_id
+        try:
+            await asyncio.wait_for(ready_event.wait(), timeout=timeout)
+        except TimeoutError:
+            logger.warning(
+                "Timed out after %.1fs waiting for Lavalink ready frame on node %s",
+                timeout,
+                self._identifier,
+            )
+        return self._session_id
+
     @override
     async def connect(self, *, reconnect: bool = False) -> pomice.Node:
         """Connect to Lavalink, sending Session-Id on v4 reconnects when resuming is enabled."""
         self._disconnecting = False
+        if not reconnect or self._session_id is None:
+            self._ready_event = asyncio.Event()
+        elif self._ready_event is None:
+            self._ready_event = asyncio.Event()
+            self._ready_event.set()
         previous_headers = self._headers
         if reconnect and self._can_resume() and self._session_id is not None:
             self._headers = {**self._headers, "Session-Id": self._session_id}
@@ -107,7 +130,11 @@ class ResumableNode(pomice.Node):
             )
 
         try:
-            return await super().connect(reconnect=reconnect)
+            node = await super().connect(reconnect=reconnect)
+            # pomice.Node.connect() returns before _listen() receives the Lavalink ready op; wait when active
+            if self._session_id is None and isinstance(getattr(self, "_task", None), asyncio.Task):
+                await self.wait_until_session_ready()
+            return node
         finally:
             self._headers = previous_headers
 
@@ -157,6 +184,8 @@ class ResumableNode(pomice.Node):
         had_session = self._session_id is not None
         resumed = bool(data.get("resumed", False))
         await super()._handle_ws_msg(data)
+        if self._ready_event is not None:
+            self._ready_event.set()
 
         if resumed:
             logger.info(
@@ -176,6 +205,9 @@ class ResumableNode(pomice.Node):
             )
             for player in list(self._players.values()):
                 self._loop.create_task(player.destroy())
+        elif self.player_count > 0 and self._session_id is not None:
+            for player in list(self._players.values()):
+                await player._refresh_endpoint_uri(self._session_id)
 
     @override
     async def _listen(self) -> None:

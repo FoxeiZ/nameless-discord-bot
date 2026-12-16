@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import time
 from typing import TYPE_CHECKING, Any, cast
 
 import discord
@@ -235,7 +236,15 @@ class MusicListenersMixin(MusicCogBase):
             player.reset_chapters()
         # https://lavalink.dev/api/websocket.html#track-end-reason
         # https://github.com/lavalink-devs/Lavalink/blob/71cde9161ffd4fdbeba99e0f2d8d766904056926/protocol/src/commonMain/kotlin/dev/arbjerg/lavalink/protocol/v4/messages.kt#L164-L200
-        if reason in ("finished", "loadfailed", "stopped"):
+        node_players = getattr(getattr(player, "_node", None), "_players", None)
+        is_dead_on_node = isinstance(node_players, dict) and getattr(player, "is_dead", False) is True
+        is_stopping_player = getattr(player, "_is_destroying", False) is True or is_dead_on_node
+        if reason in ("finished", "loadfailed", "stopped", "cleanup") and not is_stopping_player:
+            was_idle_sleeping = (
+                isinstance(player, CustomPlayer)
+                and getattr(player, "_auto_paused_by_empty_vc", False) is True
+                and player.get_effective_listener_count() == 0
+            )
             try:
                 await player.do_next()
             except AutoplayPopulateError:
@@ -243,6 +252,11 @@ class MusicListenersMixin(MusicCogBase):
                     raise
             if player.current is None and player.queue.is_empty:
                 await self._handle_station_queue_exhausted(player)
+            if was_idle_sleeping and player.current is not None and player.get_effective_listener_count() == 0:
+                if getattr(player, "_paused", None) is not True or not player.is_paused:
+                    await player.set_pause(True)
+                player._auto_paused_by_empty_vc = True
+                player._idle_paused_at = time.monotonic()
             if player.current is None and player.queue.is_empty:
                 await self._clear_player_snapshot(player)
         await self._sync_webradio(player, event_name="state")

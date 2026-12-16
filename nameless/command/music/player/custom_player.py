@@ -15,6 +15,7 @@ import httpx
 import pomice
 from pomice import events as pomice_events
 
+from nameless.command.music.node import ResumableNode
 from nameless.command.music.player.presets import FilterPreset, apply_preset_to_player
 from nameless.command.music.player.sponsorblock import (
     DEFAULT_SPONSORBLOCK_MODE,
@@ -495,6 +496,7 @@ class CustomPlayer(pomice.Player):
         self._last_wake_at: float | None = None
         self._idle_pause_task: asyncio.Task[None] | None = None
         self._retrying_stale_wake: bool = False
+        self._voice_ready_event: asyncio.Event = asyncio.Event()
 
         self._logger: logging.Logger = logging.getLogger(f"CustomPlayer({self.guild.id})")
         self._auto_queue: deque[pomice.Track | str] = deque()
@@ -1229,12 +1231,39 @@ class CustomPlayer(pomice.Player):
         return tracks[0]
 
     @override
+    async def _dispatch_voice_update(self, voice_data: dict[str, Any] | None = None) -> None:
+        await super()._dispatch_voice_update(voice_data)
+        if {"sessionId", "event"} == self._voice_state.keys():
+            self._is_connected = True
+            event = getattr(self, "_voice_ready_event", None)
+            if isinstance(event, asyncio.Event):
+                event.set()
+
+    async def wait_until_voice_ready(self, timeout: float = 5.0) -> bool:
+        """Wait until Discord voice state and server credentials are dispatched to Lavalink."""
+        if {"sessionId", "event"} == self._voice_state.keys():
+            return True
+        if not isinstance(getattr(self, "_node", None), ResumableNode):
+            return True
+        event = getattr(self, "_voice_ready_event", None)
+        if not isinstance(event, asyncio.Event):
+            return True
+        try:
+            await asyncio.wait_for(event.wait(), timeout=timeout)
+            return True
+        except TimeoutError:
+            self._logger.warning("Timed out waiting for initial Discord voice dispatch on guild %s", self.guild.id)
+            return False
+
+    @override
     async def play(self, track: pomice.Track, *, start: int = 0, end: int = 0, ignore_if_playing: bool = False):
         if not (ignore_if_playing and self.is_playing):
             self.reset_sponsorblock_stats()
             self.reset_chapters()
             self._current_play_event_id = None
         current = await super().play(track, start=start, end=end, ignore_if_playing=ignore_if_playing)
+        # clear cached pause flag because Lavalink resets paused=false on encodedTrack play
+        self._paused = False
         self._previous = current
         return current
 

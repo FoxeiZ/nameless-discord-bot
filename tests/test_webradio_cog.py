@@ -14,6 +14,7 @@ import pytest
 from conftest import invoke_command
 from nameless.command.music.cog import MusicCommands
 from nameless.command.music.exceptions import AutoplayPopulateError
+from nameless.command.music.node import ResumableNode
 from nameless.command.music.player import CustomPlayer, LavaRadioFilter, SponsorBlockSegment, TrackChapter
 from nameless.command.music.player_manager import PlayerManager
 from nameless.command.webradio.cog import WebRadioCog
@@ -21,6 +22,7 @@ from nameless.config import NamelessConfig, NamelessWebRadio, NamelessWebRadioSt
 from nameless.db import WebRadioRepository, db
 from nameless.db.migrations import upgrade_to_head
 from nameless.nameless import Nameless
+from pomice.utils import LavalinkVersion
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -522,5 +524,148 @@ async def test_station_cold_boot_status_toggle_and_reseed_fallback(
         await music_cog.on_pomice_track_end(player, track1, "finished")
         assert player.get_tracks.await_count == 2
         assert cog.is_guild_discoverable(8301) is True
+    finally:
+        await cog.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_on_pomice_track_end_cleanup_advances_queue_and_respects_idle_sleep() -> None:
+    bot = _make_mock_bot()
+    cog = WebRadioCog(bot, start_servers=False)
+
+    def _get_cog(name: str) -> object | None:
+        return cog if name == "webradio" else None
+
+    bot.get_cog = MagicMock(side_effect=_get_cog)
+
+    player = _make_player(8401)
+    player._is_connected = True
+    cast("Any", player)._paused = False
+    player.channel = MagicMock(spec=discord.VoiceChannel)
+    player.channel.members = []
+    hub = cog.registry.get_hub(8401)
+    hub.set_on_listener_change(None)
+    hub.add_listener()
+
+    next_track = MagicMock(spec=pomice.Track)
+    next_track.title = "Next Track"
+    next_track.author = "Next Artist"
+    next_track.identifier = "nxt-1"
+    next_track.uri = "https://youtube.com/watch?v=nxt1"
+    next_track.length = 120_000
+    next_track.is_stream = False
+    next_track.original = None
+    next_track.info = {"sourceName": "youtube"}
+
+    async def fake_do_next() -> None:
+        cast("Any", player)._current = next_track
+        cast("Any", player)._paused = False
+
+    async def fake_set_pause(paused: bool) -> bool:
+        cast("Any", player)._paused = paused
+        return paused
+
+    player.do_next = AsyncMock(side_effect=fake_do_next)
+    player.set_pause = AsyncMock(side_effect=fake_set_pause)
+
+    music_cog = MusicCommands.__new__(MusicCommands)
+    music_cog.bot = bot
+    music_cog.player_manager = PlayerManager(bot)
+
+    try:
+        # case 1: active web listener present -> cleanup immediately advances without re-pausing
+        await music_cog.on_pomice_track_end(player, next_track, "cleanup")
+        player.do_next.assert_awaited_once()
+        player.set_pause.assert_not_awaited()
+
+        # case 2: idle-sleeping player (0 effective listeners) -> advances and stays paused
+        cog.registry.disconnect_guild(8401)
+        player._auto_paused_by_empty_vc = True
+        player._paused = True
+        await music_cog.on_pomice_track_end(player, next_track, "cleanup")
+        assert player.do_next.await_count == 2
+        player.set_pause.assert_awaited_once_with(True)
+    finally:
+        await cog.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_custom_player_play_clears_paused_and_waits_for_voice_dispatch() -> None:
+    bot = _make_mock_bot()
+    node = ResumableNode.__new__(ResumableNode)
+    node._version = LavalinkVersion(4, 3, 0)
+    node._session_id = "sess-voice"
+    node._players = {}
+    node._log = MagicMock()
+    node.send = AsyncMock(return_value=None)
+
+    guild = MagicMock(spec=discord.Guild, id=8501, name="Voice Ready Guild")
+    channel = MagicMock(spec=discord.VoiceChannel, id=8502, guild=guild)
+    player = CustomPlayer(bot, channel, node=node)
+    player._paused = True
+
+    track = MagicMock(spec=pomice.Track)
+    track.title = "Track One"
+    track.author = "Artist"
+    track.identifier = "trk-1"
+    track.track_id = "encoded-1"
+    track.uri = "https://youtube.com/watch?v=trk1"
+    track.length = 120_000
+    track.is_stream = False
+    track.original = None
+    track.filters = None
+    track._search_type = None
+
+    await player.play(track)
+    assert player._paused is False
+
+    async def _send_voice_later() -> None:
+        await asyncio.sleep(0.02)
+        await player.on_voice_state_update(cast("Any", {"session_id": "v-sess", "channel_id": "8502"}))
+        await player.on_voice_server_update(
+            cast("Any", {"token": "tok", "guild_id": "8501", "endpoint": "voice.example"})
+        )
+
+    task = asyncio.create_task(_send_voice_later())
+    ready = await player.wait_until_voice_ready(timeout=1.0)
+    await task
+    assert ready is True
+    assert player._is_connected is True
+
+
+@pytest.mark.asyncio
+async def test_station_status_message_serializes_concurrent_updates() -> None:
+    station = NamelessWebRadioStation(
+        enabled=True,
+        guild_id=8601,
+        channel_id=8602,
+        text_channel_id=8603,
+        status_mode="single_message",
+    )
+    bot = _make_mock_bot(station=station)
+    guild = MagicMock(spec=discord.Guild, id=8601, name="Serial Status Guild")
+    text_ch = MagicMock(spec=discord.TextChannel, id=8603)
+    status_msg = MagicMock(spec=discord.Message)
+    status_msg.edit = AsyncMock()
+
+    async def slow_send(**_kwargs: Any) -> MagicMock:
+        await asyncio.sleep(0.02)
+        return status_msg
+
+    text_ch.send = AsyncMock(side_effect=slow_send)
+    guild.get_channel = MagicMock(return_value=text_ch)
+    bot.get_guild = MagicMock(return_value=guild)
+
+    cog = WebRadioCog(bot, start_servers=False)
+    player = _make_player(8601)
+    player._guild = guild
+    player.channel = MagicMock(spec=discord.VoiceChannel, id=8602, guild=guild, members=[])
+    try:
+        await asyncio.gather(
+            cog.update_station_status_message(player),
+            cog.update_station_status_message(player),
+        )
+        text_ch.send.assert_awaited_once()
+        status_msg.edit.assert_awaited_once()
     finally:
         await cog.shutdown()
