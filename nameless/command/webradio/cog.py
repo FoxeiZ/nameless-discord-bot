@@ -751,7 +751,31 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         hub.state.position_ms = max(0, int(getattr(player, "position", 0) or 0)) if current_track else 0
         hub.state.connected = bool(getattr(player, "is_connected", False))
         hub.state.sponsorblock_skips = int(getattr(player, "segments_skipped", 0) or 0)
+        hub.state.mark_position_synced()
         hub.update_state(event_name=event_name, guild_name=guild.name)
+
+    def sync_player_position(self, player: CustomPlayer) -> None:
+        """Refresh stored playback position and anchor timestamp from Lavalink playerUpdate."""
+        guild = getattr(player, "guild", None)
+        if guild is None or not self.is_guild_enabled(guild.id):
+            return
+
+        hub = self.registry.find_hub(guild.id)
+        if hub is None:
+            return
+
+        current_track = getattr(player, "current", None)
+        if current_track is None:
+            hub.state.position_ms = 0
+            hub.state.position_synced_at = None
+            return
+
+        raw_position = getattr(player, "_last_position", None)
+        if raw_position is None:
+            raw_position = getattr(player, "position", 0)
+        hub.state.position_ms = max(0, int(raw_position or 0))
+        hub.state.connected = bool(getattr(player, "is_connected", False))
+        hub.state.mark_position_synced()
 
     def clear_guild_state(self, guild_id: int) -> None:
         """Clear stream audio buffer and playback state for a guild."""
@@ -764,6 +788,7 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
         hub.state.auto_queue = []
         hub.state.paused = False
         hub.state.position_ms = 0
+        hub.state.position_synced_at = None
         hub.state.connected = False
         hub.state.sponsorblock_skips = 0
         hub.update_state(event_name="state")

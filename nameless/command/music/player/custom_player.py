@@ -1181,21 +1181,30 @@ class CustomPlayer(pomice.Player):
         if self.filters.has_filter(filter_tag="lavaradio"):
             await self.remove_filter(filter_tag="lavaradio", fast_apply=True)
 
+    def _call_webradio_sync(self, method_name: str, *args: object, **kwargs: object) -> None:
+        bot = getattr(self, "_bot", None)
+        if bot is None:
+            return
+        try:
+            cog = bot.get_cog("webradio")
+        except AttributeError:
+            cog = None
+        sync_fn = getattr(cog, method_name, None)
+        if callable(sync_fn):
+            sync_fn(self, *args, **kwargs)
+
+    @override
+    async def _update_state(self, data: dict[str, Any]) -> None:
+        await super()._update_state(data)
+        self._call_webradio_sync("sync_player_position")
+
     @override
     async def set_pause(self, pause: bool) -> bool:
         result = await super().set_pause(pause)
         if not pause:
             self._auto_paused_by_empty_vc = False
             self._idle_paused_at = None
-        bot = getattr(self, "_bot", None)
-        if bot is not None:
-            try:
-                cog = bot.get_cog("webradio")
-            except AttributeError:
-                cog = None
-            sync_fn = getattr(cog, "sync_player_state", None)
-            if callable(sync_fn):
-                sync_fn(self, event_name="state")
+        self._call_webradio_sync("sync_player_state", event_name="state")
         return result
 
     async def reset_all_filters(self) -> None:

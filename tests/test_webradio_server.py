@@ -447,3 +447,47 @@ async def test_cog_discovery_directory_strictly_filters_privacy_and_never_leaks_
             assert (await client.get("/public/9102")).status == 404
     finally:
         await cog.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_http_server_live_np_extrapolates_position_while_playing(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = [100.0]
+    monkeypatch.setattr("nameless.command.webradio.events.time.monotonic", lambda: clock[0])
+
+    registry = WebRadioHubRegistry()
+    hub = registry.get_hub(9201)
+    hub.state.now_playing = RadioTrackInfo(title="Live Song", author="Artist", identifier="trk", length_ms=10_000)
+    hub.state.connected = True
+    hub.state.paused = False
+    hub.state.position_ms = 2_000
+    hub.state.mark_position_synced()
+
+    async def validate_token(guild_id: int, token: str) -> bool:
+        return guild_id == 9201 and hmac.compare_digest(token, "tok")
+
+    server = WebRadioHttpServer(
+        registry,
+        token_validator=validate_token,
+        station_guild_resolver=lambda: 9201,
+        public_validator=lambda guild_id: guild_id == 9201,
+    )
+    try:
+        async with TestClient(TestServer(server.app)) as client:
+            clock[0] = 103.5
+            np_playing = await (await client.get("/live/np")).json()
+            assert np_playing["position_ms"] == 5_500
+
+            # clamping prevents elapsed position from exceeding track length
+            clock[0] = 120.0
+            np_clamped = await (await client.get("/live/np")).json()
+            assert np_clamped["position_ms"] == 10_000
+
+            # paused state freezes reported position at the synced snapshot
+            hub.state.paused = True
+            hub.state.position_ms = 6_250
+            hub.state.mark_position_synced()
+            clock[0] = 150.0
+            np_paused = await (await client.get("/live/np")).json()
+            assert np_paused["position_ms"] == 6_250
+    finally:
+        await registry.close_all()

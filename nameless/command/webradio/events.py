@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import time
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -46,6 +47,23 @@ class RadioGuildState:
     connected: bool = False
     sponsorblock_skips: int = 0
     listener_count: int = 0
+    position_synced_at: float | None = field(default=None, repr=False)
+
+    def mark_position_synced(self, synced_at: float | None = None) -> None:
+        """Record the monotonic timestamp when position_ms was last synchronized."""
+        self.position_synced_at = time.monotonic() if synced_at is None else synced_at
+
+    def current_position_ms(self, now: float | None = None) -> int:
+        """Compute current playback position, extrapolating while actively playing."""
+        if self.now_playing is None or self.paused or not self.connected or self.position_synced_at is None:
+            return self.position_ms
+
+        current_time = time.monotonic() if now is None else now
+        elapsed_ms = max(0, int((current_time - self.position_synced_at) * 1000))
+        advanced = self.position_ms + elapsed_ms
+        if self.now_playing.length_ms > 0 and not self.now_playing.is_stream:
+            return min(advanced, self.now_playing.length_ms)
+        return advanced
 
     def to_payload(self) -> dict[str, Any]:
         return {
@@ -55,7 +73,7 @@ class RadioGuildState:
             "queue": [item.to_dict() for item in self.queue],
             "auto_queue": [item.to_dict() for item in self.auto_queue],
             "paused": self.paused,
-            "position_ms": self.position_ms,
+            "position_ms": self.current_position_ms(),
             "connected": self.connected,
             "sponsorblock_skips": self.sponsorblock_skips,
             "listener_count": self.listener_count,

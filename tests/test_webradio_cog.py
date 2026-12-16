@@ -669,3 +669,41 @@ async def test_station_status_message_serializes_concurrent_updates() -> None:
         status_msg.edit.assert_awaited_once()
     finally:
         await cog.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_custom_player_update_state_syncs_webradio_position() -> None:
+    bot = _make_mock_bot()
+    cog = WebRadioCog(bot, start_servers=False)
+
+    def _get_cog(name: str) -> object | None:
+        return cog if name == "webradio" else None
+
+    bot.get_cog = MagicMock(side_effect=_get_cog)
+    cog._token_cache[8701] = (True, "tok")
+
+    node = ResumableNode.__new__(ResumableNode)
+    node._version = LavalinkVersion(4, 3, 0)
+    node._session_id = "sess-pos"
+    node._players = {}
+    node._log = MagicMock()
+
+    guild = MagicMock(spec=discord.Guild, id=8701, name="Position Sync Guild")
+    channel = MagicMock(spec=discord.VoiceChannel, id=8702, guild=guild)
+    player = CustomPlayer(bot, channel, node=node)
+    track = MagicMock(spec=pomice.Track, title="Pos Track", author="Artist", identifier="p1", uri="https://yt/p1")
+    track.length = 120_000
+    track.is_stream = False
+    track.original = None
+    track.info = {"sourceName": "youtube"}
+    cast("Any", player)._current = track
+
+    hub = cog.registry.get_hub(8701)
+    assert hub.state.position_synced_at is None
+    try:
+        await player._update_state({"state": {"time": 1_700_000_000, "position": 42_500, "connected": True}})
+        assert hub.state.position_ms == 42_500
+        assert hub.state.connected is True
+        assert hub.state.position_synced_at is not None
+    finally:
+        await cog.shutdown()
