@@ -32,7 +32,7 @@ LAVALINK_CONFIG = CWD / "application.yml"
 DEFAULT_LAVALINK_CONFIG = CWD / "application.example.yml"
 
 OAUTH_PATTERN = re.compile(r"YoutubeOauth2Handler\s+[-:]\s+(?P<message>.*)", re.IGNORECASE)
-OAUTH_CODE_PATTERN = re.compile(r"\b[A-Z0-9]{3}-[A-Z0-9]{3}-[A-Z0-9]{4}\b")
+OAUTH_CODE_PATTERN = re.compile(r"\b(?:[A-Z0-9]{3}-[A-Z0-9]{3}-[A-Z0-9]{4}|[A-Z0-9]{4}-[A-Z0-9]{4})\b", re.IGNORECASE)
 
 
 class LavalinkService:
@@ -92,14 +92,33 @@ class LavalinkService:
             with contextlib.suppress(Exception):
                 transport.close()
 
+    def _build_process_env(self) -> dict[str, str]:
+        env = os.environ.copy()
+        webradio_cfg = self.bot.config.webradio
+        if webradio_cfg.enabled:
+            env["WEBRADIO_WS_HOST"] = webradio_cfg.ws_host
+            env["WEBRADIO_WS_PORT"] = str(webradio_cfg.ws_port)
+            env["WEBRADIO_WS_SECRET"] = ensure_webradio_ws_secret(webradio_cfg)
+
+        oauth_enabled = self.settings.youtube_oauth_enabled
+        refresh_token = (
+            self.settings.youtube_oauth_refresh_token or os.getenv("YOUTUBE_OAUTH_REFRESH_TOKEN") or ""
+        ).strip()
+        if oauth_enabled is False:
+            env["PLUGINS_YOUTUBE_OAUTH_ENABLED"] = "false"
+            env["YOUTUBE_OAUTH_REFRESH_TOKEN"] = ""
+            env.pop("PLUGINS_YOUTUBE_OAUTH_REFRESH_TOKEN", None)
+        else:
+            env["YOUTUBE_OAUTH_REFRESH_TOKEN"] = refresh_token
+            if oauth_enabled is True or refresh_token:
+                env["PLUGINS_YOUTUBE_OAUTH_ENABLED"] = "true"
+            if refresh_token:
+                env["PLUGINS_YOUTUBE_OAUTH_REFRESH_TOKEN"] = refresh_token
+        return env
+
     async def _start_process(self) -> None:
         while not self._stop_event.is_set():
-            env = os.environ.copy()
-            webradio_cfg = self.bot.config.webradio
-            if webradio_cfg.enabled:
-                env["WEBRADIO_WS_HOST"] = webradio_cfg.ws_host
-                env["WEBRADIO_WS_PORT"] = str(webradio_cfg.ws_port)
-                env["WEBRADIO_WS_SECRET"] = ensure_webradio_ws_secret(webradio_cfg)
+            env = self._build_process_env()
 
             spawn_kwargs: dict[str, object] = {
                 "cwd": CWD,
@@ -232,6 +251,7 @@ class LavalinkService:
             logger.info("Lavalink server stopped.")
 
     async def _monitor_lavalink_output(self, stream: asyncio.StreamReader) -> None:
+        oauth_error_logged = False
         while True:
             line = await stream.readline()
             if not line:
@@ -241,27 +261,40 @@ class LavalinkService:
                 decoded = line.decode("utf-8").strip()
                 match = OAUTH_PATTERN.search(decoded)
                 if match:
-                    message = match.group("message").lower()
-                    if (
-                        "code" in message and re.search(OAUTH_CODE_PATTERN, message)
-                    ) or "refreshed successfully" in message:
-                        logger.warning("Lavalink YouTube OAuth2: %s", message)
-                    elif "token retrieved successfully" in message:
-                        logger.info("Lavalink YouTube OAuth2: %s", message)
+                    raw_message = match.group("message")
+                    lower_message = raw_message.lower()
+                    if "code" in lower_message and re.search(OAUTH_CODE_PATTERN, raw_message):
+                        logger.warning("Lavalink YouTube OAuth2: %s", raw_message)
+                    elif "token retrieved successfully" in lower_message:
+                        logger.info("Lavalink YouTube OAuth2: %s", raw_message)
                         logger.info(
                             "Lavalink YouTube OAuth2 setup complete. You may now close the browser window.",
                         )
                         logger.info(
-                            "Remember to save your OAuth2 credentials in .env to avoid reauthorization on restart."
+                            "Save the retrieved refresh token to YOUTUBE_OAUTH_REFRESH_TOKEN in .env "
+                            "(or youtube_oauth_refresh_token under [music.host_settings] in nameless.toml) "
+                            "to skip reauthorization on restart; no need to edit application.yml."
                         )
                     else:
-                        logger.info("Lavalink YouTube OAuth2: %s", message)
+                        logger.info("Lavalink YouTube OAuth2: %s", raw_message)
                 elif "status code for oauth2 token fetch" in decoded:
-                    logger.error("Lavalink YouTube OAuth2: %s", decoded)
-                    logger.error(
-                        "Lavalink will not restart until this is resolved. "
-                        "Please check your network connection and ensure your credentials are correct.",
-                    )
+                    if not oauth_error_logged:
+                        oauth_error_logged = True
+                        logger.error("Lavalink YouTube OAuth2: %s", decoded)
+                        if ": 400" in decoded:
+                            logger.error(
+                                "Lavalink will not restart until YouTube OAuth2 is fixed. HTTP 400 usually "
+                                "means invalid_grant (revoked/expired token, stray quotes or whitespace, or a "
+                                "token minted by a different Google OAuth client instead of youtube-plugin's "
+                                "device flow). Update or clear YOUTUBE_OAUTH_REFRESH_TOKEN in .env (or "
+                                "[music.host_settings].youtube_oauth_refresh_token in nameless.toml), or set "
+                                "youtube_oauth_enabled = false."
+                            )
+                        else:
+                            logger.error(
+                                "Lavalink will not restart until this is resolved. "
+                                "Please check your network connection and ensure your credentials are correct.",
+                            )
                     self._stop_event.set()
                 elif "PortInUseException" in decoded or "was already in use" in decoded:
                     logger.error(

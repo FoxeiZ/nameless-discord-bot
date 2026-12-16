@@ -307,6 +307,67 @@ async def test_lavalink_service_monitor_halts_restart_on_port_in_use() -> None:
 
 
 @pytest.mark.asyncio
+async def test_lavalink_service_injects_youtube_oauth_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = NamelessConfig(
+        music=NamelessMusicConfig(
+            host_settings=LavalinkHostSettings(
+                auto_start=True,
+                youtube_oauth_refresh_token="1//tok-XyZ",
+            )
+        )
+    )
+    service = LavalinkService(_create_mock_bot(cfg))
+    env = service._build_process_env()
+    assert env["YOUTUBE_OAUTH_REFRESH_TOKEN"] == "1//tok-XyZ"
+    assert env["PLUGINS_YOUTUBE_OAUTH_REFRESH_TOKEN"] == "1//tok-XyZ"
+    assert env["PLUGINS_YOUTUBE_OAUTH_ENABLED"] == "true"
+
+    monkeypatch.setenv("YOUTUBE_OAUTH_REFRESH_TOKEN", "1//stale-env")
+    monkeypatch.setenv("PLUGINS_YOUTUBE_OAUTH_REFRESH_TOKEN", "1//stale-spring")
+    disabled_cfg = NamelessConfig(
+        music=NamelessMusicConfig(
+            host_settings=LavalinkHostSettings(
+                auto_start=True,
+                youtube_oauth_enabled=False,
+                youtube_oauth_refresh_token="1//tok-XyZ",
+            )
+        )
+    )
+    disabled_service = LavalinkService(_create_mock_bot(disabled_cfg))
+    disabled_env = disabled_service._build_process_env()
+    assert disabled_env["PLUGINS_YOUTUBE_OAUTH_ENABLED"] == "false"
+    assert disabled_env["YOUTUBE_OAUTH_REFRESH_TOKEN"] == ""
+    assert "PLUGINS_YOUTUBE_OAUTH_REFRESH_TOKEN" not in disabled_env
+
+
+@pytest.mark.asyncio
+async def test_lavalink_service_monitor_oauth_logs_and_400_guidance(caplog: pytest.LogCaptureFixture) -> None:
+    service = LavalinkService(_create_mock_bot(NamelessConfig()))
+    reader = asyncio.StreamReader()
+    reader.feed_data(
+        b"d.l.youtube.http.YoutubeOauth2Handler : OAUTH INTEGRATION: go to https://www.google.com/device and enter code LPRL-PZDT\n"
+        b"d.l.youtube.http.YoutubeOauth2Handler : YouTube access token refreshed successfully\n"
+        b"d.l.youtube.http.YoutubeOauth2Handler : OAUTH INTEGRATION: Token retrieved successfully. (1//CaseMix)\n"
+        b"Factory method threw exception: java.io.IOException: Invalid status code for oauth2 token fetch: 400\n"
+        b"Caused by: java.io.IOException: Invalid status code for oauth2 token fetch: 400\n"
+    )
+    reader.feed_eof()
+
+    with caplog.at_level("INFO", logger="nameless.command.music.service"):
+        await service._monitor_lavalink_output(reader)
+
+    assert service._stop_event.is_set() is True
+    assert any(r.levelname == "WARNING" and "LPRL-PZDT" in r.message for r in caplog.records)
+    assert any(
+        r.levelname == "INFO" and "YouTube access token refreshed successfully" in r.message for r in caplog.records
+    )
+    assert any(r.levelname == "INFO" and "1//CaseMix" in r.message for r in caplog.records)
+    assert any("YOUTUBE_OAUTH_REFRESH_TOKEN" in r.message for r in caplog.records)
+    hint_records = [r for r in caplog.records if r.levelname == "ERROR" and "invalid_grant" in r.message]
+    assert len(hint_records) == 1
+
+
+@pytest.mark.asyncio
 async def test_music_cog_unload_suppresses_disconnect_errors() -> None:
     mock_service = MagicMock(spec=LavalinkService)
     mock_service.stop = AsyncMock()

@@ -19,13 +19,14 @@ plugins:
       - WEB
       - TV
     oauth:
-      # setting "enabled: true" is the bare minimum to get OAuth working.      
+      # Prefer configuring YOUTUBE_OAUTH_REFRESH_TOKEN in .env or [music.host_settings]
+      # in nameless.toml instead of editing this file directly.
       enabled: true
 
-      # if you have a refresh token, you may set it below (make sure to uncomment the line to apply it).
-      # setting a valid refresh token will skip the OAuth flow entirely. See above note on how to retrieve
-      # your refreshToken.
-      # refreshToken: "paste your refresh token here if applicable"
+      # Leave YOUTUBE_OAUTH_REFRESH_TOKEN empty to run the device-code flow on startup.
+      # Only tokens minted by youtube-plugin's own device-code flow are valid here
+      # (tokens from other Google OAuth clients trigger HTTP 400 invalid_grant).
+      refreshToken: "${YOUTUBE_OAUTH_REFRESH_TOKEN:}"
 
       # Set this if you don't want the OAuth flow to be triggered, if you intend to supply a refresh token later.
       # Initialization is skipped automatically if a valid refresh token is supplied. Leave this commented if you're

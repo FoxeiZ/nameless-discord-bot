@@ -123,9 +123,13 @@ apple_music = false
 # Automatically spin up our own Lavalink nodes
 # :auto_start | bool: Whether to automatically start the Lavalink nodes on bot startup
 # :auto_update | bool: Whether to automatically update the Lavalink jar files on bot startup
+# :youtube_oauth_enabled | bool: Optional override for plugins.youtube.oauth.enabled in Lavalink (falls back to YOUTUBE_OAUTH_ENABLED)
+# :youtube_oauth_refresh_token | str: Optional YouTube OAuth2 refresh token for Lavalink (falls back to YOUTUBE_OAUTH_REFRESH_TOKEN)
 [music.host_settings]
 auto_start = true
 auto_update = true
+# youtube_oauth_enabled = true
+youtube_oauth_refresh_token = "${YOUTUBE_OAUTH_REFRESH_TOKEN:-}"
 
 # Lavalink nodes configuration
 # This is an example configuration. Replace with your own Lavalink nodes.

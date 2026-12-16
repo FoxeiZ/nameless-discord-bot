@@ -115,6 +115,23 @@ class NamelessBlacklist(NamelessBaseModel):
 class LavalinkHostSettings(NamelessBaseModel):
     auto_start: bool = False
     auto_update: bool = False
+    youtube_oauth_enabled: bool | None = None
+    youtube_oauth_refresh_token: str = ""
+
+    @model_validator(mode="after")
+    def _resolve_youtube_oauth(self) -> Self:
+        if not self.youtube_oauth_refresh_token:
+            self.youtube_oauth_refresh_token = os.getenv("YOUTUBE_OAUTH_REFRESH_TOKEN") or ""
+        self.youtube_oauth_refresh_token = self.youtube_oauth_refresh_token.strip()
+        if self.youtube_oauth_enabled is None:
+            raw_enabled = (os.getenv("YOUTUBE_OAUTH_ENABLED") or "").strip().lower()
+            if raw_enabled in {"1", "true", "yes", "on"}:
+                self.youtube_oauth_enabled = True
+            elif raw_enabled in {"0", "false", "no", "off"}:
+                self.youtube_oauth_enabled = False
+            elif raw_enabled:
+                logger.warning("Ignoring unrecognized YOUTUBE_OAUTH_ENABLED value: %r", raw_enabled)
+        return self
 
 
 class LavalinkNode(NamelessBaseModel):

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from nameless.config import (
+    LavalinkHostSettings,
     LavalinkNode,
     NamelessChatbotConfig,
     NamelessCogConfig,
@@ -328,8 +329,32 @@ def test_music_host_settings_and_nodes_nesting() -> None:
     )
     assert cfg.music.host_settings.auto_start is True
     assert cfg.music.host_settings.auto_update is False
+    assert cfg.music.host_settings.youtube_oauth_enabled is None
+    assert cfg.music.host_settings.youtube_oauth_refresh_token == ""
     assert len(cfg.music.nodes) == 1
     assert cfg.music.nodes[0].identifier == "127.0.0.1:2333"
+
+
+def test_music_host_settings_youtube_oauth_env_and_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("YOUTUBE_OAUTH_REFRESH_TOKEN", "  1//env-token-AbC  ")
+    monkeypatch.setenv("YOUTUBE_OAUTH_ENABLED", "false")
+
+    from_env = LavalinkHostSettings()
+    assert from_env.youtube_oauth_refresh_token == "1//env-token-AbC"
+    assert from_env.youtube_oauth_enabled is False
+
+    overridden = NamelessConfig.model_validate(
+        {
+            "music": {
+                "host_settings": {
+                    "youtube_oauth_enabled": True,
+                    "youtube_oauth_refresh_token": " 1//toml-token ",
+                }
+            }
+        }
+    )
+    assert overridden.music.host_settings.youtube_oauth_enabled is True
+    assert overridden.music.host_settings.youtube_oauth_refresh_token == "1//toml-token"
 
 
 def test_legacy_root_lavalink_keys_rejected() -> None:
