@@ -246,6 +246,22 @@ class MusicListenersMixin(MusicCogBase):
                 and getattr(player, "_auto_paused_by_empty_vc", False) is True
                 and player.get_effective_listener_count() == 0
             )
+            if reason == "cleanup" and (
+                was_idle_sleeping
+                or (getattr(player, "_paused", None) is True and player.get_effective_listener_count() == 0)
+            ):
+                # avoid a 70s cleanup-advance-repause loop while waiting with zero listeners
+                logging.info(
+                    "Skipping track advance after cleanup while idle-paused in guild %s",
+                    player.guild.id if player.guild else "Unknown",
+                )
+                player._auto_paused_by_empty_vc = False
+                player._idle_paused_at = None
+                if player.current is None and player.queue.is_empty:
+                    await self._clear_player_snapshot(player)
+                await self._sync_webradio(player, event_name="state")
+                await self._update_station_status(player)
+                return
             try:
                 await player.do_next()
             except AutoplayPopulateError:
@@ -521,10 +537,15 @@ class MusicListenersMixin(MusicCogBase):
         else:
             player.cancel_idle_pause_timer()
             player.cancel_disconnect_timer()
-            if human_members and player._auto_paused_by_empty_vc and player.is_paused:
-                wake_fn = getattr(web_cog, "wake_player", None)
-                if callable(wake_fn):
-                    await cast("Any", wake_fn(player, reason="vc_join"))
+            if human_members:
+                if player._auto_paused_by_empty_vc and player.is_paused:
+                    wake_fn = getattr(web_cog, "wake_player", None)
+                    if callable(wake_fn):
+                        await cast("Any", wake_fn(player, reason="vc_join"))
+                elif player.current is None:
+                    resume_idle_fn = getattr(web_cog, "resume_idle_station_if_needed", None)
+                    if callable(resume_idle_fn):
+                        await cast("Any", resume_idle_fn(player))
         await self._update_station_status(player)
 
     async def _handle_cog_after_invoke(self, ctx: commands.Context[Any]) -> None:

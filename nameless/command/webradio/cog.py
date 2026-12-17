@@ -499,8 +499,8 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
             player.cancel_disconnect_timer()
             if player._auto_paused_by_empty_vc and player.is_paused:
                 await self.wake_player(player, reason="web_listener")
-            elif self.is_station_guild(guild_id) and player.current is None and player.queue.is_empty:
-                await self.reseed_station(player, allow_idle_sleep=False)
+            elif player.current is None:
+                await self.resume_idle_station_if_needed(player)
             else:
                 self.sync_player_state(player, event_name="state")
                 if self.is_station_guild(guild_id):
@@ -628,6 +628,33 @@ class WebRadioCog(commands.GroupCog, name="webradio", group_name="radio"):
                 )
                 await player.send_to_trigger_channel(embed=create_info_embed("Resumed", message), make_controller=False)
                 await self._persist_snapshot_safely(player)
+
+    async def resume_idle_station_if_needed(self, player: CustomPlayer) -> None:
+        guild = getattr(player, "guild", None)
+        if guild is None or player._is_destroying:
+            return
+        async with self._get_lock(guild.id):
+            if player._is_destroying or player.get_effective_listener_count() == 0:
+                return
+            if player.current is not None:
+                return
+            if not player.queue.is_empty:
+                try:
+                    await player.do_next()
+                except AutoplayPopulateError:
+                    if self.is_station_guild(guild.id):
+                        await self.reseed_station(player, allow_idle_sleep=False)
+                else:
+                    if player.current is not None and player.is_paused:
+                        await player.set_pause(False)
+                    self.sync_player_state(player, event_name="nowplaying")
+                    if self.is_station_guild(guild.id):
+                        await self.update_station_status_message(player)
+                return
+            if self.is_station_guild(guild.id):
+                await self.reseed_station(player, allow_idle_sleep=False)
+                return
+            self.sync_player_state(player, event_name="state")
 
     async def recover_stale_track_exception(self, player: CustomPlayer, track: pomice.Track) -> bool:
         guild = getattr(player, "guild", None)

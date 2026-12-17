@@ -539,6 +539,13 @@ async def test_on_pomice_track_end_cleanup_advances_queue_and_respects_idle_slee
     bot.get_cog = MagicMock(side_effect=_get_cog)
 
     player = _make_player(8401)
+    player._bot = bot
+    cast("Any", player.guild).voice_client = player
+
+    def _get_guild(gid: int) -> discord.Guild | None:
+        return player.guild if gid == 8401 else None
+
+    bot.get_guild = MagicMock(side_effect=_get_guild)
     player._is_connected = True
     cast("Any", player)._paused = False
     player.channel = MagicMock(spec=discord.VoiceChannel)
@@ -578,13 +585,22 @@ async def test_on_pomice_track_end_cleanup_advances_queue_and_respects_idle_slee
         player.do_next.assert_awaited_once()
         player.set_pause.assert_not_awaited()
 
-        # case 2: idle-sleeping player (0 effective listeners) -> advances and stays paused
+        # case 2: idle-sleeping player (0 effective listeners) -> cleanup must not trigger a 70s skip loop
         cog.registry.disconnect_guild(8401)
         player._auto_paused_by_empty_vc = True
         player._paused = True
+        cast("Any", player)._current = None
         await music_cog.on_pomice_track_end(player, next_track, "cleanup")
+        assert player.do_next.await_count == 1
+        player.set_pause.assert_not_awaited()
+        assert player._auto_paused_by_empty_vc is False
+
+        # case 3: when a listener connects afterward while queue still has tracks, resume plays the queue
+        player.queue.put(next_track)
+        cog.registry.get_hub(8401).add_listener()
+        await cog._handle_stream_listener_change(8401, 0, 1)
         assert player.do_next.await_count == 2
-        player.set_pause.assert_awaited_once_with(True)
+        assert player.current is next_track
     finally:
         await cog.shutdown()
 

@@ -59,6 +59,7 @@ class FallbackFrameDrainer internal constructor(
     private val reusableFrame = MutableAudioFrame().apply { setBuffer(reusableBuffer) }
 
     private var scheduledTask: ScheduledFuture<*>? = null
+    private var keepaliveTask: ScheduledFuture<*>? = null
 
     override fun registerTap(guildId: Long): TapFilterHandle {
         val handles = activeTaps.computeIfAbsent(guildId) { ConcurrentHashMap.newKeySet() }
@@ -93,7 +94,7 @@ class FallbackFrameDrainer internal constructor(
             }
 
             override fun onPlayerPause(player: AudioPlayer) {
-                slot.reset()
+                slot.onPaused(clockNanos())
                 reconcileSchedule()
             }
 
@@ -110,8 +111,13 @@ class FallbackFrameDrainer internal constructor(
         }
         audioPlayer.addListener(listener)
 
-        if (audioPlayer.playingTrack != null && !audioPlayer.isPaused) {
-            slot.onTrackOrResume(audioPlayer.playingTrack, clockNanos())
+        val activeTrack = audioPlayer.playingTrack
+        if (activeTrack != null) {
+            if (audioPlayer.isPaused) {
+                slot.onPaused(clockNanos())
+            } else {
+                slot.onTrackOrResume(activeTrack, clockNanos())
+            }
         }
         reconcileSchedule()
     }
@@ -141,6 +147,8 @@ class FallbackFrameDrainer internal constructor(
         synchronized(schedulerLock) {
             scheduledTask?.cancel(false)
             scheduledTask = null
+            keepaliveTask?.cancel(false)
+            keepaliveTask = null
         }
         scheduler?.shutdownNow()
         players.values.forEach { slot ->
@@ -158,6 +166,9 @@ class FallbackFrameDrainer internal constructor(
         var anyEligible = false
 
         for ((guildId, slot) in players) {
+            if (slot.audioPlayer.playingTrack != null && slot.audioPlayer.isPaused) {
+                maybeRefreshPausedKeepalive(slot, nowNanos)
+            }
             if (!hasActiveTap(guildId)) {
                 slot.reset()
                 continue
@@ -172,8 +183,32 @@ class FallbackFrameDrainer internal constructor(
         }
     }
 
+    internal fun keepaliveOnce() {
+        if (!config.enabled || !running.get()) {
+            return
+        }
+        val nowNanos = clockNanos()
+        var anyPaused = false
+
+        for (slot in players.values) {
+            val audioPlayer = slot.audioPlayer
+            if (audioPlayer.playingTrack != null && audioPlayer.isPaused) {
+                anyPaused = true
+                refreshPausedKeepalive(slot, nowNanos)
+            }
+        }
+
+        if (!anyPaused) {
+            reconcileSchedule()
+        }
+    }
+
     internal fun isScheduled(): Boolean = synchronized(schedulerLock) {
         scheduledTask?.let { !it.isCancelled && !it.isDone } ?: false
+    }
+
+    internal fun isKeepaliveScheduled(): Boolean = synchronized(schedulerLock) {
+        keepaliveTask?.let { !it.isCancelled && !it.isDone } ?: false
     }
 
     private fun safeTick() {
@@ -181,6 +216,41 @@ class FallbackFrameDrainer internal constructor(
             tickOnce()
         }.onFailure { ex ->
             log.debug("lavaradio fallback drainer tick failed: {}", ex.message)
+        }
+    }
+
+    private fun safeKeepalive() {
+        runCatching {
+            keepaliveOnce()
+        }.onFailure { ex ->
+            log.debug("lavaradio paused keepalive tick failed: {}", ex.message)
+        }
+    }
+
+    private fun maybeRefreshPausedKeepalive(slot: PlayerSlot, nowNanos: Long) {
+        val elapsed = synchronized(slot) {
+            val last = slot.lastPausedKeepaliveNanos
+            if (last == Long.MIN_VALUE) {
+                slot.lastPausedKeepaliveNanos = nowNanos
+                return
+            }
+            nowNanos - last
+        }
+        if (elapsed >= PAUSED_KEEPALIVE_NANOS) {
+            refreshPausedKeepalive(slot, nowNanos)
+        }
+    }
+
+    private fun refreshPausedKeepalive(slot: PlayerSlot, nowNanos: Long) {
+        reusableBuffer.clear()
+        runCatching {
+            // calling provide() while paused updates lavaplayer lastRequestTime without decoding frames
+            slot.audioPlayer.provide(reusableFrame)
+        }.onFailure { ex ->
+            log.debug("lavaradio paused keepalive failed for guild {}: {}", slot.guildId, ex.message)
+        }
+        synchronized(slot) {
+            slot.lastPausedKeepaliveNanos = nowNanos
         }
     }
 
@@ -235,21 +305,38 @@ class FallbackFrameDrainer internal constructor(
 
     private fun reconcileSchedule() {
         val exec = scheduler ?: return
-        val shouldRun = running.get() && config.enabled && players.entries.any { (guildId, slot) ->
+        val canRun = running.get() && config.enabled
+        val shouldDrain = canRun && players.entries.any { (guildId, slot) ->
             hasActiveTap(guildId) && slot.audioPlayer.playingTrack != null && !slot.audioPlayer.isPaused
+        }
+        val shouldKeepalive = canRun && players.values.any { slot ->
+            slot.audioPlayer.playingTrack != null && slot.audioPlayer.isPaused
         }
         synchronized(schedulerLock) {
             val active = scheduledTask?.let { !it.isCancelled && !it.isDone } ?: false
-            if (shouldRun && !active && running.get()) {
+            if (shouldDrain && !active && running.get()) {
                 scheduledTask = exec.scheduleAtFixedRate(
                     ::safeTick,
                     TICK_INTERVAL_MS,
                     TICK_INTERVAL_MS,
                     TimeUnit.MILLISECONDS,
                 )
-            } else if (!shouldRun && scheduledTask != null) {
+            } else if (!shouldDrain && scheduledTask != null) {
                 scheduledTask?.cancel(false)
                 scheduledTask = null
+            }
+
+            val keepaliveActive = keepaliveTask?.let { !it.isCancelled && !it.isDone } ?: false
+            if (shouldKeepalive && !keepaliveActive && running.get()) {
+                keepaliveTask = exec.scheduleAtFixedRate(
+                    ::safeKeepalive,
+                    PAUSED_KEEPALIVE_INTERVAL_MS,
+                    PAUSED_KEEPALIVE_INTERVAL_MS,
+                    TimeUnit.MILLISECONDS,
+                )
+            } else if (!shouldKeepalive && keepaliveTask != null) {
+                keepaliveTask?.cancel(false)
+                keepaliveTask = null
             }
         }
     }
@@ -262,10 +349,18 @@ class FallbackFrameDrainer internal constructor(
         var trackedTrack: AudioTrack? = null
         var lastDrainedPosMs: Long = Long.MIN_VALUE
         var suppressUntilNanos: Long = 0L
+        var lastPausedKeepaliveNanos: Long = Long.MIN_VALUE
 
         fun onTrackOrResume(track: AudioTrack?, nowNanos: Long) {
             synchronized(this) {
                 onTrackOrResumeLocked(track, nowNanos)
+            }
+        }
+
+        fun onPaused(nowNanos: Long) {
+            synchronized(this) {
+                resetLocked()
+                lastPausedKeepaliveNanos = nowNanos
             }
         }
 
@@ -279,6 +374,7 @@ class FallbackFrameDrainer internal constructor(
             trackedTrack = track
             lastDrainedPosMs = track?.position ?: Long.MIN_VALUE
             suppressUntilNanos = nowNanos + INITIAL_GRACE_NANOS
+            lastPausedKeepaliveNanos = Long.MIN_VALUE
         }
 
         fun resetLocked() {
@@ -290,8 +386,10 @@ class FallbackFrameDrainer internal constructor(
 
     companion object {
         private const val TICK_INTERVAL_MS = 20L
+        private const val PAUSED_KEEPALIVE_INTERVAL_MS = 15_000L
         private const val FRAME_BUFFER_BYTES = 4096
         internal const val INITIAL_GRACE_NANOS = 120_000_000L
         internal const val EXTERNAL_SUPPRESS_NANOS = 160_000_000L
+        internal const val PAUSED_KEEPALIVE_NANOS = 15_000_000_000L
     }
 }

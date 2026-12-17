@@ -242,8 +242,56 @@ class FallbackFrameDrainerTest {
 
         audioPlayer.isPaused = false
         assertTrue(drainer.isScheduled())
+        assertFalse(drainer.isKeepaliveScheduled())
         secondHandle.close()
         assertFalse(drainer.isScheduled())
+
+        drainer.destroy()
+        assertFalse(drainer.isKeepaliveScheduled())
+    }
+
+    @Test
+    fun `refreshes lavaplayer lastRequestTime via low-frequency paused keepalive without advancing position`() {
+        val nowNanos = AtomicLong(1_000_000_000L)
+        val executor = Executors.newSingleThreadScheduledExecutor()
+        val drainer = FallbackFrameDrainer(RadioConfig(), nowNanos::get, scheduler = executor)
+        val players = mutableMapOf<Long, IPlayer>()
+        val context = StubSocketContext(players)
+        val audioPlayer = StubAudioPlayer()
+        val player = StubPlayer(guildId = 789L, audioPlayer = audioPlayer, socketContext = context)
+        players[789L] = player
+
+        drainer.onNewPlayer(context, player)
+        val track = StubTrack(4_200L)
+        audioPlayer.playTrack(track)
+        audioPlayer.isPaused = true
+
+        assertFalse(drainer.isScheduled())
+        assertTrue(drainer.isKeepaliveScheduled())
+
+        // tickOnce inside the 15s keepalive window does not call provide()
+        nowNanos.addAndGet(5_000_000_000L)
+        drainer.tickOnce()
+        assertEquals(0, audioPlayer.drainCalls)
+
+        // crossing PAUSED_KEEPALIVE_NANOS triggers keepalive provide() without advancing position
+        nowNanos.addAndGet(FallbackFrameDrainer.PAUSED_KEEPALIVE_NANOS)
+        drainer.tickOnce()
+        assertEquals(1, audioPlayer.drainCalls)
+        assertEquals(4_200L, track.position)
+
+        // keepaliveOnce also invokes provide() directly while paused
+        drainer.keepaliveOnce()
+        assertEquals(2, audioPlayer.drainCalls)
+        assertEquals(4_200L, track.position)
+
+        // stopping or resuming stops the paused keepalive schedule cleanly
+        audioPlayer.isPaused = false
+        assertFalse(drainer.isKeepaliveScheduled())
+        audioPlayer.isPaused = true
+        assertTrue(drainer.isKeepaliveScheduled())
+        audioPlayer.stopTrack()
+        assertFalse(drainer.isKeepaliveScheduled())
 
         drainer.destroy()
     }
