@@ -1,85 +1,88 @@
-import os
-import sys
-from logging.config import fileConfig
+"""Alembic migration environment for the nameless database.
 
-from sqlalchemy import engine_from_config, pool
+The database URL and metadata come from the application itself rather than from
+``alembic.ini``, so there is a single source of truth for both. Running
+``alembic`` therefore requires the same environment as running the bot.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from logging.config import fileConfig
+from typing import TYPE_CHECKING
 
 from alembic import context
-from nameless.database.models.base import Base
-from nameless.database.models import *
+from nameless.config import nameless_config
+from nameless.db import models  # noqa: F401  (registers every table on the metadata)
+from nameless.db.base import metadata
+from sqlalchemy import pool
+from sqlalchemy.ext.asyncio import async_engine_from_config
 
-# this is the Alembic Config object, which provides
-# access to the values within the .ini file in use.
+if TYPE_CHECKING:
+    from sqlalchemy.engine import Connection
+
 config = context.config
 
-# Interpret the config file for Python logging.
-# This line sets up loggers basically.
-if config.config_file_name is not None:
+# The application configures logging before it migrates: bootstrapper.py calls
+# discord.utils.setup_logging, and pytest installs its own handlers. Running
+# fileConfig here would replace the root handler and set root to the ini's WARNING
+# level, which drops every INFO line for the rest of startup and rewrites the format
+# mid-run. Only configure when nothing has a handler yet, which is the standalone
+# `alembic` CLI case; there the ini is what supplies any logging at all.
+if config.config_file_name is not None and not logging.getLogger().handlers:
     fileConfig(config.config_file_name)
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+target_metadata = metadata
 
-# add your model's MetaData object here
-# for 'autogenerate' support
-# from myapp import mymodel
-# target_metadata = mymodel.Base.metadata
-target_metadata = Base.metadata
-
-# other values from the config, defined by the needs of env.py,
-# can be acquired:
-# my_important_option = config.get_main_option("my_important_option")
-# ... etc.
+# a caller (the application at startup, or a test fixture) may supply its own URL;
+# only fall back to the bot's configuration when none was given, so a test can
+# never accidentally migrate the real database
+if not config.get_main_option("sqlalchemy.url"):
+    config.set_main_option("sqlalchemy.url", nameless_config.database.url)
 
 
 def run_migrations_offline() -> None:
-    """Run migrations in 'offline' mode.
-
-    This configures the context with just a URL
-    and not an Engine, though an Engine is acceptable
-    here as well.  By skipping the Engine creation
-    we don't even need a DBAPI to be available.
-
-    Calls to context.execute() here emit the given string to the
-    script output.
-
-    """
-    url = config.get_main_option("sqlalchemy.url")
+    """Emit SQL to stdout without connecting to a database."""
     context.configure(
-        url=url,
+        url=config.get_main_option("sqlalchemy.url"),
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
-        render_as_batch=True,
-        compare_server_default=True
     )
 
     with context.begin_transaction():
         context.run_migrations()
 
 
-def run_migrations_online() -> None:
-    """Run migrations in 'online' mode.
+def do_run_migrations(connection: Connection) -> None:
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        # sqlite cannot ALTER most columns in place; batch mode rebuilds the
+        # table instead, which keeps future column migrations expressible
+        render_as_batch=connection.dialect.name == "sqlite",
+    )
 
-    In this scenario we need to create an Engine
-    and associate a connection with the context.
+    with context.begin_transaction():
+        context.run_migrations()
 
-    """
-    connectable = engine_from_config(
-        config.get_section(config.config_ini_section),
+
+async def run_async_migrations() -> None:
+    connectable = async_engine_from_config(
+        config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
     )
 
-    with connectable.connect() as connection:
-        context.configure(
-            connection=connection,
-            target_metadata=target_metadata,
-            render_as_batch=True,
-            compare_server_default=True
-        )
+    async with connectable.connect() as connection:
+        await connection.run_sync(do_run_migrations)
 
-        with context.begin_transaction():
-            context.run_migrations()
+    await connectable.dispose()
+
+
+def run_migrations_online() -> None:
+    asyncio.run(run_async_migrations())
 
 
 if context.is_offline_mode():

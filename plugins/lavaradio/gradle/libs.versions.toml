@@ -1,0 +1,15 @@
+[versions]
+kotlin = "2.1.20"
+lavalinkGradle = "1.1.2"
+lavalinkApi = "4.2.2"
+junit = "5.11.4"
+
+[libraries]
+lavalink-plugin-api = { group = "dev.arbjerg.lavalink", name = "plugin-api", version.ref = "lavalinkApi" }
+junit-jupiter = { group = "org.junit.jupiter", name = "junit-jupiter", version.ref = "junit" }
+junit-launcher = { group = "org.junit.platform", name = "junit-platform-launcher" }
+
+[plugins]
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+lavalink = { id = "dev.arbjerg.lavalink.gradle-plugin", version.ref = "lavalinkGradle" }
