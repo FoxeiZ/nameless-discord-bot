@@ -232,6 +232,8 @@ class MusicListenersMixin(MusicCogBase):
             track.title,
         )
         reason = reason.lower()
+        if reason == "finished" and isinstance(player, CustomPlayer):
+            player._consecutive_standby_exceptions = 0
         if reason != "replaced":
             player.reset_sponsorblock_stats()
             player.reset_chapters()
@@ -306,6 +308,35 @@ class MusicListenersMixin(MusicCogBase):
                     return
             except Exception as exc:
                 logging.warning("Stale-track wake recovery failed: %s", exc)
+
+        if (
+            isinstance(player, CustomPlayer)
+            and getattr(player, "_auto_paused_by_empty_vc", False) is True
+            and player.get_effective_listener_count() == 0
+            and not getattr(player, "_is_destroying", False)
+            and getattr(player, "_consecutive_standby_exceptions", 0) < 5
+        ):
+            player._consecutive_standby_exceptions = getattr(player, "_consecutive_standby_exceptions", 0) + 1
+            logging.info(
+                "Skipping unplayable track %s after exception while idle-paused in guild %s (%d/5)",
+                track.title,
+                player.guild.id if player.guild else "Unknown",
+                player._consecutive_standby_exceptions,
+            )
+            try:
+                await player.do_next()
+            except AutoplayPopulateError:
+                await self._handle_station_queue_exhausted(player)
+            if player.current is None and player.queue.is_empty:
+                await self._handle_station_queue_exhausted(player)
+            if player.current is not None and player.get_effective_listener_count() == 0:
+                if getattr(player, "_paused", None) is not True or not player.is_paused:
+                    await player.set_pause(True)
+                player._auto_paused_by_empty_vc = True
+                player._idle_paused_at = time.monotonic()
+            await self._sync_webradio(player, event_name="state")
+            await self._update_station_status(player)
+            return
 
         is_station_fn = getattr(web_cog, "is_station_guild", None)
         mode_fn = getattr(web_cog, "get_station_status_mode", None)

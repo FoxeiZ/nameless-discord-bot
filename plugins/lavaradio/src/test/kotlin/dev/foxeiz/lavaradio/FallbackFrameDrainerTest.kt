@@ -295,4 +295,29 @@ class FallbackFrameDrainerTest {
 
         drainer.destroy()
     }
+
+    @Test
+    fun `configured filter drains failed pre-tap track when unpaused so LOAD_FAILED fires`() {
+        val nowNanos = AtomicLong(1_000_000_000L)
+        val executor = Executors.newSingleThreadScheduledExecutor()
+        val drainer = FallbackFrameDrainer(RadioConfig(), nowNanos::get, scheduler = executor)
+        val players = mutableMapOf<Long, IPlayer>()
+        val context = StubSocketContext(players)
+        val audioPlayer = StubAudioPlayer()
+        val player = StubPlayer(guildId = 901L, audioPlayer = audioPlayer, socketContext = context)
+        players[901L] = player
+
+        drainer.onNewPlayer(context, player)
+        drainer.setFilterConfigured(901L, true)
+        audioPlayer.playTrack(StubTrack(0L))
+        assertTrue(drainer.isScheduled())
+
+        nowNanos.addAndGet(FallbackFrameDrainer.INITIAL_GRACE_NANOS)
+        drainer.tickOnce()
+        assertEquals(1, audioPlayer.drainCalls)
+
+        drainer.setFilterConfigured(901L, false)
+        assertFalse(drainer.isScheduled())
+        drainer.destroy()
+    }
 }

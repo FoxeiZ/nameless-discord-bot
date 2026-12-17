@@ -21,8 +21,13 @@ class AudioTapExtension(
 
     override val name: String = "lavaradio"
 
-    override fun isEnabled(data: JsonElement): Boolean =
-        config.enabled && parseEnabledGuildId(data) != null
+    override fun isEnabled(data: JsonElement): Boolean {
+        val (guildId, enabled) = parseFilterGuild(data)
+        if (guildId != null) {
+            tapTracker.setFilterConfigured(guildId, config.enabled && enabled)
+        }
+        return config.enabled && guildId != null && enabled
+    }
 
     override fun build(
         data: JsonElement,
@@ -56,15 +61,17 @@ class AudioTapExtension(
     }
 
     companion object {
-        fun parseEnabledGuildId(data: JsonElement): Long? {
-            val obj = data as? JsonObject ?: return null
+        fun parseFilterGuild(data: JsonElement): Pair<Long?, Boolean> {
+            val obj = data as? JsonObject ?: return null to false
             val enabled = obj["enabled"]?.jsonPrimitive?.booleanOrNull ?: false
-            if (!enabled) {
-                return null
-            }
-            val rawGuildId = obj["guildId"]?.jsonPrimitive?.contentOrNull ?: return null
-            val parsed = rawGuildId.toLongOrNull() ?: return null
-            return parsed.takeIf { it > 0L }
+            val rawGuildId = obj["guildId"]?.jsonPrimitive?.contentOrNull ?: return null to enabled
+            val parsed = rawGuildId.toLongOrNull()?.takeIf { it > 0L }
+            return parsed to enabled
+        }
+
+        fun parseEnabledGuildId(data: JsonElement): Long? {
+            val (guildId, enabled) = parseFilterGuild(data)
+            return if (enabled) guildId else null
         }
     }
 }

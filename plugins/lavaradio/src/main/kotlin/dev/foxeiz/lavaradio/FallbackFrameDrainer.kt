@@ -26,6 +26,7 @@ fun interface TapFilterHandle : AutoCloseable {
 
 interface TapStateTracker {
     fun registerTap(guildId: Long): TapFilterHandle
+    fun setFilterConfigured(guildId: Long, enabled: Boolean) {}
 }
 
 object NoOpTapStateTracker : TapStateTracker {
@@ -53,6 +54,7 @@ class FallbackFrameDrainer internal constructor(
     private val log = LoggerFactory.getLogger(FallbackFrameDrainer::class.java)
     private val players = ConcurrentHashMap<Long, PlayerSlot>()
     private val activeTaps = ConcurrentHashMap<Long, MutableSet<TapFilterHandle>>()
+    private val configuredFilters = ConcurrentHashMap.newKeySet<Long>()
     private val running = AtomicBoolean(true)
     private val schedulerLock = Any()
     private val reusableBuffer: ByteBuffer = ByteBuffer.allocate(FRAME_BUFFER_BYTES)
@@ -76,6 +78,15 @@ class FallbackFrameDrainer internal constructor(
         handles.add(handle)
         reconcileSchedule()
         return handle
+    }
+
+    override fun setFilterConfigured(guildId: Long, enabled: Boolean) {
+        if (enabled) {
+            configuredFilters.add(guildId)
+        } else {
+            configuredFilters.remove(guildId)
+        }
+        reconcileSchedule()
     }
 
     override fun onNewPlayer(context: ISocketContext, player: IPlayer) {
@@ -131,6 +142,7 @@ class FallbackFrameDrainer internal constructor(
         if (players.remove(guildId, slot)) {
             slot.listener?.let { runCatching { slot.audioPlayer.removeListener(it) } }
         }
+        configuredFilters.remove(guildId)
         reconcileSchedule()
     }
 
@@ -156,6 +168,7 @@ class FallbackFrameDrainer internal constructor(
         }
         players.clear()
         activeTaps.clear()
+        configuredFilters.clear()
     }
 
     internal fun tickOnce() {
@@ -169,7 +182,7 @@ class FallbackFrameDrainer internal constructor(
             if (slot.audioPlayer.playingTrack != null && slot.audioPlayer.isPaused) {
                 maybeRefreshPausedKeepalive(slot, nowNanos)
             }
-            if (!hasActiveTap(guildId)) {
+            if (!shouldDrainGuild(guildId)) {
                 slot.reset()
                 continue
             }
@@ -257,6 +270,9 @@ class FallbackFrameDrainer internal constructor(
     private fun hasActiveTap(guildId: Long): Boolean =
         activeTaps[guildId]?.isNotEmpty() == true
 
+    private fun shouldDrainGuild(guildId: Long): Boolean =
+        hasActiveTap(guildId) || configuredFilters.contains(guildId)
+
     private fun evaluateAndDrain(slot: PlayerSlot, nowNanos: Long): Boolean {
         val audioPlayer = slot.audioPlayer
         val track = synchronized(slot) {
@@ -307,7 +323,7 @@ class FallbackFrameDrainer internal constructor(
         val exec = scheduler ?: return
         val canRun = running.get() && config.enabled
         val shouldDrain = canRun && players.entries.any { (guildId, slot) ->
-            hasActiveTap(guildId) && slot.audioPlayer.playingTrack != null && !slot.audioPlayer.isPaused
+            shouldDrainGuild(guildId) && slot.audioPlayer.playingTrack != null && !slot.audioPlayer.isPaused
         }
         val shouldKeepalive = canRun && players.values.any { slot ->
             slot.audioPlayer.playingTrack != null && slot.audioPlayer.isPaused

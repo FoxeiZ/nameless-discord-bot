@@ -701,6 +701,7 @@ class CustomPlayer(pomice.Player):
         self._last_wake_at: float | None = None
         self._idle_pause_task: asyncio.Task[None] | None = None
         self._retrying_stale_wake: bool = False
+        self._consecutive_standby_exceptions: int = 0
         self._voice_ready_event: asyncio.Event = asyncio.Event()
 
         self._logger: logging.Logger = logging.getLogger(f"CustomPlayer({self.guild.id})")
@@ -1012,6 +1013,7 @@ class CustomPlayer(pomice.Player):
         self._idle_paused_at = None
         self._last_wake_at = None
         self._retrying_stale_wake = False
+        self._consecutive_standby_exceptions = 0
         self.reset_sponsorblock_stats()
         self.reset_chapters()
         self._current_play_event_id = None
